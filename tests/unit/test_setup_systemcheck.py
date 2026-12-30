@@ -30,11 +30,14 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_cli, vibe_distro, vibe_guides, vibe_setup  # noqa: E402
+from vibe import vibe_agents, vibe_cli, vibe_distro, vibe_guides, vibe_setup  # noqa: E402
 
 SETUP_JS = REPO / "bin" / "web" / "nova-setup.js"
 
 # Erwartete Zuordnung nach stabilen Schlüsseln — nie nach übersetztem Text.
+# Doctor checks only general Vibe requirements: no ``java``, no per-agent
+# ``agent_<name>`` rows and no per-project ``sandbox_state_<project>`` rows.
+# The single agent check is ``vibe_agent`` (the global agent in role ``vibe``).
 FIXED_GROUPS = {
     "workspace_writable": "required",
     "python3": "required",
@@ -42,23 +45,32 @@ FIXED_GROUPS = {
     "tmux": "required",
     "curl": "required",
     "flock": "required",
+    "cryptography": "required",
     "port": "required",
     "harness_selection": "required",
     "harness": "required",
     "opencode_version": "required",
-    "cryptography": "required",
+    "vibe_agent": "required",
     "models_catalog": "required",
     "models_findings": "required",
-    "java": "optional",
     "disk_workspace": "optional",
     "disk_home": "optional",
 }
-DYNAMIC_GROUPS = {
-    "agent_alpha": "required",
-    "agent_beta": "required",
-    "sandbox_state_demo": "optional",
-    "sandbox_state_second": "optional",
-}
+# German fragments that must never appear in English doctor text.
+GERMAN_DOCTOR_FRAGMENTS = (
+    "installiert", "fehlt", "beschreibbar", "harness-auswahl",
+    "opencode-version", "agentendatei", "modellkatalog", "datenpartition",
+    "benutzerordner", "arbeitsbereich", "freier platz", "ordner fehlt",
+    "unter 10 gb", "unter 5 gb", "wurde nicht gefunden",
+    "zeitüberschreitung", "nicht erkannt", "schlüsseltresor",
+    "tresorschlüssel", "nicht verschlüsselt werden",
+)
+# English fragments that must never appear in German doctor text.
+ENGLISH_DOCTOR_FRAGMENTS = (
+    "installed (", "folder writable", "harness selection",
+    "model catalog", "free space", "not found", "dashboard port",
+    "agent file missing", "missing agent file",
+)
 SNAKE_KEY = re.compile(r"[a-z][a-z0-9_]*(?:_[a-z0-9]+)*")
 ENTRY_FIELDS = frozenset({"key", "group", "label", "params", "ok", "hint", "remediation"})
 
@@ -97,20 +109,39 @@ class DoctorFixture(unittest.TestCase):
             # Fixture-Mock, statt den zu pruefenden Uebergang zu bauen.
             guides_data=str(REPO / "data" / "guides"),
         )
+        # The ok path of the ``vibe_agent`` check: a global agent in role
+        # ``vibe`` whose markdown file exists under the agents dir. The
+        # ``alpha``/``beta`` roles prove other roles are never checked.
+        agents_dir = Path(fake_paths.agents_dir)
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        self.vibe_agent_file = agents_dir / "vibe-agent.md"
+        self.vibe_agent_file.write_text("# Vibe agent\n", encoding="utf-8")
+        self.profiles = {
+            "rollen": {
+                "vibe-agent": "vibe",
+                "alpha": "dev",
+                "beta": "review",
+            }
+        }
         user_prefix_patcher = mock.patch.object(
             vibe_cli.vibe_harness, "user_npm_prefix", return_value=None
         )
         patchers = (
             mock.patch.object(vibe_cli.vibe_paths, "current", return_value=fake_paths),
             mock.patch.object(
-                vibe_cli, "profiles_load",
-                return_value={"rollen": {"alpha": "dev", "beta": "review"}},
+                vibe_cli, "profiles_load", return_value=self.profiles
             ),
+            mock.patch.object(
+                vibe_agents, "profiles_load", return_value=self.profiles
+            ),
+            # Hermetic legacy seams: the general doctor must not emit
+            # per-project rows from these; keeping them patched ensures a
+            # regression would surface as extra keys, not as a crash.
             mock.patch.object(vibe_cli, "projects", return_value=["demo", "second"]),
             mock.patch.object(vibe_cli, "sandbox_status", return_value={"state_bytes": 0}),
             mock.patch.object(
                 vibe_cli, "models_info",
-                return_value={"models": {"m": {}}, "findings": ["alter Katalog"]},
+                return_value={"models": {"m": {}}, "findings": ["stale catalog"]},
             ),
             mock.patch.object(vibe_cli.vibe_harness, "read_selection", return_value="opencode"),
             mock.patch.object(
@@ -119,7 +150,7 @@ class DoctorFixture(unittest.TestCase):
                     "name": "OpenCode",
                     "binary": "opencode",
                     "npm_package": "@opencode/cli",
-                    "hint": "opencode installieren",
+                    "hint": "install opencode",
                     "official": "https://example.invalid/docs",
                 },
             ),
@@ -144,8 +175,22 @@ class DoctorFixture(unittest.TestCase):
             if patcher is user_prefix_patcher:
                 self.detected_user_prefix = started
 
-    def entries(self):
-        return vibe_cli.doctor_entries()
+    def entries(self, lang=None):
+        if lang is None:
+            return vibe_cli.doctor_entries()
+        return vibe_cli.doctor_entries(lang=lang)
+
+    def with_profiles(self, rollen):
+        """Patch ``profiles_load`` on both seams (cli and agents module)."""
+        profiles = {"rollen": dict(rollen)}
+        stack = contextlib.ExitStack()
+        stack.enter_context(
+            mock.patch.object(vibe_cli, "profiles_load", return_value=profiles)
+        )
+        stack.enter_context(
+            mock.patch.object(vibe_agents, "profiles_load", return_value=profiles)
+        )
+        return stack
 
 
 class DoctorEntryTest(DoctorFixture):
@@ -193,20 +238,114 @@ class DoctorEntryTest(DoctorFixture):
     def test_grouping_comes_from_stable_keys_not_from_labels(self):
         entries = self.entries()
         by_key = {entry["key"]: entry for entry in entries}
-        expected = {**FIXED_GROUPS, **DYNAMIC_GROUPS}
 
-        for key, group in expected.items():
+        # Exactly the general checks: no java, no per-agent rows and no
+        # per-project sandbox rows may appear.
+        self.assertEqual(set(FIXED_GROUPS), set(by_key), sorted(by_key))
+        self.assertNotIn("java", by_key)
+        for key in by_key:
             with self.subTest(key=key):
-                self.assertIn(key, by_key, "Doctor-Schlüssel fehlt: " + key)
+                self.assertFalse(
+                    key.startswith("agent_"), "per-agent row: " + key)
+                self.assertFalse(
+                    key.startswith("sandbox_state_"), "per-project row: " + key)
+        for key, group in FIXED_GROUPS.items():
+            with self.subTest(key=key):
                 self.assertEqual(group, by_key[key]["group"])
-        for key, entry in by_key.items():
-            if key in expected:
-                continue
-            with self.subTest(extra=key):
-                self.assertTrue(
-                    key.startswith("agent_") or key.startswith("sandbox_state_"),
-                    "Unerwarteter Schlüssel ohne Gruppierungsregel: " + key,
-                )
+
+    def test_vibe_agent_row_is_ok_with_vibe_role_and_existing_file(self):
+        """The single agent check passes for the global ``vibe`` agent."""
+        entries = self.entries()
+        self.assertIn("vibe_agent", {e["key"] for e in entries}, entries)
+        entry = next(e for e in entries if e["key"] == "vibe_agent")
+
+        self.assertEqual("required", entry["group"], entry)
+        self.assertTrue(entry["ok"], entry)
+        self.assertEqual("", entry["remediation"], entry)
+
+    def test_vibe_agent_row_fails_without_a_vibe_role(self):
+        """Other roles (dev/review/...) never satisfy or replace the check."""
+        with self.with_profiles({"alpha": "dev", "beta": "review"}):
+            entries = self.entries()
+        by_key = {entry["key"]: entry for entry in entries}
+
+        self.assertNotIn("agent_alpha", by_key)
+        self.assertNotIn("agent_beta", by_key)
+        entry = by_key["vibe_agent"]
+        self.assertFalse(entry["ok"], entry)
+        self.assertEqual("required", entry["group"], entry)
+        self.assertTrue(entry["remediation"].strip(), entry)
+
+    def test_vibe_agent_row_fails_when_the_agent_file_is_missing(self):
+        """A ``vibe`` role whose markdown file is absent fails with remedy."""
+        with self.with_profiles({"ghost": "vibe", "alpha": "dev"}):
+            entries = self.entries()
+        self.assertIn("vibe_agent", {e["key"] for e in entries}, entries)
+        entry = next(e for e in entries if e["key"] == "vibe_agent")
+
+        self.assertFalse(entry["ok"], entry)
+        self.assertTrue(entry["remediation"].strip(), entry)
+
+    def test_doctor_entries_are_english_by_default_and_german_on_request(self):
+        """``doctor_entries(lang=...)`` localizes labels and owned hints.
+
+        English is the default (CLI); German is the UI localization. Tool
+        names (git, tmux, ...) legitimately read the same in both.
+
+        The harness probe is mocked hermetically in this fixture, so its
+        message text is not asserted per language here; probe localization
+        through doctor entries is covered with the real probe in
+        ``test_ui_language_consistency``.
+        """
+        with mock.patch.object(vibe_cli.vibe_github, "AESGCM", None):
+            en = {e["key"]: e for e in self.entries(lang="en")}
+            de = {e["key"]: e for e in self.entries(lang="de")}
+            default = {e["key"]: e for e in self.entries()}
+
+        self.assertEqual(en, default, "default doctor entries must be English")
+        self.assertEqual(set(en), set(de))
+        for key in en:
+            with self.subTest(key=key):
+                self.assertEqual(en[key]["group"], de[key]["group"])
+                self.assertEqual(en[key]["ok"], de[key]["ok"])
+
+        textual = (
+            "workspace_writable", "cryptography", "port",
+            "harness_selection", "harness", "opencode_version",
+            "vibe_agent", "models_catalog", "models_findings",
+            "disk_workspace", "disk_home",
+        )
+        for key in textual:
+            with self.subTest(key=key):
+                self.assertNotEqual(
+                    en[key]["label"], de[key]["label"], (en[key], de[key]))
+
+        for key, entry in en.items():
+            with self.subTest(lang="en", key=key):
+                text = entry["label"] + " " + entry["hint"]
+                self.assertNotRegex(text, r"[ÄÖÜäöüß]", text)
+                for fragment in GERMAN_DOCTOR_FRAGMENTS:
+                    self.assertNotIn(fragment, text.lower(), text)
+        for key in textual:
+            with self.subTest(lang="de", key=key):
+                text = de[key]["label"] + " " + de[key]["hint"]
+                for fragment in ENGLISH_DOCTOR_FRAGMENTS:
+                    self.assertNotIn(fragment, text.lower(), text)
+
+        # Production-owned failing hints differ and stay in their language.
+        for key in ("workspace_writable", "cryptography", "models_findings"):
+            with self.subTest(hint=key):
+                self.assertTrue(en[key]["hint"].strip(), en[key])
+                self.assertTrue(de[key]["hint"].strip(), de[key])
+                self.assertNotEqual(en[key]["hint"], de[key]["hint"])
+        self.assertIn("github", en["cryptography"]["hint"].lower())
+        self.assertIn("vault", en["cryptography"]["hint"].lower())
+        self.assertIn("github", de["cryptography"]["hint"].lower())
+        self.assertRegex(
+            de["cryptography"]["hint"].lower(),
+            r"tresorschlüssel|schlüsseltresor",
+            de["cryptography"]["hint"],
+        )
 
     def test_doctor_checks_are_derived_from_the_entries(self):
         entries = self.entries()
@@ -237,7 +376,9 @@ class DoctorEntryTest(DoctorFixture):
     def test_cryptography_row_names_github_tokens_and_keeps_vault_key_independent(self):
         """cryptography encrypts new GitHub tokens; the vault key does not need it."""
         with mock.patch.object(vibe_cli.vibe_github, "AESGCM", None):
-            missing = next(e for e in self.entries() if e["key"] == "cryptography")
+            missing = next(
+                e for e in self.entries(lang="de") if e["key"] == "cryptography"
+            )
 
         label = missing["label"]
         hint = missing["hint"]
@@ -307,7 +448,8 @@ class DoctorEntryTest(DoctorFixture):
                 vibe_distro, "sudo_available", return_value=sudo
             ):
                 missing = next(
-                    e for e in self.entries() if e["key"] == "cryptography"
+                    e for e in self.entries(lang="de")
+                    if e["key"] == "cryptography"
                 )
                 self.assertEqual(expected, missing["remediation"])
                 for platform in ("linux-fedora", "macos", "windows"):
@@ -329,7 +471,7 @@ class DoctorEntryTest(DoctorFixture):
     def test_opencode_install_remediation_uses_the_current_npm_package(self):
         """Die Doctor-Abhilfe installiert denselben 2.x-Pfad wie die anderen Flächen."""
         missing = {"status": "missing", "version": "", "installed": False,
-                   "message": "opencode fehlt"}
+                   "message": "opencode not found"}
         with mock.patch.object(vibe_cli.vibe_harness, "probe", return_value=missing):
             entries = self.entries()
 
@@ -376,7 +518,7 @@ class DoctorEntryTest(DoctorFixture):
         )
         detected.assert_called()
 
-    def entries_without_opencode(self, user_prefix):
+    def entries_without_opencode(self, user_prefix, lang=None):
         """Alle Doctor-Einträge mit fehlendem OpenCode und Prefix-Attrappe."""
         root = Path(self.tmp.name)
         home = root / "missing-home"
@@ -387,7 +529,7 @@ class DoctorEntryTest(DoctorFixture):
             "status": "missing",
             "version": "",
             "installed": False,
-            "message": "opencode fehlt",
+            "message": "opencode not found",
         }
         with mock.patch.dict(
             os.environ, {"HOME": str(home), "PATH": str(empty_path)}
@@ -396,7 +538,7 @@ class DoctorEntryTest(DoctorFixture):
         ), mock.patch.object(
             vibe_cli.vibe_harness, "probe", return_value=missing
         ):
-            return self.entries()
+            return self.entries(lang=lang)
 
     def test_missing_opencode_offers_one_prefixed_install_command(self):
         """Ohne Schreibrecht auf den globalen npm-Prefix erscheint genau ein
@@ -451,6 +593,18 @@ class DoctorEntryTest(DoctorFixture):
         ]
         self.assertEqual(1, len(failed_open), failed_open)
 
+    def test_missing_opencode_hint_and_label_are_english_by_default(self):
+        """Default doctor entries show the missing-opencode diagnostic in
+        English (label and probe-derived hint), never in German."""
+        entries = self.entries_without_opencode(None, lang="en")
+        harness = next(e for e in entries if e["key"] == "harness")
+
+        self.assertFalse(harness["ok"], harness)
+        self.assertIn("installed", harness["label"].lower(), harness)
+        self.assertIn("not found", harness["hint"].lower(), harness)
+        self.assertNotIn("installiert", harness["label"].lower(), harness)
+        self.assertNotIn("nicht gefunden", harness["hint"].lower(), harness)
+
     def test_installed_opencode_version_stays_diagnostic_with_distinct_label(self):
         """Eine installierte Version bleibt eine erfolgreiche Diagnosezeile
         ohne Remediation und ohne doppeltes Label."""
@@ -463,6 +617,8 @@ class DoctorEntryTest(DoctorFixture):
         self.assertEqual("", version["remediation"], version)
         self.assertNotEqual(harness["label"], version["label"])
         self.assertIn("1.2.3", version["label"], version)
+        self.assertIn("opencode version", version["label"].lower(), version)
+        self.assertIn("installed", harness["label"].lower(), harness)
 
     def test_harness_remediation_stays_global_when_no_user_prefix_needed(self):
         """Vorbedingung: globaler Prefix beschreibbar oder npm ohne Antwort.
@@ -601,7 +757,7 @@ def _doctor_label_maps():
             match = re.match(r"\s*(?:['\"])?([a-z][a-z0-9_]*)(?:['\"])?\s*:", line)
             if match and match.group(1) in found:
                 placeholders[match.group(1)].update(PLACEHOLDER.findall(line))
-        maps.append((found, placeholders))
+        maps.append((found, placeholders, keys))
     return maps
 
 
@@ -610,16 +766,24 @@ class FrontendLabelMapTest(unittest.TestCase):
 
     def test_de_and_en_label_maps_are_complete_and_identical(self):
         maps = _doctor_label_maps()
-        complete = [(keys, placeholders) for keys, placeholders in maps
+        complete = [(keys, placeholders, all_keys)
+                    for keys, placeholders, all_keys in maps
                     if set(FIXED_GROUPS) <= keys]
 
         self.assertGreaterEqual(
             len(complete), 2,
             "Es fehlen DE/EN-Label-Maps für alle stabilen Doctor-Schlüssel; "
-            "gefunden: " + repr([sorted(keys) for keys, _ in maps]),
+            "gefunden: " + repr([sorted(keys) for keys, _, _ in maps]),
         )
-        first_keys, first_placeholders = complete[0]
-        for keys, placeholders in complete[1:]:
+        # Both tables cover exactly the final doctor keys: ``vibe_agent``
+        # is present, ``java`` (and any other removed key) is not.
+        for _keys, _placeholders, all_keys in complete:
+            with self.subTest(all_keys=sorted(all_keys)):
+                self.assertEqual(set(FIXED_GROUPS), all_keys)
+                self.assertIn("vibe_agent", all_keys)
+                self.assertNotIn("java", all_keys)
+        first_keys, first_placeholders, _all = complete[0]
+        for keys, placeholders, _all_keys in complete[1:]:
             self.assertEqual(first_keys, keys)
             for key in sorted(first_keys):
                 with self.subTest(key=key):
@@ -707,7 +871,7 @@ def _doctor_fresh_attr():
     return None, None
 
 
-def _call_doctor_fresh(environ=None, runner=None, timeout=None):
+def _call_doctor_fresh(environ=None, runner=None, timeout=None, lang=None):
     """Ruft die Frischprüfung mit den in ihrer Signatur vorgesehenen Namen.
 
     Unterstützt werden die Repo-Konventionen aus ``vibe_harness.probe``
@@ -737,6 +901,7 @@ def _call_doctor_fresh(environ=None, runner=None, timeout=None):
     kwargs.update(pick(("environ", "env", "environment"), environ))
     kwargs.update(pick(("runner", "run", "run_command", "command_runner"), runner))
     kwargs.update(pick(("timeout", "timeout_s", "timeout_seconds"), timeout))
+    kwargs.update(pick(("lang", "language"), lang))
     return fn(**kwargs)
 
 
@@ -987,10 +1152,54 @@ class FreshDoctorRunnerTest(DoctorFixture):
         self.assertIn(".bashrc", joined)
         self.assertIn("vibe.vibe_cli", joined)
         self.assertIn("doctor", joined)
-        self.assertIn("--json", joined)
+        # The fresh transport may be the CLI ``--json`` surface or a direct
+        # ``doctor_entries`` call (needed to localize the child entries);
+        # either way a doctor JSON/entries payload must be requested.
+        self.assertTrue(
+            "--json" in joined or "doctor_entries" in joined, joined)
         environ = runner.calls[0]["environ"]
         if environ is not None:
             self.assertIn(str(SRC), environ.get("PYTHONPATH", ""))
+
+    def test_fresh_check_forwards_the_requested_language_to_the_child(self):
+        """``doctor_fresh(lang="de")`` must carry the language into the
+        child invocation (argv or environment) so the fresh entries come
+        back localized, and must return the child's German entries."""
+        _name, fn = _doctor_fresh_attr()
+        params = inspect.signature(fn).parameters if fn else {}
+        self.assertTrue(
+            "lang" in params or "language" in params,
+            "doctor_fresh accepts no lang/language parameter: "
+            + repr(sorted(params)),
+        )
+        child = [_doctor_entry("git", False)]
+        child[0]["label"] = "git fehlt"
+        child[0]["hint"] = "Git nicht gefunden"
+        runner = _FakeRunner(0, json.dumps(child))
+
+        result = _call_doctor_fresh(runner=runner, timeout=9, lang="de")
+
+        self.assertIs(result.get("fresh"), True, repr(result))
+        self.assertEqual(child, result.get("entries"))
+        self.assertTrue(runner.calls, "fresh check started no process")
+        call = runner.calls[0]
+        argv_text = " ".join(call["argv"])
+        lang_values = " ".join(
+            str(value)
+            for key, value in (call["environ"] or {}).items()
+            if "LANG" in str(key).upper() or "DOCTOR" in str(key).upper()
+        )
+        tokens = [
+            t.lower()
+            for t in re.split(r"[^A-Za-z0-9]+", argv_text + " " + lang_values)
+            if t
+        ]
+        self.assertTrue(
+            "de" in tokens or "lang" in argv_text.lower()
+            or "language" in argv_text.lower(),
+            "requested language 'de' does not reach the child: "
+            + argv_text + " | " + lang_values,
+        )
 
     def test_fresh_check_falls_back_to_the_process_entries(self):
         """Vorbedingung: Der Subprozess schafft die Auswertung nicht.
@@ -1109,6 +1318,45 @@ class FreshDoctorSubprocessTest(DoctorFixture):
         child = next(e for e in result["entries"] if e["key"] == "harness")
         self.assertTrue(child["ok"], repr(child))
         self.assertIn(str(fakebin), str(child["params"].get("path") or ""))
+
+    def test_fresh_entries_follow_the_requested_language(self):
+        """Real login-shell fresh runs localize the whole entry set:
+        English by default/request, German on ``lang="de"`` — including
+        the real probe message of the missing harness. The fresh runs
+        carry exactly the final doctor keys in both languages."""
+        case = Path(self.tmp.name) / "langcase"
+        home = case / "home"
+        home.mkdir(parents=True)
+        sysbin = _sysbin(case)
+        environ = _isolated_doctor_environ(
+            case, home, PATH=str(sysbin), VIBE_HARNESS="opencode"
+        )
+
+        results = {}
+        with mock.patch.dict(os.environ, environ):
+            for lang in ("en", "de"):
+                results[lang] = _call_doctor_fresh(
+                    environ=environ, timeout=60, lang=lang)
+
+        for lang, result in results.items():
+            with self.subTest(lang=lang):
+                self.assertIs(result.get("fresh"), True, repr(result))
+                keys = {e["key"] for e in result["entries"]}
+                self.assertEqual(set(FIXED_GROUPS), keys, sorted(keys))
+
+        en = {e["key"]: e for e in results["en"]["entries"]}
+        de = {e["key"]: e for e in results["de"]["entries"]}
+        self.assertIn("not found", en["harness"]["hint"].lower(), en["harness"])
+        self.assertIn(
+            "nicht gefunden", de["harness"]["hint"].lower(), de["harness"])
+        self.assertNotIn("not found", de["harness"]["hint"].lower())
+        self.assertIn(
+            "writable", en["workspace_writable"]["label"].lower())
+        self.assertRegex(
+            de["workspace_writable"]["label"].lower(), r"beschreibbar")
+        for key in ("harness", "workspace_writable", "vibe_agent"):
+            with self.subTest(key=key):
+                self.assertNotEqual(en[key]["label"], de[key]["label"])
 
 
 class SystemcheckStepTest(unittest.TestCase):
@@ -1241,9 +1489,15 @@ class DoctorApiResponseTest(DoctorFixture):
             targets.append((vibe_web, name))
         with contextlib.ExitStack() as stack:
             for module, attr in targets:
-                stack.enter_context(
-                    mock.patch.object(module, attr, return_value=fresh_result)
-                )
+                if callable(fresh_result):
+                    patcher = mock.patch.object(
+                        module, attr, side_effect=fresh_result
+                    )
+                else:
+                    patcher = mock.patch.object(
+                        module, attr, return_value=fresh_result
+                    )
+                stack.enter_context(patcher)
             handler._get_doctor({})
         return captured
 
@@ -1301,7 +1555,7 @@ class DoctorApiResponseTest(DoctorFixture):
             ],
             "only_optional_failing": [
                 _doctor_entry("cryptography", True, group="required"),
-                _doctor_entry("java", False, group="optional"),
+                _doctor_entry("disk_home", False, group="optional"),
             ],
         }
         for name, entries in cases.items():
@@ -1318,6 +1572,50 @@ class DoctorApiResponseTest(DoctorFixture):
                 self.assertIs(
                     body.get("restart_required"), False, repr(body)
                 )
+
+    def test_doctor_api_forwards_the_active_ui_language(self):
+        """``/api/doctor`` returns entries in the active UI language.
+
+        The fake ``doctor_fresh`` implements the ``doctor_fresh(lang=...)``
+        contract (localized sentinel per requested language) and records
+        the language the handler forwards. All established UI language
+        channels are set: ``ui.json`` in the fixture state dir,
+        ``VIBE_UI_LANGUAGE`` and ``vibe_web.UI_DATA``.
+        """
+        from vibe import vibe_web  # noqa: PLC0415 - Import erst im Fall
+
+        seen = {}
+
+        def fake_fresh(*args, **kwargs):
+            lang = kwargs.get("lang") or kwargs.get("language") or "en"
+            seen["lang"] = lang
+            entry = _doctor_entry("git", True)
+            entry["label"] = "git fehlt" if lang == "de" else "git missing"
+            entry["hint"] = (
+                "Git nicht gefunden" if lang == "de" else "git not found"
+            )
+            return {"entries": [entry], "fresh": True}
+
+        state_dir = Path(self.tmp.name) / "state"
+        for lang, expected_label in (("de", "git fehlt"), ("en", "git missing")):
+            with self.subTest(lang=lang):
+                seen.clear()
+                state_dir.mkdir(parents=True, exist_ok=True)
+                (state_dir / "ui.json").write_text(
+                    json.dumps({"language": lang}), encoding="utf-8")
+                with mock.patch.dict(
+                    vibe_web.UI_DATA, {"language": lang}
+                ), mock.patch.dict(
+                    os.environ, {"VIBE_UI_LANGUAGE": lang}
+                ):
+                    captured = self.doctor_payload(fake_fresh)
+
+                self.assertEqual(lang, seen.get("lang"), seen)
+                self.assertEqual(200, captured.get("code"))
+                body = captured.get("body") or {}
+                entries = body.get("entries") or []
+                self.assertEqual(1, len(entries), body)
+                self.assertEqual(expected_label, entries[0]["label"], body)
 
 
 class DoctorJsonCliTest(unittest.TestCase):
@@ -1359,6 +1657,67 @@ class DoctorJsonCliTest(unittest.TestCase):
                 self.assertIsInstance(entry, dict, repr(entry))
                 self.assertIsInstance(entry.get("ok"), bool, repr(entry))
 
+    def test_doctor_cli_stays_english_when_the_ui_language_is_german(self):
+        """Precondition: the isolated state configures German as the UI
+        language (``ui.json`` plus ``VIBE_UI_LANGUAGE``/``VIBE_LANGUAGE``).
+        Action: run ``vibe doctor --json`` and ``vibe doctor`` through the
+        real launcher. Expected: the CLI is English regardless — exactly
+        the final general keys in JSON (no java/agent/sandbox rows),
+        English labels/hints, the ``Environment`` heading and the
+        ``OK``/``FAIL``/``HINT`` status words in text mode.
+        Failure: the configured UI language leaks into the CLI.
+        """
+        environ = dict(self.environ)
+        environ.update(
+            {"VIBE_UI_LANGUAGE": "de", "VIBE_LANGUAGE": "de"})
+        state_dir = Path(environ["VIBE_STATE"])
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "ui.json").write_text(
+            json.dumps({"language": "de"}), encoding="utf-8")
+
+        def run_doctor(*arguments):
+            return subprocess.run(
+                [sys.executable, str(REPO / "bin" / "vibe"), "doctor",
+                 *arguments],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                cwd=str(REPO),
+                env=environ,
+                check=False,
+            )
+
+        proc = run_doctor("--json")
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        parsed = json.loads(proc.stdout)
+        keys = {entry["key"] for entry in parsed}
+        self.assertEqual(set(FIXED_GROUPS), keys, sorted(keys))
+        for entry in parsed:
+            with self.subTest(key=entry.get("key")):
+                text = entry["label"] + " " + entry["hint"]
+                self.assertNotRegex(text, r"[ÄÖÜäöüß]", text)
+                for fragment in GERMAN_DOCTOR_FRAGMENTS:
+                    self.assertNotIn(fragment, text.lower(), text)
+        vibe_agent = next(e for e in parsed if e["key"] == "vibe_agent")
+        self.assertFalse(
+            vibe_agent["ok"], vibe_agent,
+        )
+        self.assertTrue(vibe_agent["remediation"].strip(), vibe_agent)
+
+        text_proc = run_doctor()
+        self.assertEqual(
+            0, text_proc.returncode, text_proc.stdout + text_proc.stderr)
+        output = text_proc.stdout
+        self.assertIn("Environment", output)
+        self.assertNotIn("Umgebung", output)
+        # Fully English CLI: the release line's origin word (here the
+        # source checkout) must not leak German either.
+        self.assertNotIn("Quelle", output)
+        self.assertNotIn("unbekannt", output)
+        self.assertNotRegex(output, r"\bFEHL\b")
+        self.assertNotRegex(output, r"\bHINW\b")
+        self.assertRegex(output, r"\b(OK|FAIL|HINT)\b", output)
+
 
 class DoctorCliOutputTest(unittest.TestCase):
     """``vibe doctor``: optionale Fehlschläge sind Hinweise, keine Fehler."""
@@ -1380,20 +1739,24 @@ class DoctorCliOutputTest(unittest.TestCase):
         return out.getvalue()
 
     def test_failing_optional_check_prints_hint_and_failing_required_prints_error(self):
-        """Vorbedingung: ``git`` (Pflicht) und ``java`` (optional) fehlen,
-        ``python3`` ist vorhanden.
-        Aktion: ``cmd_doctor`` mit genau diesen Einträgen ausführen.
-        Erwartung: Die Java-Zeile beginnt mit ``HINW`` und enthält kein
-        ``FEHL``; die Git-Zeile beginnt mit ``FEHL`` und enthält kein
-        ``HINW``; die Python-Zeile bleibt ``OK``.
+        """Precondition: ``git`` (required) and ``disk_home`` (optional)
+        fail, ``python3`` passes.
+        Action: run ``cmd_doctor`` with exactly these entries.
+        Expected: the CLI is English throughout — the ``Environment``
+        heading, the optional line starts with ``HINT`` and contains no
+        ``FAIL``, the required line starts with ``FAIL`` and contains no
+        ``HINT``, the passing line stays ``OK``.
         """
         git = _doctor_entry("git", False, group="required")
-        git["hint"] = "Git fehlt"
-        java = _doctor_entry("java", False, group="optional")
-        java["hint"] = "Java 25 (JDK) installieren"
+        git["hint"] = "git not found"
+        disk_home = _doctor_entry("disk_home", False, group="optional")
+        disk_home["hint"] = "less than 5 GB free"
         python3 = _doctor_entry("python3", True, group="required")
 
-        output = self._output([python3, git, java])
+        output = self._output([python3, git, disk_home])
+
+        self.assertIn("Environment", output)
+        self.assertNotIn("Umgebung", output)
 
         def line_for(word):
             return next(
@@ -1401,13 +1764,22 @@ class DoctorCliOutputTest(unittest.TestCase):
                 if re.search(r"\b" + word + r"\b", line)
             )
 
-        java_line = line_for("java")
-        self.assertRegex(java_line, r"^\s*HINW\b", java_line)
-        self.assertNotIn("FEHL", java_line, java_line)
+        disk_line = line_for("disk_home")
+        self.assertRegex(disk_line, r"^\s*HINT\b", disk_line)
+        self.assertNotIn("FAIL", disk_line, disk_line)
         git_line = line_for("git")
-        self.assertRegex(git_line, r"^\s*FEHL\b", git_line)
-        self.assertNotIn("HINW", git_line, git_line)
+        self.assertRegex(git_line, r"^\s*FAIL\b", git_line)
+        self.assertNotIn("HINT", git_line, git_line)
         self.assertRegex(line_for("python3"), r"^\s*OK\b", output)
+
+    def test_doctor_usage_is_english(self):
+        """An invalid ``vibe doctor`` call prints the English usage line."""
+        with self.assertRaises(SystemExit) as raised:
+            vibe_cli.cmd_doctor("bogus")
+
+        message = str(raised.exception.code)
+        self.assertIn("Usage: vibe doctor [--json]", message)
+        self.assertNotIn("Aufruf", message)
 
 
 def _balanced_block(text, brace):

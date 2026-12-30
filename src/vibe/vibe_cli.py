@@ -2660,14 +2660,20 @@ def _doctor_snake(value):
     return key
 
 
-def doctor_entries():
+def doctor_entries(lang="en"):
     """Liefert die Doctor-Prüfungen als stabile, gruppierte Einträge.
 
     Jeder Eintrag trägt einen festen Schlüssel, die Gruppe ``required`` oder
-    ``optional``, das deutsche Label, dynamische ``params``, ``ok``, einen
-    Hinweis und eine kopierbare ``remediation``. Die Abhilfe ist bei jeder
-    fehlgeschlagenen Prüfung nicht leer.
+    ``optional``, ein lokalisiertes Label, dynamische ``params``, ``ok``,
+    einen Hinweis und eine kopierbare ``remediation``. Die Abhilfe ist bei
+    jeder fehlgeschlagenen Prüfung nicht leer. ``lang`` wählt die Sprache:
+    ``en`` ist der Standard der CLI, ``de`` die lokalisierte Oberfläche.
     """
+    language = "de" if str(lang or "").strip().lower().startswith("de") else "en"
+
+    def t(english, german):
+        return english if language == "en" else german
+
     paths = vibe_paths.current()
     r = []
     taken = set()
@@ -2699,31 +2705,28 @@ def doctor_entries():
     add(
         "workspace_writable",
         "required",
-        f"VIBE-Ordner beschreibbar ({workspace})",
+        t(
+            f"VIBE folder writable ({workspace})",
+            f"VIBE-Ordner beschreibbar ({workspace})",
+        ),
         {"path": workspace},
         os.access(workspace, os.W_OK),
-        "Ordner fehlt oder ist nicht beschreibbar",
+        t(
+            "Folder is missing or not writable",
+            "Ordner fehlt oder ist nicht beschreibbar",
+        ),
         "mkdir -p " + shlex.quote(str(workspace)),
     )
     tool_hints = {
         "git": "",
         "tmux": "sudo dnf install -y tmux",
-        "java": "Java 25 (JDK) installieren",
         "python3": "",
         "curl": "",
         "flock": "util-linux",
     }
-    java_packages = {
-        "debian": ["openjdk-25-jdk"],
-        "ubuntu": ["openjdk-25-jdk"],
-        "fedora": ["java-25-openjdk-devel"],
-        "arch": ["jdk-openjdk"],
-        "suse": ["java-25-openjdk-devel"],
-    }
     tool_packages = {
         "git": ["git"],
         "tmux": ["tmux"],
-        "java": java_packages.get(vibe_distro.detect(), ["java-25-openjdk-devel"]),
         "python3": ["python3"],
         "curl": ["curl"],
         "flock": ["util-linux"],
@@ -2731,12 +2734,11 @@ def doctor_entries():
     tool_groups = {
         "git": "required",
         "tmux": "required",
-        "java": "optional",
         "python3": "required",
         "curl": "required",
         "flock": "required",
     }
-    for tool in ("git", "tmux", "java", "python3", "curl", "flock"):
+    for tool in ("git", "tmux", "python3", "curl", "flock"):
         tool_path = shutil.which(tool) or ""
         add(
             tool,
@@ -2754,14 +2756,20 @@ def doctor_entries():
     add(
         "cryptography",
         "required",
-        "Python-Paket cryptography (GitHub-Token-Verschlüsselung)",
+        t(
+            "Python package cryptography (GitHub token encryption)",
+            "Python-Paket cryptography (GitHub-Token-Verschlüsselung)",
+        ),
         {"package": "cryptography"},
         vibe_github.AESGCM is not None,
-        (
+        t(
+            "New GitHub tokens cannot be encrypted: the Python package "
+            "'cryptography' is missing. The vault key continues to work "
+            "independently; cryptography is only needed for new GitHub tokens.",
             "Neue GitHub-Token können nicht verschlüsselt werden: das "
             "Python-Paket 'cryptography' fehlt. Der Tresorschlüssel "
             "funktioniert unabhängig davon weiter; cryptography wird nur "
-            "für neue GitHub-Token benötigt."
+            "für neue GitHub-Token benötigt.",
         ),
         vibe_distro.pip_install_command("cryptography"),
     )
@@ -2778,32 +2786,40 @@ def doctor_entries():
             if port_in_use(bind, port):
                 if dashboard_health(bind=bind, port=port) is None:
                     port_ok = False
-                    port_hint = "Port " + str(port) + " ist von einem fremden Dienst belegt"
+                    port_hint = t(
+                        f"Port {port} is used by another service",
+                        f"Port {port} ist von einem fremden Dienst belegt",
+                    )
                     port_fix = "vibe ui start --port " + str(port)
         except (OSError, ValueError):
             pass
     add(
         "port",
         "required",
-        ("Dashboard-Port " + str(port)) if port else "Dashboard-Port",
+        t(f"Dashboard port {port}", f"Dashboard-Port {port}") if port else t(
+            "Dashboard port", "Dashboard-Port"
+        ),
         {"port": port, "bind": bind},
         port_ok,
         port_hint,
         port_fix,
     )
+    selection_error = ""
     try:
         selected = vibe_harness.read_selection(paths.state)
-        selection_error = ""
     except vibe_harness.HarnessError as error:
         selected = None
         selection_error = str(error)
     add(
         "harness_selection",
         "required",
-        "Harness-Auswahl",
+        t("Harness selection", "Harness-Auswahl"),
         {"harness": selected or ""},
         selected is not None,
-        selection_error,
+        t(
+            "Harness selection is invalid",
+            "Harness-Auswahl ist ungültig",
+        ) if selection_error else "",
         "vibe harness use opencode",
     )
     info = None
@@ -2814,17 +2830,27 @@ def doctor_entries():
             selection_error = str(error)
     if info:
         resolved_binary = vibe_harness.binary_path(selected)
-        installed = bool(resolved_binary)
         node_ok = True
-        hint = info["hint"] if not installed else ""
+        probe = vibe_harness.probe(
+            selected, binary=resolved_binary or None, lang=language
+        )
+        # Ein aufgelöstes Binary genügt nicht, wenn die Probe den Harness
+        # ausdrücklich als fehlend meldet (etwa weil es nicht startbar ist).
+        installed = bool(resolved_binary) and str(
+            probe.get("status") or ""
+        ) != "missing"
+        hint = ""
+        if not installed:
+            hint = str(probe.get("message") or "") or t(
+                f"{info['binary']} not found",
+                f"{info['binary']} wurde nicht gefunden",
+            )
         if selected == "pi" and shutil.which("node") is None:
             node_ok = False
-            hint = "Node.js 22.19 oder neuer installieren: " + info["official"]
-        probe = None
-        if selected == "opencode":
-            probe = vibe_harness.probe("opencode", binary=resolved_binary or None)
-            if not installed:
-                hint = str(probe.get("message") or "") or info["hint"]
+            hint = t(
+                "Install Node.js 22.19 or newer: " + info["official"],
+                "Node.js 22.19 oder neuer installieren: " + info["official"],
+            )
         package = info.get("npm_package")
 
         def npm_remediation(pkg):
@@ -2847,7 +2873,10 @@ def doctor_entries():
         add(
             "harness",
             "required",
-            info["name"] + " installiert (" + info["binary"] + ")",
+            t(
+                info["name"] + " installed (" + info["binary"] + ")",
+                info["name"] + " installiert (" + info["binary"] + ")",
+            ),
             {
                 "harness": selected,
                 "binary": info["binary"],
@@ -2858,97 +2887,139 @@ def doctor_entries():
             hint,
             remediation,
         )
+        # Die installierte Version dient nur der Diagnose; vibe verlangt
+        # keine Zielversion. Eine unbekannte oder fehlende Version ist kein
+        # Fehler und trägt nie eine eigene Installationsabhilfe.
+        version = str(probe.get("version") or "")
+        status = str(probe.get("status") or "")
         if selected == "opencode":
-            # Die installierte Version dient nur der Diagnose; vibe verlangt
-            # keine Zielversion. Eine unbekannte Version ist kein Fehler.
-            # Fehlt das Binary, trägt die Harness-Zeile bereits die einzige
-            # Installationsabhilfe; keine doppelte Fehlerzeile ergänzen.
-            if installed:
-                if probe["status"] == "ready":
-                    version = str(probe.get("version") or "")
-                    version_label = "opencode-Version " + (version or "unbekannt")
-                    version_ok = True
-                    version_hint = ""
-                elif probe.get("installed"):
-                    version = ""
-                    version_label = "opencode installiert"
-                    version_ok = True
-                    version_hint = ""
-                else:
-                    version = ""
-                    version_label = "opencode installiert"
-                    version_ok = False
-                    version_hint = str(probe.get("message") or "")
-                version_remediation = ""
-                if not version_ok:
-                    version_remediation = npm_remediation(info.get("npm_package") or info["binary"])
-                add(
-                    "opencode_version",
-                    "required",
-                    version_label,
-                    {"harness": "opencode", "version": version, "status": probe["status"]},
-                    version_ok,
-                    version_hint,
-                    version_remediation,
+            if status == "ready":
+                version_label = t(
+                    "opencode version " + (version or "unknown"),
+                    "opencode-Version " + (version or "unbekannt"),
+                )
+            elif probe.get("installed"):
+                version_label = t(
+                    "opencode installed",
+                    "opencode installiert",
+                )
+            else:
+                version_label = t(
+                    "opencode version not available",
+                    "opencode-Version nicht verfügbar",
                 )
         else:
-            probe = vibe_harness.probe(selected, binary=resolved_binary or None)
-            version = str(probe.get("version") or "")
-            add(
-                "opencode_version",
-                "required",
-                info["name"] + "-Version " + (version or "?"),
-                {"harness": selected, "version": version, "status": probe["status"]},
-                probe["status"] == "ready",
-                str(probe.get("message") or ""),
-                "npm install -g " + str(info.get("npm_package") or info["binary"]),
-            )
+            if status == "ready":
+                version_label = t(
+                    info["name"] + " version " + (version or "unknown"),
+                    info["name"] + "-Version " + (version or "unbekannt"),
+                )
+            elif probe.get("installed"):
+                version_label = t(
+                    info["name"] + " installed",
+                    info["name"] + " installiert",
+                )
+            else:
+                version_label = t(
+                    info["name"] + " version not available",
+                    info["name"] + "-Version nicht verfügbar",
+                )
+        add(
+            "opencode_version",
+            "required",
+            version_label,
+            {"harness": selected, "version": version, "status": status},
+            True,
+            "",
+            "",
+        )
     else:
         add(
             "harness",
             "required",
-            "Harness",
+            t("Harness installed", "Harness installiert"),
             {"harness": selected or ""},
             False,
-            selection_error,
+            t(
+                "Harness selection is invalid",
+                "Harness-Auswahl ist ungültig",
+            ) if selection_error else "",
             "vibe harness use opencode",
         )
         add(
             "opencode_version",
             "required",
-            "opencode-Version",
-            {"harness": ""},
+            t(
+                "opencode version not available",
+                "opencode-Version nicht verfügbar",
+            ),
+            {"harness": selected or ""},
             True,
             "",
             "",
         )
-    for a, role in sorted(profiles_load().get("rollen", {}).items()):
-        add(
-            "agent_" + _doctor_snake(a),
-            "required",
-            f"Agent {a} ({role})",
-            {"agent": a, "role": role},
-            os.path.exists(os.path.join(paths.agents_dir, a + ".md")),
-            "Agentendatei fehlt",
-            "vibe agents",
+    roles = {}
+    try:
+        profiles = profiles_load() or {}
+        roles = profiles.get("rollen", {}) or {}
+        if not isinstance(roles, dict):
+            roles = {}
+    except Exception:  # pylint: disable=broad-exception-caught - Doctor bleibt lesbar
+        roles = {}
+    vibe_names = sorted(
+        str(name) for name, role in roles.items() if role == "vibe"
+    )
+    vibe_name = ""
+    for candidate in vibe_names:
+        if os.path.exists(os.path.join(str(paths.agents_dir), candidate + ".md")):
+            vibe_name = candidate
+            break
+    if not vibe_name and vibe_names:
+        vibe_name = vibe_names[0]
+    vibe_ok = bool(vibe_name) and os.path.exists(
+        os.path.join(str(paths.agents_dir), vibe_name + ".md")
+    )
+    if not vibe_name:
+        vibe_hint = t(
+            "No agent with role vibe configured",
+            "Kein Agent mit Rolle vibe eingerichtet",
         )
+    elif not vibe_ok:
+        vibe_hint = t(
+            f"Agent file missing: {vibe_name}.md",
+            f"Agentendatei fehlt: {vibe_name}.md",
+        )
+    else:
+        vibe_hint = ""
+    add(
+        "vibe_agent",
+        "required",
+        t("Vibe agent configured", "Vibe-Agent eingerichtet"),
+        {"agent": vibe_name, "role": "vibe"},
+        vibe_ok,
+        vibe_hint,
+        "vibe agents",
+    )
     catalog = models_info()
     add(
         "models_catalog",
         "required",
-        "models.json (Modellkatalog)",
+        t("models.json (model catalog)", "models.json (Modellkatalog)"),
         {"models": len(catalog.get("models") or {})},
         bool(catalog.get("models")),
-        "install-vibe.sh ausführen",
+        t("Run install-vibe.sh", "install-vibe.sh ausführen"),
         "bash install-vibe.sh",
     )
     add(
         "models_findings",
         "required",
-        "Modellkatalog belegt",
+        t("Model catalog findings", "Modellkatalog-Befunde"),
         {"findings": len(catalog.get("findings") or [])},
         not catalog.get("findings"),
-        "vibe models zeigt Quellen, Datum und Befunde",
+        t(
+            "vibe models shows sources, date and findings",
+            "vibe models zeigt Quellen, Datum und Befunde",
+        ),
         "vibe models",
     )
     workspace_target = workspace
@@ -2959,23 +3030,30 @@ def doctor_entries():
         workspace_target = parent
     if workspace_target and os.path.isdir(workspace_target):
         st = shutil.disk_usage(workspace_target)
+        gigabytes = st.free // 2**30
         add(
             "disk_workspace",
             "optional",
-            f"freier Platz auf Datenpartition: {st.free // 2**30} GB",
+            t(
+                f"Free space on data partition: {gigabytes} GB",
+                f"Freier Platz auf Datenpartition: {gigabytes} GB",
+            ),
             {"path": workspace_target, "bytes": st.free},
             st.free > 10 * 2**30,
-            "unter 10 GB",
+            t("Less than 10 GB free", "Unter 10 GB frei"),
             "vibe sandbox prune",
         )
     else:
         add(
             "disk_workspace",
             "optional",
-            "freier Platz auf Datenpartition",
+            t(
+                "Free space on data partition",
+                "Freier Platz auf Datenpartition",
+            ),
             {"path": workspace},
             False,
-            "Arbeitsbereich fehlt",
+            t("Workspace is missing", "Arbeitsbereich fehlt"),
             "mkdir -p " + shlex.quote(str(workspace)),
         )
     home = os.path.expanduser("~")
@@ -2986,48 +3064,19 @@ def doctor_entries():
     except OSError:
         home_free = 0
         home_ok = False
+    home_gigabytes = home_free // 2**30
     add(
         "disk_home",
         "optional",
-        f"freier Platz im Home: {home_free // 2**30} GB",
+        t(
+            f"Free space in home folder: {home_gigabytes} GB",
+            f"Freier Platz im Benutzerordner: {home_gigabytes} GB",
+        ),
         {"path": home, "bytes": home_free},
         home_ok,
-        "unter 5 GB",
+        t("Less than 5 GB free", "Unter 5 GB frei"),
         "du -sh ~/.cache",
     )
-    # AP6: Die Belegung von /dev/shm je Projekt sichtbar machen, damit ein
-    # Leck auffällt, bevor die Partition vollläuft.
-    try:
-        from vibe import vibe_sandbox  # noqa: PLC0415
-
-        limit = vibe_sandbox.SANDBOX_STATE_MAX_BYTES
-    except ImportError:
-        limit = 512 * 1024 * 1024
-    for project_name in projects():
-        try:
-            usage = sandbox_status(project_name).get("state_bytes", 0)
-        except Exception as error:  # noqa: BLE001 - Doctor bleibt lesbar
-            add(
-                "sandbox_state_" + _doctor_snake(project_name),
-                "optional",
-                "Sandbox-Zustand " + project_name,
-                {"project": project_name, "bytes": 0},
-                False,
-                str(error),
-                "vibe sandbox prune",
-            )
-            continue
-        over = usage > limit
-        add(
-            "sandbox_state_" + _doctor_snake(project_name),
-            "optional",
-            "Sandbox-Zustand " + project_name + ": " + _human_size(usage),
-            {"project": project_name, "bytes": usage, "limit": limit},
-            not over,
-            ("über " + _human_size(limit) + "; vibe sandbox prune") if over else "",
-            "vibe sandbox prune",
-            warn=over,
-        )
     return r
 
 
@@ -3081,7 +3130,9 @@ def _doctor_json(output):
     return None
 
 
-def doctor_fresh(environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT):
+def doctor_fresh(
+    environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT, lang="en"
+):
     """Prüft die Umgebung in einer frischen Login-Shell.
 
     Ein langlebiger Dashboard-Prozess behält den Importstatus und den PATH
@@ -3090,19 +3141,23 @@ def doctor_fresh(environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT):
     eine Login-Shell, liest ``~/.bashrc`` fehlertolerant neu ein und führt
     ``vibe doctor --json`` mit demselben Interpreter und derselben Umgebung
     aus. So entsteht dieselbe Sicht wie bei einem Doctor-Lauf im Terminal.
+    ``lang`` wird an den Kindprozess weitergegeben, damit CLI (``en``) und
+    lokalisierte Oberfläche (``de``) dieselbe Sprache sehen.
 
     Rückgabe: ``{"entries": [...], "fresh": True}``; bei Zeitüberschreitung,
     fehlender Shell oder unbrauchbarer Ausgabe
-    ``{"entries": doctor_entries(), "fresh": False}``. Es wird nie eine
-    Ausnahme nach oben gereicht.
+    ``{"entries": doctor_entries(lang=lang), "fresh": False}``. Es wird nie
+    eine Ausnahme nach oben gereicht.
     """
+    language = "de" if str(lang or "").strip().lower().startswith("de") else "en"
     env = dict(os.environ if environ is None else environ)
     source = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
     inner = (
         "source ~/.bashrc >/dev/null 2>&1 || true; "
-        "exec " + shlex.quote(sys.executable) + " -m vibe.vibe_cli doctor --json"
+        "exec " + shlex.quote(sys.executable)
+        + " -m vibe.vibe_cli doctor --json --lang " + shlex.quote(language)
     )
     argv = ["bash", "-lc", inner]
     try:
@@ -3123,7 +3178,7 @@ def doctor_fresh(environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT):
     except Exception:  # pylint: disable=broad-exception-caught - Fallback statt Fehler
         pass
     try:
-        return {"entries": doctor_entries(), "fresh": False}
+        return {"entries": doctor_entries(lang=language), "fresh": False}
     except Exception:  # pylint: disable=broad-exception-caught - Antwort bleibt lesbar
         return {"entries": [], "fresh": False}
 
@@ -3131,39 +3186,53 @@ def doctor_fresh(environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT):
 def cmd_doctor(*arguments):
     """Zeigt die Umgebungsprüfung als Text; ``--json`` liefert die Einträge."""
     options = [str(value) for value in arguments if value]
-    as_json = "--json" in options
-    expected = 1 if as_json else 0
-    if len(options) != expected:
-        sys.exit("Aufruf: vibe doctor [--json]")
+    as_json = False
+    lang = "en"
+    index = 0
+    while index < len(options):
+        value = options[index]
+        if value == "--json":
+            as_json = True
+            index += 1
+            continue
+        if value == "--lang" and index + 1 < len(options):
+            requested = options[index + 1]
+            if requested not in ("en", "de"):
+                sys.exit("Usage: vibe doctor [--json]")
+            lang = requested
+            index += 2
+            continue
+        sys.exit("Usage: vibe doctor [--json]")
     if as_json:
-        print(json.dumps(doctor_entries(), indent=2, ensure_ascii=False))
+        print(json.dumps(doctor_entries(lang=lang), indent=2, ensure_ascii=False))
         return
     release = vibe_paths.release_info(vibe_paths.current())
-    origin = {"installation": "Installation", "quelle": "Quelle"}.get(
-        release["origin"], "unbekannt"
-    )
-    print(col("b", "Umgebung"))
+    origin = {
+        "installation": "Installation",
+        "quelle": "Source",
+    }.get(release["origin"], "unknown")
+    print(col("b", "Environment"))
     print(
-        "  Release: Version "
+        "  Release: version "
         + release["version"]
-        + (" · Commit " + release["commit"] if release["commit"] else "")
+        + (" · commit " + release["commit"] if release["commit"] else "")
         + " · "
         + origin
     )
-    for entry in doctor_entries():
+    for entry in doctor_entries(lang=lang):
         label = entry["label"]
         ok = entry["ok"]
         hint = entry.get("hint", "")
         if ok and hint:
-            print(f"  {col('y', 'HINW')} {label} -> {hint}")
+            print(f"  {col('y', 'HINT')} {label} -> {hint}")
         elif not ok and entry.get("group") == "optional":
             print(
-                f"  {col('y', 'HINW')} {label}"
+                f"  {col('y', 'HINT')} {label}"
                 + (f" -> {hint}" if hint else "")
             )
         else:
             print(
-                f"  {col('g', 'OK  ') if ok else col('r', 'FEHL')} {label}"
+                f"  {col('g', 'OK  ') if ok else col('r', 'FAIL')} {label}"
                 + (f"  -> {hint}" if not ok and hint else "")
             )
 

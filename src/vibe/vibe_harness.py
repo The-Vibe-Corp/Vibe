@@ -231,11 +231,16 @@ def binary_path(name, which=None, environ=None):
     return ""
 
 
-def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, environ=None):
+def probe(
+    name=None, state_dir=None, binary=None, runner=None, timeout=10,
+    environ=None, lang="de",
+):
     """Prüft, ob der Harness startbar ist, ohne eine Modellaufgabe zu senden.
 
     ``status`` ist ``ready``, ``missing``, ``timeout``, ``error`` oder
-    ``unknown`` (Programm antwortet, aber ohne erkennbare Version).
+    ``unknown`` (Programm antwortet, aber ohne erkennbare Version). ``lang``
+    wählt die Sprache der ``message`` (``de`` bleibt der Standard für
+    bestehende Aufrufer, ``en`` für die englische CLI).
     """
     if name is None:
         if state_dir is None:
@@ -265,22 +270,35 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
         "version": "",
         "message": "",
     }
+    english = str(lang or "").strip().lower().startswith("en")
     if code == 127:
         result.update(
             status="missing",
-            message=f"{info['name']} wurde nicht gefunden ({target}; PATH prüfen oder installieren).",
+            message=(
+                f"{info['name']} not found ({target}; check PATH or install)."
+                if english
+                else f"{info['name']} wurde nicht gefunden ({target}; PATH prüfen oder installieren)."
+            ),
         )
         return result
     if code == 124:
         result.update(
             status="timeout",
-            message=f"Zeitüberschreitung: {target} --version antwortet nicht innerhalb von {timeout:g} s.",
+            message=(
+                f"Timeout: {target} --version did not answer within {timeout:g} s."
+                if english
+                else f"Zeitüberschreitung: {target} --version antwortet nicht innerhalb von {timeout:g} s."
+            ),
         )
         return result
     if code != 0:
         result.update(
             status="error",
-            message=f"{target} --version endete mit Exit {code}: {_short(output)}",
+            message=(
+                f"{target} --version ended with exit {code}: {_short(output)}"
+                if english
+                else f"{target} --version endete mit Exit {code}: {_short(output)}"
+            ),
         )
         return result
 
@@ -289,7 +307,13 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
         result.update(
             status="unknown",
             installed=True,
-            message=f"{info['name']} ist vorhanden, die Version wurde aber nicht erkannt: {_short(output) or '(leer)'}",
+            message=(
+                f"{info['name']} is installed, but the version could not be recognized: "
+                f"{_short(output) or '(empty)'}"
+                if english
+                else f"{info['name']} ist vorhanden, die Version wurde aber nicht erkannt: "
+                f"{_short(output) or '(leer)'}"
+            ),
         )
         return result
     version = ".".join(match.groups())
@@ -297,7 +321,11 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
         status="ready",
         installed=True,
         version=version,
-        message=f"{info['name']} {version} ist vorhanden.",
+        message=(
+            f"{info['name']} {version} is available."
+            if english
+            else f"{info['name']} {version} ist vorhanden."
+        ),
     )
     return result
 

@@ -3301,9 +3301,9 @@ class SandboxStateCliTest(SandboxStateFixture):
 
         self.addCleanup(restore)
         self.cli = load_cli(self.root)
-        # Hermetisch: doctor_checks() fragt beim fehlenden Harness den
+        # Hermetisch: doctor_entries() fragt beim fehlenden Harness den
         # globalen npm-Prefix ab; in diesen CLI-Tests darf kein echter
-        # npm-Prozess starten (die Sandbox-Zeilen hängen nicht daran).
+        # npm-Prozess starten (die Sandbox-Prüfungen hängen nicht daran).
         prefix_patch = mock.patch.object(
             self.cli.vibe_harness, "user_npm_prefix", return_value=None
         )
@@ -3364,30 +3364,46 @@ class SandboxStateCliTest(SandboxStateFixture):
             "Keine menschlich lesbare Zustandsgröße in: " + repr(usage_lines),
         )
 
-    def test_doctor_lists_per_project_sandbox_usage(self):
+    def test_doctor_does_not_list_per_project_sandbox_usage(self):
+        """Doctor checks only general requirements: no per-project
+        ``sandbox_state_<project>`` row for this project's state."""
         self.make_state(self.project, b"z" * 1024 * 1024)
 
-        rows = self.cli.doctor_checks()
-        mine = [row for row in rows if "proj" in row[0]]
+        entries = self.cli.doctor_entries()
+        keys = {entry["key"] for entry in entries}
 
-        self.assertTrue(mine, "doctor nennt keinen Sandbox-Zustand je Projekt: " + repr(rows))
-        self.assertTrue(all(row[1] for row in mine), mine)
-        self.assertRegex(" ".join(row[0] + " " + row[2] for row in mine), r"\d")
+        self.assertNotIn("sandbox_state_proj", keys, sorted(keys))
+        self.assertFalse(
+            any(key.startswith("sandbox_state_") for key in keys), sorted(keys))
+        self.assertFalse(
+            any(
+                (entry.get("params") or {}).get("project") == "proj"
+                for entry in entries
+            ),
+            entries,
+        )
 
-    def test_doctor_flags_project_sandbox_usage_above_the_cap(self):
+    def test_doctor_does_not_flag_per_project_sandbox_usage_above_the_cap(self):
+        """Even above the per-project state cap, doctor stays general:
+        sandbox usage is a project matter (``vibe sandbox``), not a
+        general Vibe requirement row."""
         state = self.make_state(self.project)
         big = state / "tmp" / "gross.bin"
         big.parent.mkdir(parents=True, exist_ok=True)
         with open(big, "wb") as handle:
             handle.truncate(600 * 1024 * 1024)
 
-        rows = self.cli.doctor_checks()
-        mine = [row for row in rows if "proj" in row[0]]
+        entries = self.cli.doctor_entries()
+        keys = {entry["key"] for entry in entries}
 
-        self.assertTrue(mine, "doctor nennt keinen Sandbox-Zustand je Projekt: " + repr(rows))
-        self.assertTrue(
-            any((not row[1]) or row[2] for row in mine),
-            "Überschreitung der Zustandsgrenze wird nicht gemeldet: " + repr(mine),
+        self.assertFalse(
+            any(key.startswith("sandbox_state_") for key in keys), sorted(keys))
+        self.assertFalse(
+            any(
+                (entry.get("params") or {}).get("project") == "proj"
+                for entry in entries
+            ),
+            entries,
         )
 
 

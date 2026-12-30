@@ -234,6 +234,7 @@ Living documentation: [Costs, environment, and diagnostics](current/costs-diagno
 - [GH-87.md](GH-87.md) — remove the legacy router reconnect integration
 - [GH-99.md](GH-99.md) — persisted per-package costs independent of sessions
 - [GH-456.md](GH-456.md) — system check separates admin system packages from user-local tools, one OpenCode install command, and a precise cryptography/GitHub-token hint independent of the vault key
+- [GH-311.md](GH-311.md) — doctor checks only general Vibe requirements, one Vibe-agent check, English CLI, and UI-language-localized entries
 
 ### Dashboard UI shell
 

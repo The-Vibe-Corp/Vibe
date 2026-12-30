@@ -187,15 +187,14 @@ window.addEventListener('hashchange', function () {
   nvSetupGuideTimerClear();
 });
 
-/* GH-291: Doctor-Zeilen werden über ihren stabilen Schlüssel erkannt
+/* GH-291/GH-311: Doctor-Zeilen werden über ihren stabilen Schlüssel erkannt
    (Gruppierung, OpenCode-Link). Bekannte Schlüssel werden im englischen Modus
-   über die Tabelle übersetzt; im deutschen Modus bleibt der deutsche
+   über die Tabelle übersetzt; im deutschen Modus bleibt der lokalisierte
    Backend-Anzeigetext erhalten. Beide Tabellen decken dieselben Schlüssel mit
    identischen Platzhaltern ab. */
 var NV_DOCTOR_LABELS_DE = {git: 'git',
   workspace_writable: 'VIBE-Ordner beschreibbar ({{path}})',
   tmux: 'tmux',
-  java: 'java',
   python3: 'python3',
   curl: 'curl',
   flock: 'flock',
@@ -204,6 +203,7 @@ var NV_DOCTOR_LABELS_DE = {git: 'git',
   harness_selection: 'Harness-Auswahl',
   harness: '{{binary}} installiert',
   opencode_version: 'opencode-Version {{version}}',
+  vibe_agent: 'Vibe-Agent eingerichtet',
   models_catalog: 'Modellkatalog',
   models_findings: 'Modellkatalog-Warnungen',
   disk_workspace: 'Freier Platz im Arbeitsordner',
@@ -213,7 +213,6 @@ var NV_DOCTOR_LABELS_DE = {git: 'git',
 var NV_DOCTOR_LABELS_EN = {git: 'git',
   workspace_writable: 'VIBE folder writable ({{path}})',
   tmux: 'tmux',
-  java: 'java',
   python3: 'python3',
   curl: 'curl',
   flock: 'flock',
@@ -222,6 +221,7 @@ var NV_DOCTOR_LABELS_EN = {git: 'git',
   harness_selection: 'Harness selection',
   harness: '{{binary}} installed',
   opencode_version: 'opencode version {{version}}',
+  vibe_agent: 'Vibe agent configured',
   models_catalog: 'Model catalog',
   models_findings: 'Model catalog warnings',
   disk_workspace: 'Free space in the workspace',

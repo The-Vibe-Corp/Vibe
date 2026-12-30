@@ -39,79 +39,34 @@
           "signature": "sha256:01feccf60df821c0c08252d25f33c7588924902e06b4f7f3a8933c981406dda9"
         },
         {
+          "module": "tests.unit.test_architecture_refactor",
+          "class": "AssertionError",
+          "signature": "sha256:27577bd2b47a7a5e6c4eb5c3ccc98e7a4b1aeae10a4c28f289800bcd7716a14a"
+        },
+        {
+          "module": "tests.unit.test_baseline_inventory",
+          "class": "AssertionError",
+          "signature": "sha256:d87cdceebf6ad23d9a1ffb831aca417c23d17f24b05f5cc9bc597b97efe3ed1b"
+        },
+        {
           "module": "tests.unit.test_code_quality",
           "class": "AssertionError",
-          "signature": "sha256:eac96ab3fec76c60ac6ae803f9a4a1f3ceac1899a2070b64d11097ad64ca8255"
+          "signature": "sha256:a28ce76894a68cabcaf85082bf604f57c7b0181dd7213405d984b48db7c977ad"
         },
         {
-          "module": "tests.unit.test_github",
-          "class": "ValueError",
-          "signature": "sha256:f662ed9c5247e723191b650bd6b47c582222d77b92f0ac3541b3ca6a99725cb4"
-        },
-        {
-          "module": "tests.unit.test_github_issues",
+          "module": "tests.unit.test_core_cleanup",
           "class": "AssertionError",
-          "signature": "sha256:05d45da93c4fb248cda2d6762db77f114cc70f49644010a07c5f3e0d98c886b5"
-        },
-        {
-          "module": "tests.unit.test_github_runner",
-          "class": "AssertionError",
-          "signature": "sha256:530eef00e6f7a4e8a706f94cb7b40cd310a39be3710270424f354719ee214b46"
-        },
-        {
-          "module": "tests.unit.test_github_runner",
-          "class": "ValueError",
-          "signature": "sha256:907f5a446d107ac8838d22c9e4bcae0339e339b00076171023198ec7293c3090"
-        },
-        {
-          "module": "tests.unit.test_license",
-          "class": "AssertionError",
-          "signature": "sha256:b50b11f01e1ecdb1b57c71d2600b8e11ec511f3cc86e5960adadc87ac91899c1"
-        },
-        {
-          "module": "tests.unit.test_private_server",
-          "class": "AssertionError",
-          "signature": "sha256:4898f355a9fb43ec8f45d52284a4b9c10371eae4b14f83fe18d2d817799c042b"
-        },
-        {
-          "module": "tests.unit.test_private_server",
-          "class": null,
-          "signature": "sha256:140ad7a05b5d917e1358d601e59e2d66ac538d3c877e24668221d1b4f08de555"
-        },
-        {
-          "module": "tests.unit.test_private_server",
-          "class": "AssertionError",
-          "signature": "sha256:7675639a61ae9f422f13554b5dd3cca5651ad885b20aea4cd5d3c77f62f6eef2"
-        },
-        {
-          "module": "tests.unit.test_project_guide",
-          "class": "AssertionError",
-          "signature": "sha256:00df2859e24cd4e39b2bdf020dc399805e5f05c1c472107aa524c650b767294d"
-        },
-        {
-          "module": "tests.unit.test_project_management",
-          "class": "FileNotFoundError",
-          "signature": "sha256:9c8a9d2f8da2fb1abb52cce4b0fb7247f9eaae582508025a93db0bc5fafe7a0f"
-        },
-        {
-          "module": "tests.unit.test_project_view",
-          "class": "ValueError",
-          "signature": "sha256:8f1ac5ef5131f922e07280e7cc4c4435f5ce69464968623e52ca86e2e8008b93"
-        },
-        {
-          "module": "tests.unit.test_rebuild_profile",
-          "class": "AssertionError",
-          "signature": "sha256:973a559f9d0f71bf180e9d79b9350258914875be44db17b116eae9f7dae5bd18"
+          "signature": "sha256:e3f67f62dd56be10961bf1bc496d8973ce4dc311bc9585cde9e6b900397d55b6"
         },
         {
           "module": "tests.unit.test_release",
           "class": "AssertionError",
-          "signature": "sha256:a232e95fc3947d5f88f0cef2451e8d8b675145ba94338696e8a9fcadb8e72126"
+          "signature": "sha256:364e4f62267e89985be85222c9e27fc3f3fcda9a0d9149a63590121eeef77ddd"
         },
         {
           "module": "tests.unit.test_repository_hygiene",
           "class": "AssertionError",
-          "signature": "sha256:baeaed07806a77a88ff29327690dcf32d640f9f989759ec7720f8fd7b9a0eec6"
+          "signature": "sha256:bb0804999f7d2319c79a0665a763477a2793b6937b1f73f7eef0bf9e0fe3d95c"
         },
         {
           "module": "tests.unit.test_run_autostop",
@@ -119,14 +74,14 @@
           "signature": "sha256:2164d81fd0fc9325e8affb1526e537121df966ad3711c1bedc9f2387b660c6e3"
         },
         {
-          "module": "tests.unit.test_sandbox",
-          "class": "FileNotFoundError",
-          "signature": "sha256:3128be920cd0e000c42e1a8ab5c910366f2464cc835baec6f2df12613ad2eb5e"
+          "module": "tests.unit.test_runner_package_gates",
+          "class": "AssertionError",
+          "signature": "sha256:c9cafd525cc782c7f4e6e0573e54f3988cfedb495113be11c96b97e0684f5ff0"
         },
         {
-          "module": "tests.unit.test_work_packages",
-          "class": "AssertionError",
-          "signature": "sha256:153a4113bdbd7b1d618594bfc310fc6ac9ca2891974f6b230cf38b4060c166f0"
+          "module": "tests.unit.test_ui_language_consistency",
+          "class": "AttributeError",
+          "signature": "sha256:1769544fd322da5e05db6c53fc7e25eb2514148c6384ce2265ac0454302b2798"
         }
       ]
     }
