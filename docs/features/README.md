@@ -47,6 +47,7 @@ Living documentation: [Work packages, feedback, and ticket store](current/work-p
 - [GH-449.md](GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
 - [GH-454.md](GH-454.md) — web template README start/test guide and copyable acceptance hint in the result card
 - [GH-461.md](GH-461.md) — structured last-commit display and PO-oriented summary draft without empty placeholder facts
+- [GH-493.md](GH-493.md) — result card shows proven, not individually checked, and open criteria without failure symbols
 - [GH-501.md](GH-501.md) — failed final verification no longer blocks merged tickets; blocked legacy packages are repaired by a normal run
 - [V-009.md](V-009.md) — stabilize ticket and feedback processing
 - [worknotes-nachweis-sync.md](worknotes-nachweis-sync.md) — write ticket evidence back without versioning
@@ -277,6 +278,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-462.md](GH-462.md) — finish missing-step separator, distinct save label for the test-suite editor, and chat reload recovery during a running answer
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
+- [GH-496.md](GH-496.md) — dedicated key-check running state without contradictory warnings, clear failure alert, and retry on check errors
 
 ### Cross-cutting and internal work
 

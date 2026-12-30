@@ -22,6 +22,24 @@
    "grund": "GH-492 (OpenCode-Setup-Schritt erst mit verbundenem Zugang erledigt): src/vibe/vibe_setup.py bindet in _opencode_probe den Zugang ueber die leichte Pruefung vibe_setup_opencode.access_connected(paths) ein. Bei Installation ohne nutzbaren Zugang liefert der Probe den Zustand open mit Code opencode_access_missing und, sofern die Version bekannt ist, params.version; unbekannte Version ohne Zugang meldet denselben Code ohne Version. Mit verbundenem Zugang bleiben opencode_ready bzw. opencode_unknown_version unveraendert, fehlende Installation bleibt waiting/opencode_missing. _detected_version meldet und speichert die erkannte Version auch waehrend der Schritt offen ist, ohne den Schritt als done zu speichern. src/vibe/vibe_setup_opencode.py ergaenzt access_connected(paths, deps): verbundener Anbieter nach dem GH-373-Gate zaehlt ohne Lesen des Modellstands, sonst nur ein nutzbares keyloses Free-Modell bei nutzbarer CLI (Probe ready/assumed mit Version, kein Harness-Fehler); Fehler ergeben False. Produktionsaufrufe werden je Zustandsordner fuer ACCESS_CACHE_TTL (2 s) zwischengespeichert, injizierte deps umgehen den Cache, und jede POST-Aktion sowie forget_access_cache() verwerfen den Stand sofort. bin/web/nova-setup.js ergaenzt opencode_access_missing in NV_SETUP_CODE_MESSAGES und NV_SETUP_CODE_HINTS sowie die deutschen Quelltexte und englischen Uebersetzungen im VIBE_I18N.extend-Block; Meldung und Hinweis nennen fehlenden Anbieter/Zugang in DE/EN. Tests decken Zugangspruefung inkl. Gate, Cache/Invalidierung, Setup-Probe samt Fortschritt/Navigation und Abschluss-Fehlstellenliste sowie den Browserzustand nach Installation ohne verbundenen Provider ab. Living-Docs und Handbuch aktualisiert; Manifestgroessen und SHA-256 der geaenderten Programmdateien wurden erneuert."
   },
   {
+   "arbeitspaket": "GH-493",
+   "dateien": [
+    "src/vibe/vibe_services.py",
+    "bin/web/nova-project-actions.js",
+    "bin/web/i18n.js",
+    "bin/web/nova.css",
+    "tests/unit/test_results.py",
+    "tests/browser/test_results_ui.py",
+    "docs/features/current/work-packages.md",
+    "docs/handbuch.md",
+    "docs/features/README.md",
+    "docs/features/GH-493.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-493 (Ergebniskarte: Kriterien dreiwertig statt offener Checkboxen als Fehler): src/vibe/vibe_services.py result_info ergaenzt je Kriterium status (proven bei checked true, sonst unverified bei state done, sonst open) und laesst text/checked unveraendert; bin/web/nova-project-actions.js drawCriteria zeigt Marke und Label je status (Nachgewiesen, Nicht einzeln geprueft, Offen) mit neutralen Symbolen fuer unverified/open, waehlt die Ergebnisaussage (blockiert, nicht belegt, Nachweis vorhanden, Nachweis vorhanden - Kriterien nicht einzeln geprueft bei done mit Nachweis und mindestens einem unverified-Kriterium, sonst offen) und nennt den Quellenhinweis zu den Ticket-Checkboxen ohne Einzelpruefung je Kriterium; bin/web/i18n.js registriert die neuen Texte in DE und EN mit identischen Schluesselmengen und entfernt das ungenutzte \"nicht vollstaendig belegt\"; bin/web/nova.css faerbt proven weiter ok und unverified/open neutral gedaempft mit umbruchfaehigem Label. Doku in work-packages, Handbuch, Feature-Index und GH-493 ergaenzt; Manifestgroessen und SHA-256 der geaenderten Programmdateien erneuert."
+  },
+  {
    "arbeitspaket": "GH-494",
    "dateien": [
     "src/vibe/vibe_setup.py",
@@ -4619,6 +4637,21 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-471 (Proxy-Umgebung sicher in die Assistant-Sandbox durchreichen): src/vibe/vibe_assistant.py erweitert ENV_PASSTHROUGH um die Standard-Proxyvariablen HTTP_PROXY, HTTPS_PROXY, ALL_PROXY und NO_PROXY samt Kleinschreibung; sandbox_env trimmt Werte und uebernimmt nur gesetzte, nichtleere Variablen, waehrend Provider-Schluessel, OPENCODE_PASSWORD, SSH_AUTH_SOCK und uebrige Hostwerte ausgeschlossen bleiben; bwrap_argv gibt die Allowlist unveraendert per --setenv weiter und die Docstrings beschreiben die Grenze. src/vibe/vibe_audit.py maskiert Proxy-Schluessel als *** und ersetzt URL-Zugangsdaten (schema://user:pass@host) in freien Zeichenketten wie args und reason durch ***, ohne bestehende Redaktion zu aendern. Tests decken Proxy-Allowlist, Secret-Ausschluss, Audit-Redaktion und den Chat-Auftrag ueber einen Loopback-Proxy ab; lebende Doku security-sandbox.md und support-chat.md, GH-471-Datensatz und Feature-Index aktualisiert sowie Groesse und SHA-256 der geaenderten Programmdateien erneuert."
+  },
+  {
+   "arbeitspaket": "GH-496",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-base.js",
+    "tests/browser/test_setup_ui.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-496.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-496-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-496 (Schluesselpruefung zeigt widerspruechliche Warnungen waehrend der Pruefung): Waehrend eines pending-Schluesselpruefstatus zeigt der OpenCode-Einrichtungsschritt einen eigenen Pruefhinweis (Pruefung laeuft - das kann bis zu einer Minute dauern / The check is running ...) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus; Zugang zeigt Wird geprueft ... Der check_key-POST hat eine 90-Sekunden-Obergrenze per AbortController, und POST-, Netz- oder Refresh-Fehler zeigen eine Fehlermeldung mit Erneut-pruefen-Knopf statt eines dauerhaften Pruefzustands; unchecked erscheint als role=alert mit nicht geprueft und lokalisiertem Grund. nova-core-base.js reicht dafuer ein AbortSignal an api() durch, nova-setup.js enthaelt die deutschen und englischen Texte; Browser-Tests decken laufende, erfolgreiche, abgelehnte, ungepruefte und per POST-Fehler abgebrochene Pruefungen mit verzoegerter OpenCode-Attrappe ab. Groesse und SHA-256 der geaenderten Programmdateien erneuert."
   }
  ],
  "files": [
@@ -4668,9 +4701,9 @@
    "sha256": "a2724575aafcef62f45414198a031b57a6e6bac1a7e162772d3dacf391b9d281"
   },
   {
-   "bytes": 10129,
+   "bytes": 10521,
    "path": "bin/web/i18n.js",
-   "sha256": "3bb325fcbfcaa8acfd803761133aa1ad05fd62680743a1dc48574d69e34afede"
+   "sha256": "617d4646dfa401b17022ae0a9345b8229ae9fd94e1537c38fef798d216374b0c"
   },
   {
    "bytes": 6086,
@@ -4698,9 +4731,9 @@
    "sha256": "708fa9f94e7cc638cdecaac1521324c9e9a25180e5b5599412022f87c7e5f434"
   },
   {
-   "bytes": 28504,
+   "bytes": 28564,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "9befaf78d1e28a425f3a0d8816a25a5d5e693e3fee64fc4155d833255312ae50"
+   "sha256": "3f02c7828e3bcd360a26cdd43f7bccd5be64e1cf7889e2c692012624415fcae3"
   },
   {
    "bytes": 47550,
@@ -4748,9 +4781,9 @@
    "sha256": "e043c46829ee06e6a699ce9ec673a2692cab5f6c66e286429224dfee9c80094a"
   },
   {
-   "bytes": 68992,
+   "bytes": 69828,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "a3ff2b41224007348faf70c38707f89d7070735d7e0d1099308e16c8c259b31f"
+   "sha256": "11a41eafd0c917a62d872a55281fcbccca8bc132f0f000775b47a11d83c38d4f"
   },
   {
    "bytes": 22400,
@@ -4803,9 +4836,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 319494,
+   "bytes": 326724,
    "path": "bin/web/nova-setup.js",
-   "sha256": "d3cee46416e6ae04c2b3641a971fe6155ce5aff6e18fdff5d57724780db83b96"
+   "sha256": "529c2570aef7fe1757b2df091e2ae304ac26dcd62b92ef56ba4d177dc1a6169c"
   },
   {
    "bytes": 48193,
@@ -4813,9 +4846,9 @@
    "sha256": "aab36f0f0f3e05aadc598c7c4fed48895970b7fb4999cf193ff9ef745887d9dc"
   },
   {
-   "bytes": 146900,
+   "bytes": 147208,
    "path": "bin/web/nova.css",
-   "sha256": "d3e0071b6362f5bec43a6bea3c17eb812fbedecddc953df7308326885d0e9bf8"
+   "sha256": "f23d428d3abac4b0f400a5d2fabf5d82362829d5ea47986ace5b9d5b6e837a6d"
   },
   {
    "bytes": 332,
@@ -5108,9 +5141,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 43407,
+   "bytes": 43866,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "f219732a6ecba180f2c1bee902711a4eed0295b0c6251cdc25d438e1974396c7"
+   "sha256": "93862f5ba24069e8d9c7030df4d6773634afbd32cad424b9c65e0faaa1280cd9"
   },
   {
    "bytes": 12117,

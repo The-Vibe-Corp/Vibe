@@ -744,9 +744,11 @@ class ResultInfoTest(ResultsFixture):
                 self.assertEqual("waiting-" + state, data["waiting_note"])
                 self.assertIsInstance(data["changes"], dict)
                 self.assertIn("source", data["changes"])
+                unchecked_status = "unverified" if state == "done" else "open"
                 self.assertEqual([
-                    {"text": "Kriterium A", "checked": True},
-                    {"text": "Kriterium B", "checked": False},
+                    {"text": "Kriterium A", "checked": True, "status": "proven"},
+                    {"text": "Kriterium B", "checked": False,
+                     "status": unchecked_status},
                 ], data["criteria"])
                 self.assertEqual({"applied": "", "draft": ""}, data["summary"])
                 self.assertIsInstance(data["agent"], dict)
@@ -761,6 +763,100 @@ class ResultInfoTest(ResultsFixture):
         self.assertEqual("blocked", data["state"])
         self.assertNotEqual("done", data["state"])
         self.assertEqual("blocked-blocked", data["blocked_reason"])
+
+    def test_done_criteria_mark_checked_proven_and_the_rest_unverified(self):
+        """Vor: erledigtes Ticket mit ``[x]``, ``[ ]`` und einfachem Bullet.
+
+        Erwartung: ``text`` und ``checked`` bleiben erhalten; ``[x]`` ist
+        ``proven``, ``[ ]`` und der Bullet ohne Markierung (``checked=None``)
+        sind ``unverified`` - kein Kriterium eines erledigten Pakets gilt
+        als offen, nur weil die Checkbox im Beschreibungstext nicht steht.
+        """
+        self.write_tickets([ticket_record(
+            "AP-DONECRIT", "Erledigt mit gemischten Kriterien", state="done",
+            description=(
+                "## Akzeptanzkriterien\n\n"
+                "- [x] Belegtes Kriterium\n"
+                "- [ ] Nicht abgehaktes Kriterium\n"
+                "- Kriterium ohne Markierung\n"
+            ),
+            commit="abc1234", test="verify quick",
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP-DONECRIT")
+
+        self.assertEqual([
+            {"text": "Belegtes Kriterium", "checked": True, "status": "proven"},
+            {"text": "Nicht abgehaktes Kriterium", "checked": False,
+             "status": "unverified"},
+            {"text": "Kriterium ohne Markierung", "checked": None,
+             "status": "unverified"},
+        ], data["criteria"])
+
+    def test_done_without_test_evidence_keeps_unchecked_criteria_unverified(self):
+        """Vor: erledigtes Ticket mit ``[x]``, ``[ ]`` und einfachem Bullet,
+        aber ohne Testnachweis (``test`` leer).
+
+        Erwartung: Der Status folgt allein dem Ticketzustand: ``[x]`` ist
+        ``proven``, ``[ ]`` und der Bullet ohne Markierung sind
+        ``unverified`` - auch ohne Nachweis; die Ergebnisaussage der Karte
+        bleibt davon getrennt „nicht belegt".
+        """
+        self.write_tickets([ticket_record(
+            "AP-DONENOEV", "Erledigt ohne Testnachweis", state="done",
+            description=(
+                "## Akzeptanzkriterien\n\n"
+                "- [x] Belegtes Kriterium\n"
+                "- [ ] Nicht abgehaktes Kriterium\n"
+                "- Kriterium ohne Markierung\n"
+            ),
+            commit="abc1234", test="",
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP-DONENOEV")
+
+        self.assertEqual([
+            {"text": "Belegtes Kriterium", "checked": True, "status": "proven"},
+            {"text": "Nicht abgehaktes Kriterium", "checked": False,
+             "status": "unverified"},
+            {"text": "Kriterium ohne Markierung", "checked": None,
+             "status": "unverified"},
+        ], data["criteria"])
+
+    def test_non_done_criteria_mark_checked_proven_and_the_rest_open(self):
+        """Vor: je Ticket in einem nicht-erledigten Zustand (draft, open,
+        in-progress, blocked, waiting-merge) mit denselben drei Formen.
+
+        Erwartung: ``[x]`` ist ``proven``; ``[ ]`` und der Bullet ohne
+        Markierung sind ``open`` - auch bei blockiert und wartend, denn
+        nur ``done`` macht aus Nicht-abgehakt ein ``unverified``.
+        """
+        description = (
+            "## Akzeptanzkriterien\n\n"
+            "- [x] Belegtes Kriterium\n"
+            "- [ ] Nicht abgehaktes Kriterium\n"
+            "- Kriterium ohne Markierung\n"
+        )
+        expected = [
+            {"text": "Belegtes Kriterium", "checked": True, "status": "proven"},
+            {"text": "Nicht abgehaktes Kriterium", "checked": False,
+             "status": "open"},
+            {"text": "Kriterium ohne Markierung", "checked": None,
+             "status": "open"},
+        ]
+        for index, state in enumerate(self.STATES[:-1], start=1):
+            tid = "AP-OPEN%d" % index
+            with self.subTest(state=state):
+                self.write_tickets([ticket_record(
+                    tid, "Kriterien in " + state, state=state,
+                    description=description,
+                    commit="abc1234", test="verify quick",
+                )])
+
+                data = services.result_info(self.cli, "proj", tid)
+
+                self.assertEqual(state, data["state"])
+                self.assertEqual(expected, data["criteria"])
 
     def test_result_info_shows_an_applied_summary(self):
         summary = self.summary_path("AP6")
@@ -1238,7 +1334,9 @@ class ResultApiTest(ResultApiFixture):
         self.assertTrue(data["ok"])
         self.assertEqual("AP1", data["id"])
         self.assertEqual("in-progress", data["state"])
-        self.assertEqual([{"text": "Kriterium A", "checked": True}], data["criteria"])
+        self.assertEqual(
+            [{"text": "Kriterium A", "checked": True, "status": "proven"}],
+            data["criteria"])
         self.assertIn("changes", data)
         self.assertIn("summary", data)
         self.assertIn("agent", data)
