@@ -3296,15 +3296,23 @@ class H(BaseHTTPRequestHandler):
     def _post_clone(self, body):
         extra = {}
         # AP8: Projekt aus Git/GitHub auschecken und mit den lokalen
-        # vibe-Einstellungen einrichten; Fehler strukturiert melden.
+        # vibe-Einstellungen einrichten; Fehler strukturiert melden. GH-480:
+        # ein optionaler Token wird nur weitergereicht und nie in Antworten
+        # oder Fehlermeldungen zurückgegeben.
+        raw_token = body.get("token")
+        token = str(raw_token) if raw_token is not None else None
         try:
             url = str(body.get("url") or "").strip()
             if not url:
                 raise ValueError("Remote-Adresse fehlt")
-            found, msg = vibe.checkout_from_github(url, str(body.get("name") or "").strip() or None)
+            found, msg = vibe.checkout_from_github(
+                url,
+                str(body.get("name") or "").strip() or None,
+                token=token or None,
+            )
             ok, extra["project"] = True, found
         except (ValueError, OSError, vibe_storage.StorageError) as e:
-            ok, msg = False, str(e)
+            ok, msg = False, vibe_github.mask_token(str(e), token)
         return ok, msg, extra
 
     def _post_roots(self, body):

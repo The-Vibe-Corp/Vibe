@@ -351,14 +351,22 @@ NV.views.home = async function home(context, token) {
   if (NV.feature('github')) {
     var urlInput = el('input', {'data-nv-field': 'url',
       placeholder: tr('GitHub-Adresse zum Auschecken'), 'aria-label': tr('GitHub-Adresse zum Auschecken')});
+    var tokenInput = el('input', {type: 'password', 'data-nv-field': 'token',
+      autocomplete: 'off',
+      placeholder: tr('GitHub-Token (optional, für private Repositories)'),
+      'aria-label': tr('GitHub-Token (optional, für private Repositories)')});
     var cloneError = nvErrorBox();
     var cloneButton = el('button', {class: 'nv-btn', type: 'button',
       'data-nv-action': 'clone', on: {click: async function () {
         nvShowError(cloneError, '');
         cloneButton.disabled = true;
         try {
-          var result = await api('/api/clone', {url: String(urlInput.value || '').trim()});
+          var payload = {url: String(urlInput.value || '').trim()};
+          var tokenValue = String(tokenInput.value || '').trim();
+          if (tokenValue) payload.token = tokenValue;
+          var result = await api('/api/clone', payload);
           if (result.ok) {
+            tokenInput.value = '';
             toast(bt(result.message) || tr('Projekt ausgecheckt'));
             NV.render();
           } else {
@@ -373,6 +381,7 @@ NV.views.home = async function home(context, token) {
     cloneCard = el('section', {class: 'nv-card nv-card-secondary', 'data-nv-clone': ''},
       el('h2', {}, tr('Aus GitHub auschecken')),
       el('label', {}, tr('GitHub-Adresse zum Auschecken')), urlInput,
+      el('label', {}, tr('GitHub-Token (optional, für private Repositories)')), tokenInput,
       el('div', {class: 'nv-row'}, cloneButton), cloneError);
   }
 

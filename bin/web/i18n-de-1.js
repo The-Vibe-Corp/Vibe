@@ -69,6 +69,7 @@ export const de1 = {
 "projektname (a-z, 0-9, -)": "projektname (a-z, 0-9, -)",
 "nur Android: Vorlage aus \"android create --list\"": "nur Android: Vorlage aus \"android create --list\"",
 "GitHub-Adresse zum Auschecken": "GitHub-Adresse zum Auschecken",
+"GitHub-Token (optional, für private Repositories)": "GitHub-Token (optional, für private Repositories)",
 "Neues Projekt (im Standardordner)": "Neues Projekt (im Standardordner)",
 "Name": "Name",
 "Android-Vorlage": "Android-Vorlage",

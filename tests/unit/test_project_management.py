@@ -12,6 +12,7 @@ import io
 import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1470,6 +1471,266 @@ class CloneBehaviorTest(StorageFixture):
         self.assertNotEqual(rc, 0)
         self.assertFalse(marker.exists(), "URL wurde über eine Shell ausgeführt")
         self.assertFalse(target.exists())
+
+
+class CheckoutTokenTest(StorageFixture):
+    """Direktes Auschecken eines privaten GitHub-Repos mit übergebenem Token."""
+
+    GITHUB_URL = "https://github.com/owner/private-repo.git"
+    FAKE_TOKEN = "t-checkout-privat-4711"
+
+    def setUp(self):
+        super().setUp()
+        self._saved_tokens = {
+            key: os.environ.pop(key, None) for key in ("GITHUB_TOKEN", "GH_TOKEN")
+        }
+        self.addCleanup(self._restore_tokens)
+
+    def _restore_tokens(self):
+        for key, value in self._saved_tokens.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def fake_git(self, calls, clone_ok=True, clone_stderr=""):
+        """Ersetzt subprocess.run: protokolliert argv/env und faked den Clone."""
+        def stub(argv, **kwargs):
+            record = {
+                "argv": [str(arg) for arg in argv],
+                "cwd": kwargs.get("cwd"),
+                "env": dict(kwargs.get("env") or {}),
+            }
+            calls.append(record)
+            if "clone" in record["argv"]:
+                if not clone_ok:
+                    return types.SimpleNamespace(
+                        returncode=128, stdout="", stderr=clone_stderr)
+                target = record["argv"][-1]
+                os.makedirs(os.path.join(target, ".git"), exist_ok=True)
+                Path(target, "README.md").write_text(
+                    "Privatinhalt\n", encoding="utf-8")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        return stub
+
+    def assert_no_token_in_commands(self, calls):
+        for record in calls:
+            self.assertNotIn(self.FAKE_TOKEN, "\n".join(record["argv"]),
+                             "Tokeninhalt darf nie in argv stehen")
+            self.assertNotIn(self.FAKE_TOKEN, str(record["cwd"] or ""),
+                             "Tokeninhalt darf nie im Pfad stehen")
+
+    def assert_token_not_in_files(self, root, token):
+        if not root.exists():
+            return
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                self.assertNotIn(token.encode("utf-8"), path.read_bytes(),
+                                 "Tokeninhalt darf nicht in Dateien stehen: " + str(path))
+
+    def test_private_checkout_with_token_uses_it_for_clone_and_stores_project_token(self):
+        calls = []
+        stub = self.fake_git(calls)
+        with mock.patch.object(self.cli.vibe_github.subprocess, "run", stub):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                found, _summary = self.cli.checkout_from_github(
+                    self.GITHUB_URL, token=self.FAKE_TOKEN)
+
+        self.assertEqual("private-repo", found)
+        project = self.workspace / found
+        self.assertTrue((project / ".git").is_dir())
+        self.assertTrue((project / ".vibe" / "project.env").is_file())
+        self.assertIn(found, self.cli.projects())
+
+        clone_calls = [record for record in calls if "clone" in record["argv"]]
+        self.assertEqual(1, len(clone_calls), calls)
+        self.assertIn(self.FAKE_TOKEN, clone_calls[0]["env"].values(),
+                      "Der Token muss über die Prozessumgebung an den Clone gehen")
+        self.assertIn(
+            "credential.https://github.com.helper",
+            "\n".join(clone_calls[0]["argv"]),
+            "Der Clone braucht die bestehende URL-gescopte Credential-Konfiguration")
+        self.assert_no_token_in_commands(calls)
+
+        followups = [record for record in calls if "clone" not in record["argv"]]
+        self.assertTrue(followups, "Der Setup-Git-Aufruf nach dem Clone fehlt")
+        for record in followups:
+            self.assertIn(self.FAKE_TOKEN, record["env"].values(),
+                          "Der Token muss auch für Folge-Git-Aufrufe verfügbar sein")
+
+        self.assertEqual(self.FAKE_TOKEN, self.cli.vibe_github.read_project_token(project))
+        self.assertEqual(
+            {"set": True, "source": "projekt"},
+            self.cli.vibe_github.token_status(project),
+        )
+        self.assert_token_not_in_files(project, self.FAKE_TOKEN)
+        self.assert_token_not_in_files(self.install, self.FAKE_TOKEN)
+
+    def test_control_characters_in_token_are_rejected_before_any_checkout(self):
+        for bad in ("t-gueltig\nzeile", "t-mit\x00null", "t-mit\ttab", "t-mit\rcr"):
+            with self.subTest(token=repr(bad)):
+                calls = []
+                stub = self.fake_git(calls)
+                with mock.patch.object(self.cli.vibe_github.subprocess, "run", stub):
+                    with self.assertRaises(ValueError) as caught:
+                        self.cli.checkout_from_github(self.GITHUB_URL, token=bad)
+
+                message = str(caught.exception)
+                self.assertTrue(message.strip())
+                self.assertRegex(message, r"(?i)token|steuerzeichen")
+                self.assertNotIn(bad, message)
+                self.assertEqual([], calls,
+                                 "Ein ungültiger Token darf keinen Clone starten")
+                self.assertFalse((self.workspace / "private-repo").exists())
+                self.assertEqual([], self.cli.projects())
+
+    def test_supplied_token_is_rejected_for_a_non_github_remote(self):
+        url = self.seed_bare("lokal-ohne-token", {"README.md": "lokal\n"})
+        calls = []
+        stub = self.fake_git(calls)
+        with mock.patch.object(self.cli.vibe_github.subprocess, "run", stub):
+            with self.assertRaises(ValueError) as caught:
+                self.cli.checkout_from_github(url, token=self.FAKE_TOKEN)
+
+        message = str(caught.exception)
+        self.assertTrue(message.strip())
+        self.assertRegex(message, r"(?i)github")
+        self.assertNotIn(self.FAKE_TOKEN, message)
+        self.assertEqual([], calls,
+                         "Ein Token zu einer Nicht-GitHub-Adresse darf nicht klonen")
+        target = self.workspace / "lokal-ohne-token"
+        self.assertFalse(target.exists())
+        self.assertEqual([], self.cli.projects())
+        self.assertEqual("", self.cli.vibe_github.read_project_token(target))
+
+    def test_failed_clone_with_token_leaves_no_project_or_stored_token_or_leak(self):
+        calls = []
+        stderr = "fatal: Authentication failed for token " + self.FAKE_TOKEN
+        stub = self.fake_git(calls, clone_ok=False, clone_stderr=stderr)
+        with mock.patch.object(self.cli.vibe_github.subprocess, "run", stub):
+            with self.assertRaises(ValueError) as caught:
+                self.cli.checkout_from_github(self.GITHUB_URL, token=self.FAKE_TOKEN)
+
+        message = str(caught.exception)
+        self.assertTrue(message.strip())
+        self.assertNotIn(self.FAKE_TOKEN, message,
+                         "Die Fehlermeldung darf den Token nie enthalten")
+        target = self.workspace / "private-repo"
+        self.assertFalse(target.exists())
+        self.assertEqual([], self.cli.projects())
+        self.assertEqual("", self.cli.vibe_github.read_project_token(target))
+        self.assert_token_not_in_files(self.install, self.FAKE_TOKEN)
+
+    def test_failed_adoption_with_token_removes_project_and_stored_token(self):
+        calls = []
+        stub = self.fake_git(calls)
+        with mock.patch.object(self.cli.vibe_github.subprocess, "run", stub):
+            with mock.patch.object(
+                self.cli.vibe_git, "copy_tree", side_effect=OSError("gesperrt")
+            ):
+                with self.assertRaises(ValueError) as caught:
+                    self.cli.checkout_from_github(self.GITHUB_URL, token=self.FAKE_TOKEN)
+
+        message = str(caught.exception)
+        self.assertIn("Übernahme fehlgeschlagen", message)
+        self.assertNotIn(self.FAKE_TOKEN, message)
+        target = self.workspace / "private-repo"
+        self.assertFalse(target.exists())
+        self.assertEqual("", self.cli.vibe_github.read_project_token(target))
+        self.assert_token_not_in_files(self.install, self.FAKE_TOKEN)
+
+    def test_adopt_project_env_failure_with_token_cleans_target_and_stored_token(self):
+        calls = []
+        stub = self.fake_git(calls)
+        with mock.patch.object(self.cli.vibe_github.subprocess, "run", stub):
+            with mock.patch.object(
+                self.cli.vibe_git,
+                "apply_sandbox_default",
+                side_effect=OSError("gesperrt"),
+            ):
+                with self.assertRaises(ValueError) as caught:
+                    self.cli.checkout_from_github(self.GITHUB_URL, token=self.FAKE_TOKEN)
+
+        message = str(caught.exception)
+        self.assertTrue(message.strip())
+        self.assertNotIn(self.FAKE_TOKEN, message)
+        target = self.workspace / "private-repo"
+        self.assertFalse(target.exists(),
+                         "Fehlgeschlagene Projektübernahme muss den Zielordner entfernen")
+        self.assertEqual(
+            "",
+            self.cli.vibe_github.read_project_token(target),
+            "Fehlgeschlagene Projektübernahme muss den Projekt-Token entfernen",
+        )
+        self.assertEqual([], self.cli.projects())
+
+
+class CloneApiTokenTest(unittest.TestCase):
+    """Web-Handler /api/clone: optionaler Token wird weitergereicht, nie zurückgegeben."""
+
+    GITHUB_URL = "https://github.com/owner/private-repo.git"
+    FAKE_TOKEN = "t-web-clone-fake-123"
+
+    def call_clone(self, body, checkout):
+        from vibe import vibe_web
+
+        with mock.patch.object(
+            vibe_web.vibe, "checkout_from_github", side_effect=checkout
+        ):
+            return vibe_web.H._post_clone(None, body)  # pylint: disable=protected-access
+
+    def test_clone_api_forwards_the_optional_token_to_checkout(self):
+        calls = []
+
+        def fake_checkout(url, name=None, branch=None, token=None):
+            calls.append(
+                {"url": url, "name": name, "branch": branch, "token": token}
+            )
+            return "private-repo", "Projekt ausgecheckt"
+
+        ok, message, extra = self.call_clone(
+            {"url": self.GITHUB_URL, "name": "privat", "token": self.FAKE_TOKEN},
+            fake_checkout,
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(1, len(calls))
+        self.assertEqual(self.FAKE_TOKEN, calls[0]["token"])
+        self.assertEqual("privat", calls[0]["name"])
+        response = json.dumps({"ok": ok, "message": message, **extra})
+        self.assertNotIn(self.FAKE_TOKEN, response)
+
+    def test_clone_api_without_token_keeps_existing_behavior(self):
+        calls = []
+
+        def fake_checkout(url, name=None, branch=None, token=None):
+            calls.append(
+                {"url": url, "name": name, "branch": branch, "token": token}
+            )
+            return "private-repo", "Projekt ausgecheckt"
+
+        ok, _message, _extra = self.call_clone(
+            {"url": self.GITHUB_URL}, fake_checkout
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(1, len(calls))
+        self.assertIn(calls[0]["token"], (None, ""))
+
+    def test_clone_api_error_response_never_contains_the_token(self):
+        def failing_checkout(url, name=None, branch=None, token=None):
+            raise ValueError(
+                "Auschecken fehlgeschlagen: Zugriff mit " + self.FAKE_TOKEN + " verweigert"
+            )
+
+        ok, message, extra = self.call_clone(
+            {"url": self.GITHUB_URL, "token": self.FAKE_TOKEN}, failing_checkout
+        )
+
+        self.assertFalse(ok)
+        response = json.dumps({"ok": ok, "message": message, **extra})
+        self.assertNotIn(self.FAKE_TOKEN, response)
 
 
 class CredentialMaskingTest(StorageFixture):

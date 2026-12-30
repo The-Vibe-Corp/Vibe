@@ -68,6 +68,7 @@ export const en1 = {
 "projektname (a-z, 0-9, -)": "project-name (a-z, 0-9, -)",
 "nur Android: Vorlage aus \"android create --list\"": "Android only: template from \"android create --list\"",
 "GitHub-Adresse zum Auschecken": "GitHub address to check out",
+"GitHub-Token (optional, für private Repositories)": "GitHub token (optional, for private repositories)",
 "Neues Projekt (im Standardordner)": "New project (in the default folder)",
 "Name": "Name",
 "Android-Vorlage": "Android template",
