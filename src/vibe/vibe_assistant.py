@@ -57,7 +57,17 @@ DENY_CONFIG_NAME = ".config"
 NETWORK_ISOLATED_VALUES = ("isolated", "isolate", "none", "off", "0", "false", "no")
 OPENCODE_CONFIG_REL = os.path.join(".config", OPENCODE)
 SANDBOX_PATH_DIRS = ("/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin", "/sbin")
-ENV_PASSTHROUGH = ("LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ")
+PROXY_ENV_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
+ENV_PASSTHROUGH = ("LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", *PROXY_ENV_KEYS)
 
 
 @dataclass(frozen=True)
@@ -404,8 +414,10 @@ def sandbox_env(paths=None, environ=None, runtime=None, scratch=None):
 
     Host-Zugangsdaten (Provider-Schlüssel, ``OPENCODE_PASSWORD``,
     ``SSH_AUTH_SOCK`` und Ähnliches) gelangen nie in die Sandbox. Übernommen
-    werden nur der sichere ``PATH``, Sprach-/Terminalvariablen und die
-    sandbox-lokalen Vibe-Pfade aus :func:`command_env`.
+    werden nur der sichere ``PATH``, Sprach-/Terminalvariablen, die
+    Standard-Proxyvariablen (:data:`PROXY_ENV_KEYS`, getrimmt und nur wenn
+    nicht leer) und die sandbox-lokalen Vibe-Pfade aus :func:`command_env`.
+    Proxywerte werden nicht ausgegeben.
     """
     environ = _environ(environ)
     values = command_env(paths=paths, environ=environ, runtime=runtime, scratch=scratch)

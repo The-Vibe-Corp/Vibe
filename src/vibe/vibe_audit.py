@@ -15,6 +15,7 @@ den Eintrag in jedem Fall zurück; bei einem Fehler steht ``written`` auf
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 
 from vibe import vibe_paths
@@ -25,6 +26,8 @@ MAX_TEXT = 500
 MAX_DEPTH = 20
 SESSION_KEYS = ("OPENCODE_SESSION_ID", "VIBE_SESSION_ID")
 SECRET_MARKERS = ("authorization", "token", "password", "secret", "api_key", "apikey")
+PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s@]+)@")
 
 try:  # POSIX-Sperre; ohne fcntl wird ohne Sperre geschrieben.
     import fcntl
@@ -38,10 +41,21 @@ def _short(value):
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT]
 
 
+def _scrub_url_credentials(text):
+    """Ersetzt Zugangsdaten in URLs (``schema://user:pass@host``) durch ``***``."""
+    return URL_CREDENTIALS.sub(r"\1***@", text)
+
+
+def _short_redacted(value):
+    """Kurze, URL-bereinigte Zeichenkette für das Protokoll."""
+    text = _scrub_url_credentials(value if isinstance(value, str) else str(value))
+    return _short(text)
+
+
 def _is_secret(name):
-    """True, wenn der Schlüsselname auf ein Geheimnis hindeutet."""
+    """True, wenn der Schlüsselname auf ein Geheimnis oder Proxywert hindeutet."""
     lowered = name.lower()
-    return any(marker in lowered for marker in SECRET_MARKERS)
+    return lowered in PROXY_KEYS or any(marker in lowered for marker in SECRET_MARKERS)
 
 
 def session_id(environ=None):
@@ -62,9 +76,12 @@ def redact(value, depth=0):
     """Liefert JSON-sichere Daten mit maskierten Geheimniswerten.
 
     Werte von Schlüsseln, deren Name ``authorization``, ``token``,
-    ``password``, ``secret``, ``api_key`` oder ``apikey`` enthält, werden
-    durch ``"***"`` ersetzt. Zeichenketten werden auf :data:`MAX_TEXT`
-    gekürzt. Auch ungewöhnliche Eingaben liefern ein darstellbares Ergebnis.
+    ``password``, ``secret``, ``api_key`` oder ``apikey`` enthält, sowie von
+    Proxyvariablen (``HTTP_PROXY``, ``HTTPS_PROXY``, ``ALL_PROXY``,
+    ``NO_PROXY`` samt Kleinschreibung) werden durch ``"***"`` ersetzt.
+    Zugangsdaten in URLs freier Zeichenketten werden unkenntlich gemacht,
+    Zeichenketten auf :data:`MAX_TEXT` gekürzt. Auch ungewöhnliche Eingaben
+    liefern ein darstellbares Ergebnis.
     """
     try:
         if depth > MAX_DEPTH:
@@ -82,10 +99,10 @@ def redact(value, depth=0):
             return [redact(item, depth + 1) for item in value]
         if value is None or isinstance(value, (bool, int, float)):
             return value
-        return _short(value)
+        return _short_redacted(value)
     except Exception:  # noqa: BLE001 - Redaktion darf nie den Aufrufer stören
         try:
-            return _short(value)
+            return _short_redacted(value)
         except Exception:  # noqa: BLE001
             return "<nicht darstellbar>"
 

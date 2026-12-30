@@ -16,6 +16,7 @@ The unit-level mount/policy/audit-redaction contract is covered in
 """
 
 import contextlib
+import http.server
 import importlib
 import io
 import json
@@ -27,6 +28,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -44,6 +46,218 @@ from tests.unit import env_support  # noqa: E402
 from tests.unit.package_support import load_cli_surface  # noqa: E402
 
 PROJECT_NAMES = ("alpha", "beta", "gamma")
+AUDIT_FILE = "assistant-audit.jsonl"
+PROXY_ENV_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
+
+FAKE_PROXY_OPENCODE = '''#!/usr/bin/env python3
+import http.client
+import json
+import os
+import sys
+import urllib.parse
+
+proxy = os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+https_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+if not proxy or not https_proxy:
+    print(json.dumps({"type": "error", "error": {"data": {"message": "Proxy-Umgebung fehlt in der Sandbox"}}}))
+    sys.exit(1)
+parts = urllib.parse.urlsplit(proxy)
+target_host = "provider.invalid"
+connection = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=10)
+try:
+    connection.request("GET", "http://" + target_host + "/assistant", headers={"Host": target_host})
+    response = connection.getresponse()
+    body = response.read().decode("utf-8", "replace")
+    status = response.status
+finally:
+    connection.close()
+print(json.dumps({
+    "type": "tool_use",
+    "part": {
+        "tool": "proxy-probe",
+        "state": {"status": "completed", "input": {"command": "proxy-check"}},
+    },
+    "sessionID": "ses_proxy_1",
+}))
+if status != 200:
+    print(json.dumps({"type": "error", "error": {"data": {"message": "Proxy-Status " + str(status)}}}))
+    sys.exit(1)
+print(json.dumps({
+    "type": "text",
+    "part": {"type": "text", "text": "Proxy-Antwort: " + body},
+    "sessionID": "ses_proxy_1",
+}))
+'''
+
+FAKE_BWRAP_SCRIPT = '''#!/usr/bin/env python3
+import os
+import sys
+
+args = sys.argv[1:]
+setenv = {}
+clearenv = False
+chdir = None
+command = []
+index = 0
+while index < len(args):
+    token = args[index]
+    if token == "--":
+        command = args[index + 1:]
+        break
+    if token == "--setenv":
+        setenv[args[index + 1]] = args[index + 2]
+        index += 3
+    elif token in ("--tmpfs", "--proc", "--dev", "--dir"):
+        index += 2
+    elif token == "--chdir":
+        chdir = args[index + 1]
+        index += 2
+    elif token in ("--symlink", "--ro-bind", "--bind"):
+        index += 3
+    elif token == "--clearenv":
+        clearenv = True
+        index += 1
+    else:
+        index += 1
+if not command:
+    sys.exit(2)
+if clearenv:
+    os.environ.clear()
+os.environ.update(setenv)
+if chdir:
+    os.chdir(chdir)
+os.execvpe(command[0], command, os.environ)
+'''
+
+
+@contextlib.contextmanager
+def proxy_environ(values):
+    """Sets exactly the given proxy variables in os.environ."""
+    saved = {key: os.environ.get(key) for key in PROXY_ENV_KEYS}
+    try:
+        for key in PROXY_ENV_KEYS:
+            os.environ.pop(key, None)
+        os.environ.update({key: str(value) for key, value in values.items()})
+        yield os.environ
+    finally:
+        for key in PROXY_ENV_KEYS:
+            if saved[key] is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = saved[key]
+
+
+class LocalProxy:
+    """Throwaway loopback HTTP proxy recording absolute-form requests."""
+
+    def __init__(self, body='{"status": "ok"}'):
+        self.body = body.encode("utf-8")
+        self.requests = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.requests.append(
+                    {
+                        "path": self.path,
+                        "host": self.headers.get("Host", ""),
+                        "proxy_authorization": self.headers.get(
+                            "Proxy-Authorization", ""
+                        ),
+                    }
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(outer.body)))
+                self.end_headers()
+                self.wfile.write(outer.body)
+
+            def log_message(self, format, *args):
+                return
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def url(self, username=None, password=None):
+        credentials = ""
+        if username is not None:
+            credentials = username + ":" + (password or "") + "@"
+        return "http://" + credentials + "127.0.0.1:" + str(self.port)
+
+
+def install_fake_proxy_opencode(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(FAKE_PROXY_OPENCODE, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def wait_for_job(test, sid, timeout=20):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        view = vibe_chat.job_view(sid)
+        if view is not None and view["state"] != "running":
+            return view
+        time.sleep(0.02)
+    test.fail("Auftrag nicht beendet: " + repr(vibe_chat.job_view(sid)))
+
+
+def exercise_proxy_chat_job(test, sid):
+    """Runs one chat job through a loopback proxy and checks the persisted result."""
+    runtime = test.runtime
+    with LocalProxy() as proxy:
+        proxy_url = proxy.url("proxyuser", "proxypass")
+        with proxy_environ({"HTTP_PROXY": proxy_url, "HTTPS_PROXY": proxy_url}):
+            vibe_chat.start_job(runtime, sid, "Antwort bitte", timeout=20)
+            view = wait_for_job(test, sid, timeout=20)
+        test.assertEqual("done", view["state"], view)
+        test.assertTrue(proxy.requests, "Der Proxy hat keine Anfrage erhalten")
+        first = proxy.requests[0]
+        test.assertIn("http://provider.invalid/assistant", first["path"])
+        test.assertEqual("provider.invalid", first["host"])
+
+    record = vibe_chat.load_session(runtime, sid)
+    assistant_texts = [
+        message["text"]
+        for message in record["messages"]
+        if message["role"] == "assistant"
+    ]
+    test.assertTrue(
+        any("Proxy-Antwort" in text for text in assistant_texts),
+        assistant_texts,
+    )
+
+    session_text = (runtime / "chat" / (sid + ".json")).read_text(encoding="utf-8")
+    audit_file = runtime / AUDIT_FILE
+    audit_text = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
+    test.assertIn("proxy-probe", audit_text, audit_text)
+    for secret in ("proxyuser", "proxypass", proxy_url):
+        with test.subTest(secret=secret):
+            test.assertNotIn(secret, session_text)
+            test.assertNotIn(secret, audit_text)
 
 
 def _system_bwrap():
@@ -423,6 +637,61 @@ def vibe_agents_module():
     return importlib.import_module("vibe.vibe_agents")
 
 
+class AssistantChatProxyTest(AssistantFixture):
+    """Chat job through a loopback proxy with a bwrap stand-in applying --setenv.
+
+    The fake bwrap clears the environment and applies only the ``--setenv``
+    values, so this exercises the same allowlist handoff as the real sandbox
+    boundary without requiring nested bubblewrap namespaces.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.assistant = assistant_module()
+        self.audit = audit_module()
+        vibe_chat.JOBS.clear()
+        self.addCleanup(vibe_chat.JOBS.clear)
+
+        name = mock.patch.object(
+            vibe_agents_module(), "vibe_agent_name", return_value="vibe-agent"
+        )
+        name.start()
+        self.addCleanup(name.stop)
+        status = mock.patch.object(
+            vibe_agents_module(),
+            "vibe_agent_status",
+            return_value={
+                "name": "vibe-agent",
+                "model": "opencode/test-assistant",
+                "configured": True,
+                "missing_model": False,
+            },
+        )
+        status.start()
+        self.addCleanup(status.stop)
+
+        self.fake_opencode = install_fake_proxy_opencode(
+            self.home / ".local" / "bin" / "opencode"
+        )
+        self.fake_bwrap = self.toolbin / "bwrap"
+        self.fake_bwrap.write_text(FAKE_BWRAP_SCRIPT, encoding="utf-8")
+        self.fake_bwrap.chmod(0o755)
+        self.environ["PATH"] = (
+            str(self.fake_opencode.parent) + os.pathsep + self.environ["PATH"]
+        )
+        self.environ["VIBE_BWRAP"] = str(self.fake_bwrap)
+        os.environ.update(
+            PATH=self.environ["PATH"],
+            VIBE_BWRAP=self.environ["VIBE_BWRAP"],
+        )
+        self.pin_paths()
+        self.session = vibe_chat.new_session(self.runtime, title="Proxy-Test")
+        self.sid = self.session["id"]
+
+    def test_chat_job_passes_proxy_environment_to_the_sandboxed_harness(self):
+        exercise_proxy_chat_job(self, self.sid)
+
+
 # ---------------------------------------------------------------------------
 # 3. Real bubblewrap end-to-end
 # ---------------------------------------------------------------------------
@@ -577,6 +846,59 @@ class AssistantBwrapTest(AssistantFixture):
         self.assertIn("NET_DENIED", isolated.stdout, isolated.stdout)
         self.assertNotIn("NET_OK", isolated.stdout, isolated.stdout)
         self.assertIn("NET_OK", shared.stdout, shared.stdout)
+
+
+@skip_bwrap
+class AssistantChatProxyBwrapTest(AssistantFixture):
+    """Real bubblewrap chat job that reaches the provider only via the proxy."""
+
+    def setUp(self):
+        super().setUp()
+        self.assistant = assistant_module()
+        self.audit = audit_module()
+        vibe_chat.JOBS.clear()
+        self.addCleanup(vibe_chat.JOBS.clear)
+
+        name = mock.patch.object(
+            vibe_agents_module(), "vibe_agent_name", return_value="vibe-agent"
+        )
+        name.start()
+        self.addCleanup(name.stop)
+        status = mock.patch.object(
+            vibe_agents_module(),
+            "vibe_agent_status",
+            return_value={
+                "name": "vibe-agent",
+                "model": "opencode/test-assistant",
+                "configured": True,
+                "missing_model": False,
+            },
+        )
+        status.start()
+        self.addCleanup(status.stop)
+
+        self.environ["VIBE_INSTALL"] = str(REPO)
+        self.environ["VIBE_BWRAP"] = REAL_BWRAP
+        self.fake_opencode = install_fake_proxy_opencode(
+            self.home / ".local" / "bin" / "opencode"
+        )
+        self.environ["PATH"] = (
+            str(self.fake_opencode.parent) + os.pathsep + self.environ["PATH"]
+        )
+        os.environ.update(
+            VIBE_INSTALL=self.environ["VIBE_INSTALL"],
+            VIBE_BWRAP=self.environ["VIBE_BWRAP"],
+            PATH=self.environ["PATH"],
+        )
+        self.pin_paths()
+        self.session = vibe_chat.new_session(
+            self.runtime, title="Proxy-Sandbox-Test"
+        )
+        self.sid = self.session["id"]
+
+    @env_support.skip_if_sandbox_nested
+    def test_chat_job_reaches_provider_through_proxy_in_real_sandbox(self):
+        exercise_proxy_chat_job(self, self.sid)
 
 
 # ---------------------------------------------------------------------------
