@@ -55,6 +55,7 @@ var NV_SETUP_CODE_MESSAGES = {
   security_off: 'Die Sandbox ist ausgeschaltet.',
   security_no_project: 'Noch kein Projekt vorhanden.',
   security_no_sandbox: 'Auf diesem System ist keine Sandbox verfügbar.',
+  security_unavailable_acknowledged: 'Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.',
   security_acknowledged: 'Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.',
   workspace_ok: 'Ein Entwicklungsordner ist eingebunden.',
   workspace_missing: 'Noch kein zusätzlicher Entwicklungsordner eingebunden.',
@@ -75,7 +76,7 @@ var NV_SETUP_CODE_HINTS = {
   security_missing: 'Installiere bubblewrap, damit Agenten in der Sandbox laufen.',
   security_off: 'Schalte die Sandbox ein oder bestätige den Betrieb ohne Sandbox.',
   security_no_project: 'Lege ein Projekt an und schalte die Sandbox ein.',
-  security_no_sandbox: 'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.',
+  security_no_sandbox: 'Die Sandbox braucht das Paket bubblewrap und Adminrechte (sudo). Lass bubblewrap von einer Administratorin, einem Administrator oder eurer IT installieren oder bestätige den Betrieb ohne Sandbox.',
   workspace_missing: 'Binde den Ordner mit deinen Projekten ein.',
   project_missing: 'Lege ein Projekt an oder öffne ein vorhandenes.',
   package_missing: 'Starte das erste Arbeitspaket.'
@@ -3651,6 +3652,15 @@ NV.views.setup = function setup(context, token) {
       el('p', {}, tr('Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.')),
       el('p', {}, tr('Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.')),
       el('p', {}, tr('Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.'))));
+    nodes.push(el('div', {class: 'nv-opencode-guide nv-sandbox-prerequisites',
+      'data-nv-sandbox-prerequisites': ''},
+      el('p', {}, tr('Voraussetzungen: Die Sandbox braucht bubblewrap und Adminrechte (sudo); ohne Administratorrechte ist sie nicht aktivierbar. Der Installationsbefehl braucht eine Administratorin, einen Administrator oder eure IT.'))));
+    nodes.push(el('div', {class: 'nv-opencode-guide nv-sandbox-limits',
+      'data-nv-sandbox-limits': ''},
+      el('p', {}, tr('Ohne Sandbox läuft der Agent ohne Schreibgrenze: Er darf überall schreiben, wo dieses Konto Zugriff hat – im Projektordner, in Home, in anderen Projekten und sogar in .vibe-Dateien. Damit entfallen der Schutz von .vibe und die Schreibgrenze für Läufe und die Paketprüfung. Lesen und Netzwerk sind auch mit Sandbox nicht eingeschränkt und bleiben erlaubt.'))));
+    nodes.push(el('div', {class: 'nv-opencode-guide nv-sandbox-fallback',
+      'data-nv-sandbox-fallback': ''},
+      el('p', {}, tr('Es gibt keinen user-lokalen oder containerbasierten Fallback: Podman und Docker werden nicht als Sandbox verwendet.'))));
     return nodes;
   }
 
@@ -5194,6 +5204,22 @@ NV.views.setup = function setup(context, token) {
         })));
   }
 
+  function renderFinishSandboxUnavailable() {
+    if (!state || !Array.isArray(state.steps)) return null;
+    var security = stepEntry('security');
+    var params = security && security.params && typeof security.params === 'object'
+      ? security.params : {};
+    if (params.available !== false) return null;
+    return el('div', {class: 'nv-opencode-banner nv-finish-sandbox-unavailable',
+      'data-state': 'warn', 'data-nv-finish-sandbox-unavailable': ''},
+      el('p', {class: 'nv-opencode-guide-title'}, tr('Sandbox nicht verfügbar')),
+      el('p', {}, tr('Auf diesem System ist keine Sandbox verfügbar; Agenten laufen ohne Schreibgrenze – unabhängig von der Zustimmung.')),
+      el('button', {class: 'nv-btn nv-secondary', type: 'button',
+        'data-nv-finish-sandbox-open': '',
+        on: {click: function () { selectStep('security', false, true); }}},
+        tr('Schritt öffnen')));
+  }
+
   function renderFinishPanel() {
     if (!state || !Array.isArray(state.steps)) {
       panel.replaceChildren(el('div', {class: 'nv-setup-finish',
@@ -5229,6 +5255,7 @@ NV.views.setup = function setup(context, token) {
           nvSetupStateLabel(entry.state))),
       el('p', {class: 'nv-setup-message',
         'data-nv-finish-message': ''}, nvSetupMessage(entry)),
+      renderFinishSandboxUnavailable(),
       renderFinishMissing(),
       el('p', {class: 'nv-muted nv-setup-hint',
         'data-nv-finish-hint': ''},
@@ -5631,7 +5658,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.': 'Without a sandbox, agents run without a write boundary: they read and write everywhere this account has access – not just in the project folder.',
       'Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.': 'This applies to this installation as long as bubblewrap is missing, and not just in a test environment. There is currently no other sandbox option.',
       'Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.': 'The checkbox below continues without a sandbox; the warning symbol ⚠ in the header remains until a sandbox is active.',
-      'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.': 'Install bubblewrap (this requires admin rights) or confirm operation without the sandbox.',
+      'Die Sandbox braucht das Paket bubblewrap und Adminrechte (sudo). Lass bubblewrap von einer Administratorin, einem Administrator oder eurer IT installieren oder bestätige den Betrieb ohne Sandbox.': 'The sandbox needs the bubblewrap package and admin rights (sudo). Have bubblewrap installed by an administrator or your IT team, or confirm operation without a sandbox.',
+      'Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.': 'Sandbox not available: agents run without a write boundary; consent is saved.',
+      'Voraussetzungen: Die Sandbox braucht bubblewrap und Adminrechte (sudo); ohne Administratorrechte ist sie nicht aktivierbar. Der Installationsbefehl braucht eine Administratorin, einen Administrator oder eure IT.': 'Prerequisites: The sandbox requires bubblewrap and admin rights (sudo); without administrator rights it cannot be activated. The install command requires an administrator or your IT team.',
+      'Ohne Sandbox läuft der Agent ohne Schreibgrenze: Er darf überall schreiben, wo dieses Konto Zugriff hat – im Projektordner, in Home, in anderen Projekten und sogar in .vibe-Dateien. Damit entfallen der Schutz von .vibe und die Schreibgrenze für Läufe und die Paketprüfung. Lesen und Netzwerk sind auch mit Sandbox nicht eingeschränkt und bleiben erlaubt.': 'Without a sandbox, the agent runs without a write boundary: it may write anywhere this account has access – in the project folder, in home, in other projects and even in .vibe files. The .vibe protection and the write boundary for runs and package checks no longer apply. Reading and network are not restricted even with a sandbox and remain allowed.',
+      'Es gibt keinen user-lokalen oder containerbasierten Fallback: Podman und Docker werden nicht als Sandbox verwendet.': 'There is no user-local or container-based fallback: Podman and Docker are not used as a sandbox.',
+      'Sandbox nicht verfügbar': 'Sandbox not available',
+      'Auf diesem System ist keine Sandbox verfügbar; Agenten laufen ohne Schreibgrenze – unabhängig von der Zustimmung.': 'No sandbox is available on this system; agents run without a write boundary – regardless of consent.',
       'Sandbox (bubblewrap) installieren': 'Install sandbox (bubblewrap)',
       'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.': 'Install bubblewrap with the command for your distribution and then check again.',
       'Erkannte Distribution: {{distro}}': 'Detected distribution: {{distro}}',
@@ -6082,7 +6115,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.': 'Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.',
       'Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.': 'Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.',
       'Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.': 'Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.',
-      'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.': 'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.',
+      'Die Sandbox braucht das Paket bubblewrap und Adminrechte (sudo). Lass bubblewrap von einer Administratorin, einem Administrator oder eurer IT installieren oder bestätige den Betrieb ohne Sandbox.': 'Die Sandbox braucht das Paket bubblewrap und Adminrechte (sudo). Lass bubblewrap von einer Administratorin, einem Administrator oder eurer IT installieren oder bestätige den Betrieb ohne Sandbox.',
+      'Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.': 'Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.',
+      'Voraussetzungen: Die Sandbox braucht bubblewrap und Adminrechte (sudo); ohne Administratorrechte ist sie nicht aktivierbar. Der Installationsbefehl braucht eine Administratorin, einen Administrator oder eure IT.': 'Voraussetzungen: Die Sandbox braucht bubblewrap und Adminrechte (sudo); ohne Administratorrechte ist sie nicht aktivierbar. Der Installationsbefehl braucht eine Administratorin, einen Administrator oder eure IT.',
+      'Ohne Sandbox läuft der Agent ohne Schreibgrenze: Er darf überall schreiben, wo dieses Konto Zugriff hat – im Projektordner, in Home, in anderen Projekten und sogar in .vibe-Dateien. Damit entfallen der Schutz von .vibe und die Schreibgrenze für Läufe und die Paketprüfung. Lesen und Netzwerk sind auch mit Sandbox nicht eingeschränkt und bleiben erlaubt.': 'Ohne Sandbox läuft der Agent ohne Schreibgrenze: Er darf überall schreiben, wo dieses Konto Zugriff hat – im Projektordner, in Home, in anderen Projekten und sogar in .vibe-Dateien. Damit entfallen der Schutz von .vibe und die Schreibgrenze für Läufe und die Paketprüfung. Lesen und Netzwerk sind auch mit Sandbox nicht eingeschränkt und bleiben erlaubt.',
+      'Es gibt keinen user-lokalen oder containerbasierten Fallback: Podman und Docker werden nicht als Sandbox verwendet.': 'Es gibt keinen user-lokalen oder containerbasierten Fallback: Podman und Docker werden nicht als Sandbox verwendet.',
+      'Sandbox nicht verfügbar': 'Sandbox nicht verfügbar',
+      'Auf diesem System ist keine Sandbox verfügbar; Agenten laufen ohne Schreibgrenze – unabhängig von der Zustimmung.': 'Auf diesem System ist keine Sandbox verfügbar; Agenten laufen ohne Schreibgrenze – unabhängig von der Zustimmung.',
       'Sandbox (bubblewrap) installieren': 'Sandbox (bubblewrap) installieren',
       'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.': 'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.',
       'Erkannte Distribution: {{distro}}': 'Erkannte Distribution: {{distro}}',

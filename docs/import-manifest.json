@@ -1,6 +1,30 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-494",
+   "dateien": [
+    "src/vibe/vibe_setup.py",
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-shell.js",
+    "tests/unit/test_setup_security.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/unit/test_documentation_contract.py",
+    "tests/browser/test_setup_security_ui.py",
+    "tests/browser/test_shell_ui.py",
+    "docs/SECURITY.md",
+    "docs/INSTALLATION.md",
+    "docs/TROUBLESHOOTING.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/GH-494.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-494 (ehrliche Sandbox-Nichtverfuegbarkeit in Assistent, Kopfzeile und Doku): src/vibe/vibe_setup.py meldet verfuegbare Plattform mit Zustimmung weiter als security_acknowledged, nicht verfuegbare Plattform mit Zustimmung als security_unavailable_acknowledged (state done, leere Hilfe, Meldung 'Sandbox nicht verfuegbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.') und ohne Zustimmung als security_no_sandbox mit unveraenderter Meldung und neuem Hinweis auf Paket bubblewrap, Adminrechte (sudo) sowie Administrator/IT oder Weiterbetrieb ohne Sandbox. bin/web/nova-setup.js ergaenzt die Nachrichten-/Hinweistabellen, zeigt bei Linux ohne bubblewrap sichtbare Bloecke fuer Voraussetzungen, praktische Grenzen ohne Sandbox und fehlenden user-lokalen/containerbasierten Fallback (Podman/Docker keine Sandbox), rendert im Fertig-Schritt bei params.available === false dauerhaft den Statusblock data-nv-finish-sandbox-unavailable mit Folge und Sprung in den Sicherheitsschritt und registriert alle neuen Texte in DE und EN. bin/web/nova-core-shell.js macht die Sandbox-Warnung bei platform.available === false unabhaengig von der Zustimmung dauerhaft sichtbar und setzt Unavailable-Lang-/Kurzlabel (Sandbox nicht verfuegbar / Sandbox not available) sowie die Uebersetzungen. Tests der Tester decken Backend-Vertrag, DE/EN-Sprachkonsistenz, i18n-Abdeckung, Browserbloecke, Kopfzeilen-Warnung und Fertig-Status ab. Doku in SECURITY, INSTALLATION, TROUBLESHOOTING, lebendem security-sandbox, Handbuch, GH-494 und Feature-Index beschreibt Voraussetzungen, Grenzen, keinen Fallback, dauerhafte Anzeige und Fedora-Cloud-Testweg; Manifestgroessen und SHA-256 der geaenderten Programmdateien wurden erneuert."
+  },
+  {
    "arbeitspaket": "GH-480",
    "dateien": [
     "src/vibe/vibe_github.py",
@@ -4522,8 +4546,6 @@
   },
   {
    "arbeitspaket": "GH-501",
-   "datum": "2026-12-30",
-   "grund": "GH-501 (Fehlgeschlagene Abschlussprüfung blockiert gemergte Pakete nicht): src/vibe/vibe_runner.py schließt gemergte Pakete auch bei rotem VERIFY_FULL wie im Erfolgsfall ab (sync-ticket auf done, Worktree/Branch aufräumen, worktree-unregister, closed-pending-Marker leeren) und meldet den Lauf weiter als failed/verify mit Prüfexitcode; der Bericht führt die Pakete unter Geschlossen: statt Arbeit integriert:/Blockiert:. Beim Laufstart repariert recover_blocked_pending_packages Legacy-blockierte Tickets aus closed-pending.json mit registrierter Arbeitskopie über denselben Abschlussweg, ausgenommen ein explizit fortzusetzendes Resume-Paket, ohne Agentensitzung; fehlende optionale Module oder unvollständige Registereinträge werden übersprungen. bin/web/nova-errors.js startet bei der Verify-Fehlerkarte den Lauf per POST /api/run, navigiert in die Ausgabe und zeigt ok:false/message sowie Request-Fehler als Hinweis, während Netzwerkverhalten und i18n-Schlüssel erhalten bleiben. Tests decken Läufer-Abschluss bei rotem VERIFY_FULL, Legacy-Reparatur im Normal- und expliziten Resume-Lauf, Auto-Merge-Abschluss sowie den Verify-Knopf und seine Fehlermeldung ab; lebende Doku runner.md, GH-501-Datensatz und Index-/Hinweisverweise auf B2/GH-421 aktualisiert. Größe und SHA-256 der geänderten Programmdateien aktualisiert.",
    "dateien": [
     "src/vibe/vibe_runner.py",
     "bin/web/nova-errors.js",
@@ -4537,12 +4559,12 @@
     "docs/features/GH-421.md",
     "docs/reviews/GH-501-review-1.md",
     "docs/import-manifest.json"
-   ]
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-501 (Fehlgeschlagene Abschlussprüfung blockiert gemergte Pakete nicht): src/vibe/vibe_runner.py schließt gemergte Pakete auch bei rotem VERIFY_FULL wie im Erfolgsfall ab (sync-ticket auf done, Worktree/Branch aufräumen, worktree-unregister, closed-pending-Marker leeren) und meldet den Lauf weiter als failed/verify mit Prüfexitcode; der Bericht führt die Pakete unter Geschlossen: statt Arbeit integriert:/Blockiert:. Beim Laufstart repariert recover_blocked_pending_packages Legacy-blockierte Tickets aus closed-pending.json mit registrierter Arbeitskopie über denselben Abschlussweg, ausgenommen ein explizit fortzusetzendes Resume-Paket, ohne Agentensitzung; fehlende optionale Module oder unvollständige Registereinträge werden übersprungen. bin/web/nova-errors.js startet bei der Verify-Fehlerkarte den Lauf per POST /api/run, navigiert in die Ausgabe und zeigt ok:false/message sowie Request-Fehler als Hinweis, während Netzwerkverhalten und i18n-Schlüssel erhalten bleiben. Tests decken Läufer-Abschluss bei rotem VERIFY_FULL, Legacy-Reparatur im Normal- und expliziten Resume-Lauf, Auto-Merge-Abschluss sowie den Verify-Knopf und seine Fehlermeldung ab; lebende Doku runner.md, GH-501-Datensatz und Index-/Hinweisverweise auf B2/GH-421 aktualisiert. Größe und SHA-256 der geänderten Programmdateien aktualisiert."
   },
   {
    "arbeitspaket": "GH-491",
-   "datum": "2026-12-30",
-   "grund": "GH-491 (Automatische Abschlussprüfung als Prüfergebnis in der Ausgabe): Die automatische Abschlussprüfung des Läufers schreibt denselben Verify-Zustand (<name>.verify.json) wie die manuelle Prüfung, mit source=auto, mode=full, exaktem Exit-Code, Zeitstempeln und dem geleerten Prüfprotokoll des aktuellen Abschlusslaufs (running vor dem Start, passed/failed danach); fehlender VERIFY_FULL endet als failed mit Exit-Code 3, ein TODO-Platzhalter blockiert weiter im Preflight ohne Auto-Zustand. vibe_services führt das Feld source (manual/auto, leer bei idle; Altdateien ohne source gelten außerhalb idle als manual) und die gemeinsame atomare Schreibfunktion write_verify_state. Die Ausgabe-Karte kennzeichnet Automatische Prüfung des Laufs bzw. Manuelle Prüfung und zeigt den Befehl neben Exit-Code und Zeitstempeln; deutsche und englische Texte ergänzt. Tests decken manuelle und automatische Prüfung (passed, failed, fehlend, running), die gemeinsame Zustandsquelle/API sowie die Karte im Browser ab; lebende Doku verification.md, handbuch.md, GH-491-Datensatz und Feature-Index aktualisiert; Größe und SHA-256 der geänderten Programmdateien erneuert.",
    "dateien": [
     "src/vibe/vibe_services.py",
     "src/vibe/vibe_runner.py",
@@ -4556,11 +4578,12 @@
     "docs/features/README.md",
     "docs/reviews/GH-491-review-1.md",
     "docs/import-manifest.json"
-   ]
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-491 (Automatische Abschlussprüfung als Prüfergebnis in der Ausgabe): Die automatische Abschlussprüfung des Läufers schreibt denselben Verify-Zustand (<name>.verify.json) wie die manuelle Prüfung, mit source=auto, mode=full, exaktem Exit-Code, Zeitstempeln und dem geleerten Prüfprotokoll des aktuellen Abschlusslaufs (running vor dem Start, passed/failed danach); fehlender VERIFY_FULL endet als failed mit Exit-Code 3, ein TODO-Platzhalter blockiert weiter im Preflight ohne Auto-Zustand. vibe_services führt das Feld source (manual/auto, leer bei idle; Altdateien ohne source gelten außerhalb idle als manual) und die gemeinsame atomare Schreibfunktion write_verify_state. Die Ausgabe-Karte kennzeichnet Automatische Prüfung des Laufs bzw. Manuelle Prüfung und zeigt den Befehl neben Exit-Code und Zeitstempeln; deutsche und englische Texte ergänzt. Tests decken manuelle und automatische Prüfung (passed, failed, fehlend, running), die gemeinsame Zustandsquelle/API sowie die Karte im Browser ab; lebende Doku verification.md, handbuch.md, GH-491-Datensatz und Feature-Index aktualisiert; Größe und SHA-256 der geänderten Programmdateien erneuert."
   },
   {
    "arbeitspaket": "GH-471",
-   "datum": "2026-12-30",
    "dateien": [
     "src/vibe/vibe_assistant.py",
     "src/vibe/vibe_audit.py",
@@ -4573,6 +4596,7 @@
     "docs/reviews/GH-471-review-1.md",
     "docs/import-manifest.json"
    ],
+   "datum": "2026-12-30",
    "grund": "GH-471 (Proxy-Umgebung sicher in die Assistant-Sandbox durchreichen): src/vibe/vibe_assistant.py erweitert ENV_PASSTHROUGH um die Standard-Proxyvariablen HTTP_PROXY, HTTPS_PROXY, ALL_PROXY und NO_PROXY samt Kleinschreibung; sandbox_env trimmt Werte und uebernimmt nur gesetzte, nichtleere Variablen, waehrend Provider-Schluessel, OPENCODE_PASSWORD, SSH_AUTH_SOCK und uebrige Hostwerte ausgeschlossen bleiben; bwrap_argv gibt die Allowlist unveraendert per --setenv weiter und die Docstrings beschreiben die Grenze. src/vibe/vibe_audit.py maskiert Proxy-Schluessel als *** und ersetzt URL-Zugangsdaten (schema://user:pass@host) in freien Zeichenketten wie args und reason durch ***, ohne bestehende Redaktion zu aendern. Tests decken Proxy-Allowlist, Secret-Ausschluss, Audit-Redaktion und den Chat-Auftrag ueber einen Loopback-Proxy ab; lebende Doku security-sandbox.md und support-chat.md, GH-471-Datensatz und Feature-Index aktualisiert sowie Groesse und SHA-256 der geaenderten Programmdateien erneuert."
   }
  ],
@@ -4658,9 +4682,9 @@
    "sha256": "9befaf78d1e28a425f3a0d8816a25a5d5e693e3fee64fc4155d833255312ae50"
   },
   {
-   "bytes": 46486,
+   "bytes": 47550,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "17685f02a4af16eabf41a05de483d0000cdcee18466512556c986fd77924b324"
+   "sha256": "df3ae478ff0eb173c602a433ad5a79cd9ccee95e8755904219345e08170cb75d"
   },
   {
    "bytes": 424,
@@ -4758,9 +4782,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 312229,
+   "bytes": 318652,
    "path": "bin/web/nova-setup.js",
-   "sha256": "0505d6a4c174840d6ba70a0c095fadc327ac68ae2e7d96fcc09668b00b300bf7"
+   "sha256": "affbdb39b794b999d212dff8c18b16403eb82bf66adc8b05143f12a9cbf832f7"
   },
   {
    "bytes": 48193,
@@ -5073,9 +5097,9 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 34121,
+   "bytes": 34258,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "58d33aa34f005aa756d5dabc6ae2e9cd7e4371d81a518b1e9ced8aabdf6a187a"
+   "sha256": "de047acc0e071c0de72f95e564a57f26de33c0eec16970a470ebb1498b2fd4b6"
   },
   {
    "bytes": 79813,

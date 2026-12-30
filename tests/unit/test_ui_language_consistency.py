@@ -948,6 +948,9 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
                     "security_no_sandbox": self._security_probe(
                         available=False, names=["proj"], enabled=False,
                         consent=None),
+                    "security_unavailable_acknowledged": self._security_probe(
+                        available=False, names=["proj"], enabled=False,
+                        consent="2026-01-01T00:00:00Z"),
                     "security_acknowledged": self._security_probe(
                         available=True, names=["proj"], enabled=False,
                         consent="2026-01-01T00:00:00Z"),
@@ -1036,16 +1039,23 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
     def test_security_no_sandbox_hint_asks_to_install_bubblewrap_or_consent(self):
         """Precondition: the ``security_no_sandbox`` probe and hint table.
         Action: read the frontend hint and the backend probe hint.
-        Expected: both carry the bubblewrap-install-or-consent hint (the
-        platform message is unchanged), and the hint resolves in English.
-        Failure: the hint still recommends Docker/Podman/WSL as a sandbox
-        or stays German in English mode.
+        Expected: both carry the exact prerequisite/contact hint naming the
+        bubblewrap package, sudo/admin rights and the administrator/IT
+        contact path (the platform message is unchanged), and the hint
+        resolves in English without German remnants.
+        Failure: the hint still recommends Docker/Podman/WSL as a sandbox,
+        omits the prerequisites/contact path, or stays German in English.
         """
         expected = (
-            "Lass bubblewrap installieren (dafür brauchst du Adminrechte) "
-            "oder bestätige den Betrieb ohne Sandbox."
+            "Die Sandbox braucht das Paket bubblewrap und Adminrechte "
+            "(sudo). Lass bubblewrap von einer Administratorin, einem "
+            "Administrator oder eurer IT installieren oder bestätige den "
+            "Betrieb ohne Sandbox."
         )
         self.assertEqual(expected, self.hints.get("security_no_sandbox"))
+        self.assertEqual(
+            "Auf diesem System ist keine Sandbox verfügbar.",
+            self.messages.get("security_no_sandbox"))
         probe = self._security_probe(
             available=False, names=["proj"], enabled=False, consent=None)
         self.assertEqual("security_no_sandbox", probe.get("code"))
@@ -1053,10 +1063,71 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
             "Auf diesem System ist keine Sandbox verfügbar.",
             probe.get("message"))
         self.assertEqual(expected, probe.get("hint"))
+        self.assertIs(False, probe["params"]["available"], probe)
+        self.assertIn("state", probe["params"], probe)
         rendered_en = _tr("en", expected)
         self.assertNotEqual(expected, rendered_en)
         self.assertIn("bubblewrap", rendered_en.lower())
         self.assertIn("sandbox", rendered_en.lower())
+        self.assertRegex(rendered_en.lower(), r"admin|it\b")
+        self.assert_language("en", "security_no_sandbox hint (en)", rendered_en)
+        rendered_de = _tr("de", expected)
+        self.assert_language("de", "security_no_sandbox hint (de)", rendered_de)
+
+    def test_security_unavailable_acknowledged_keeps_status_in_both_languages(self):
+        """Precondition: platform unavailable, consent stored.
+        Action: read the backend probe and the frontend message table, then
+        render the message in both languages as ``nvSetupMessage`` does.
+        Expected: new code ``security_unavailable_acknowledged`` with the
+        exact German message, empty hint and ``available=False`` params; the
+        available-platform ``security_acknowledged`` wording is unchanged.
+        The rendered text is German in German mode and English (sandbox not
+        available, agents without a write boundary) in English mode.
+        Failure: the unavailable case collapses into the generic
+        acknowledged message or stays German in English mode.
+        """
+        probe = self._security_probe(
+            available=False, names=["proj"], enabled=False,
+            consent="2026-01-01T00:00:00Z")
+        self.assertEqual("security_unavailable_acknowledged",
+                         probe.get("code"), probe)
+        self.assertEqual("done", probe.get("state"), probe)
+        expected_de = (
+            "Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; "
+            "die Zustimmung ist gespeichert."
+        )
+        self.assertEqual(expected_de, probe.get("message"))
+        self.assertEqual("", probe.get("hint"))
+        self.assertIs(False, probe["params"]["available"], probe)
+        self.assertIn("state", probe["params"], probe)
+        self.assertEqual(expected_de,
+                         self.messages.get("security_unavailable_acknowledged"))
+        self.assertIn(self.hints.get("security_unavailable_acknowledged"),
+                      (None, ""))
+        message_de, hint_de = self._rendered("de", probe)
+        message_en, hint_en = self._rendered("en", probe)
+        self.assertEqual(expected_de, message_de)
+        self.assertNotEqual(message_de, message_en)
+        self.assertIn("sandbox", message_en.lower())
+        self.assertRegex(message_en.lower(),
+                         r"not available|unavailable|without a write boundary")
+        self.assert_language(
+            "de", "security_unavailable_acknowledged message", message_de)
+        self.assert_language(
+            "en", "security_unavailable_acknowledged message", message_en)
+        self.assertEqual("", hint_de)
+        self.assertEqual("", hint_en)
+        # Available platform with stored consent keeps its previous wording.
+        available = self._security_probe(
+            available=True, names=["proj"], enabled=False,
+            consent="2026-01-01T00:00:00Z")
+        self.assertEqual("security_acknowledged", available.get("code"))
+        self.assertEqual(
+            "Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.",
+            available.get("message"))
+        self.assertEqual(
+            "Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.",
+            self.messages.get("security_acknowledged"))
 
     def test_too_broad_workspace_error_renders_in_the_ui_language(self):
         """Precondition: ``NV_WORKSPACE_ERRORS``/``NV_FS_ERRORS`` from the

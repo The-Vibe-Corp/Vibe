@@ -609,6 +609,11 @@ class HeaderLabelsTest(AP22BrowserTest):
             "() => NV.applySandboxWarning("
             "{consent: {given: true}, projects: []})")
 
+    def apply_sandbox_warning(self, data):
+        """``NV.applySandboxWarning`` mit dem gegebenen Datensatz auslösen."""
+        self.page.evaluate(
+            "() => NV.applySandboxWarning(%s)" % json.dumps(data))
+
     def test_desktop_header_controls_have_visible_text_labels(self):
         """Vorbedingung: angemeldet, Viewport 1400px, Sandbox-Warnung
         sichtbar gemacht. Aktion: je Sprache (EN, DE) die sichtbaren Texte
@@ -688,6 +693,74 @@ class HeaderLabelsTest(AP22BrowserTest):
                     name.strip(),
                     f"Die Kopfzeilen-Kontrolle {key!r} hat mobil keinen "
                     "aria-label/title-Namen")
+        self.assert_clean_page()
+
+
+    def test_sandbox_warning_unavailable_platform_is_permanent(self):
+        """Vorbedingung: Shell angemeldet; ``NV.applySandboxWarning`` mit
+        nicht verfügbarer Plattform (``platform.available === false``),
+        ohne und mit Zustimmung, sowie danach ohne Plattformangabe.
+
+        Aktion: je Sprache (DE, EN) den produktiven Helfer mit
+        ``available: false`` und ohne Zustimmung auslösen, dann mit
+        Zustimmung, dann mit fehlender Plattformangabe und nur Zustimmung.
+        Erwartung: bei nicht verfügbarer Plattform ist die Warnung
+        dauerhaft sichtbar – DE „Sandbox nicht verfügbar – Agenten ohne
+        Schreibgrenze“ / Kurzlabel „Sandbox nicht verfügbar“, EN
+        „Sandbox not available – agents without a write boundary“ /
+        „Sandbox not available“ (aria-label und title gleich). Mit
+        fehlender Plattformangabe bleibt die bisherige Beschriftung
+        „Keine Sandbox aktiv …“ / „No sandbox active …“. Fehlerfall: die
+        Warnung erscheint erst mit Zustimmung oder behält das alte Label.
+        """
+        cases = (
+            ("de", "Sandbox nicht verfügbar – Agenten ohne Schreibgrenze",
+             "Sandbox nicht verfügbar", "Keine Sandbox aktiv – Agenten ohne Schreibgrenze",
+             "Keine Sandbox"),
+            ("en", "Sandbox not available – agents without a write boundary",
+             "Sandbox not available", "No sandbox active – agents without a write boundary",
+             "No sandbox"),
+        )
+        for lang, long_unavailable, short_unavailable, long_old, short_old in cases:
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.boot()
+                warning = self.page.locator("[data-nv-sandbox-warning]")
+                label = warning.locator("[data-nv-sandbox-label]")
+                for given in (False, True, False):
+                    self.apply_sandbox_warning({
+                        "platform": {"available": False},
+                        "consent": {"given": given},
+                        "projects": [],
+                    })
+                    warning.wait_for(state="visible", timeout=15000)
+                    self.assertEqual(
+                        long_unavailable,
+                        warning.get_attribute("aria-label"),
+                        "Das Unavailable-Label stimmt nicht (%s, given=%s)"
+                        % (lang, given))
+                    self.assertEqual(
+                        long_unavailable, warning.get_attribute("title"),
+                        "Der Unavailable-Titel stimmt nicht (%s)" % lang)
+                    self.assertEqual(
+                        short_unavailable,
+                        (label.first.inner_text() or "").strip(),
+                        "Das Unavailable-Kurzlabel stimmt nicht (%s)" % lang)
+                self.page.reload()
+                self.boot()
+                self.apply_sandbox_warning({
+                    "consent": {"given": True}, "projects": []})
+                warning.wait_for(state="visible", timeout=15000)
+                self.assertEqual(
+                    long_old, warning.get_attribute("aria-label"),
+                    "Ohne Plattformangabe muss die alte Beschriftung "
+                    "bleiben (%s)" % lang)
+                self.assertEqual(
+                    short_old, (label.first.inner_text() or "").strip(),
+                    "Ohne Plattformangabe muss das alte Kurzlabel "
+                    "bleiben (%s)" % lang)
         self.assert_clean_page()
 
 

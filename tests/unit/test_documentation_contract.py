@@ -593,5 +593,72 @@ class OpencodeInstructionDiscoveryTest(PlatformFixture):
                       + configured.stdout[:2000])
 
 
+class SandboxDocumentationTest(unittest.TestCase):
+    """GH-494: sandbox prerequisites, no fallback, Fedora Cloud test path.
+
+    The statements may be distributed over the security/installation docs
+    and the living security-sandbox feature doc, so the combined corpus is
+    checked by concepts within a paragraph/block instead of exact flow text.
+    """
+
+    DOCS = (
+        REPO / "docs" / "SECURITY.md",
+        REPO / "docs" / "INSTALLATION.md",
+        REPO / "docs" / "TROUBLESHOOTING.md",
+        REPO / "docs" / "features" / "current" / "security-sandbox.md",
+    )
+
+    def _blocks(self):
+        blocks = []
+        for path in self.DOCS:
+            self.assertTrue(path.is_file(), "Doku fehlt: %s" % path)
+            text = path.read_text(encoding="utf-8")
+            for block in re.split(r"\n\s*\n", text):
+                if block.strip():
+                    blocks.append((str(path), block))
+        return blocks
+
+    def test_sandbox_docs_name_bubblewrap_and_admin_prerequisites(self):
+        """A block names bubblewrap plus admin rights/sudo as prerequisites
+        and states that a sandbox cannot be activated without admin help."""
+        for path, block in self._blocks():
+            low = block.lower()
+            if ("bubblewrap" in low
+                    and re.search(r"\bsudo\b|admin", low)
+                    and re.search(
+                        r"cannot|can not|can't|not activat|not be activat|"
+                        r"not be enabled|no supported way", low)):
+                return
+            _ = path
+        self.fail(
+            "Keine Doku-Stelle nennt bubblewrap + Adminrechte/sudo und "
+            "dass die Sandbox ohne Adminrechte nicht aktivierbar ist")
+
+    def test_sandbox_docs_state_no_user_local_or_container_fallback(self):
+        """A block states there is no user-local or container-based
+        fallback (Podman/Docker are not the sandbox)."""
+        for _path, block in self._blocks():
+            low = block.lower()
+            if ("fallback" in low
+                    and ("user-local" in low or "user local" in low
+                         or "benutzerlokal" in low or "userlokal" in low)
+                    and "container" in low
+                    and re.search(r"\b(no|not|never|without)\b", low)):
+                return
+        self.fail(
+            "Keine Doku-Stelle sagt klar, dass es keinen user-lokalen "
+            "oder containerbasierten Fallback gibt")
+
+    def test_sandbox_docs_name_a_fedora_cloud_test_path(self):
+        """A block names a test on a fresh Fedora Cloud image/system."""
+        for _path, block in self._blocks():
+            low = block.lower()
+            if "fedora" in low and "cloud" in low and "test" in low:
+                return
+        self.fail(
+            "Keine Doku-Stelle nennt einen Fedora-Cloud-Testweg "
+            "(«Fedora» + «Cloud» + Test in einem Block)")
+
+
 if __name__ == "__main__":
     unittest.main()

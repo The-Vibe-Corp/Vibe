@@ -516,6 +516,76 @@ class ApplySandboxDefaultTest(unittest.TestCase):
                          "unangetastet")
 
 
+class SecurityProbeContractTest(unittest.TestCase):
+    """GH-494: Der Security-Probe unterscheidet nicht-verfügbar von bestätigt.
+
+    Plattformzustand und gespeicherte Zustimmung sind ersetzt; keine echte
+    Sandbox-Ausführung. Geprüft wird der exakte Backend-Vertrag (Code,
+    Meldung, Hinweis, Parameter), weil Finish und Kopfzeile darauf aufbauen.
+    """
+
+    def _probe(self, available, consent):
+        paths = type("P", (), {"state": "/unused"})()
+        with mock.patch.object(
+                vibe_setup, "load_progress",
+                return_value={"sandbox_consent": consent}), \
+            mock.patch.object(
+                vibe_sandbox, "platform_state",
+                return_value={
+                    "state": "linux_bwrap" if available else "linux_no_bwrap",
+                    "available": available,
+                }), \
+            mock.patch.object(vibe_projects, "projects",
+                              return_value=["proj"]), \
+            mock.patch.object(vibe_permissions, "sandbox_status",
+                              return_value={"enabled": False}):
+            return vibe_setup._security_probe(paths)
+
+    def test_unavailable_without_consent_names_prerequisites_and_contact_path(self):
+        probe = self._probe(available=False, consent=None)
+
+        self.assertEqual("waiting", probe["state"], probe)
+        self.assertEqual("security_no_sandbox", probe["code"], probe)
+        self.assertEqual(
+            "Auf diesem System ist keine Sandbox verfügbar.",
+            probe["message"])
+        self.assertEqual(
+            "Die Sandbox braucht das Paket bubblewrap und Adminrechte "
+            "(sudo). Lass bubblewrap von einer Administratorin, einem "
+            "Administrator oder eurer IT installieren oder bestätige den "
+            "Betrieb ohne Sandbox.",
+            probe["hint"])
+        self.assertEqual("linux_no_bwrap", probe["params"]["state"], probe)
+        self.assertIs(False, probe["params"]["available"], probe)
+
+    def test_unavailable_with_consent_keeps_the_unavailable_status(self):
+        probe = self._probe(
+            available=False, consent="2026-01-01T00:00:00Z")
+
+        self.assertEqual("done", probe["state"], probe)
+        self.assertEqual("security_unavailable_acknowledged",
+                         probe["code"], probe)
+        self.assertEqual(
+            "Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; "
+            "die Zustimmung ist gespeichert.",
+            probe["message"])
+        self.assertEqual("", probe["hint"], probe)
+        self.assertEqual("linux_no_bwrap", probe["params"]["state"], probe)
+        self.assertIs(False, probe["params"]["available"], probe)
+
+    def test_available_with_consent_keeps_the_acknowledged_wording(self):
+        probe = self._probe(
+            available=True, consent="2026-01-01T00:00:00Z")
+
+        self.assertEqual("done", probe["state"], probe)
+        self.assertEqual("security_acknowledged", probe["code"], probe)
+        self.assertEqual(
+            "Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.",
+            probe["message"])
+        self.assertEqual("", probe["hint"], probe)
+        self.assertIs(True, probe["params"]["available"], probe)
+
+
 class SecurityPlatformSudoTest(unittest.TestCase):
     """Die Sicherheits-Ansicht meldet die sudo-Verfügbarkeit der Distro-Erkennung.
 

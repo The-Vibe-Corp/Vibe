@@ -185,6 +185,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 - [GH-371.md](GH-371.md) — sandbox status derives from `bwrap` availability, never "active" without it
 - [GH-411.md](GH-411.md) — honest sandbox availability: bubblewrap only, sudo/no-admin paths, no Podman backend
 - [GH-471.md](GH-471.md) — standard proxy variables passed safely into the assistant sandbox; proxy values and URL credentials redacted in the audit log
+- [GH-494.md](GH-494.md) — unavailable sandbox shown permanently in header, Finish, and setup with prerequisites, practical limits, and no user-local/container fallback
 - [V-003.md](V-003.md) — secure process calls and inputs
 - [V-004.md](V-004.md) — secure web API, add health endpoint
 - [V-005.md](V-005.md) — atomic file access and safe backups
