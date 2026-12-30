@@ -184,32 +184,71 @@ def prepare_runtime(paths=None):
     Der Import dieses Moduls bleibt damit ohne Nebenwirkungen: keine
     Verzeichnisse, keine Tokendateien, kein Serverprozess. Die Kennungen
     werden als Paar zurückgegeben. ``paths`` übergibt die im Start bereits
-    aufgelösten Pfade; ohne Angabe gilt der gemeinsame Accessor.
+    aufgelösten Pfade; ohne Angabe gilt der gemeinsame Accessor. Eine lebende
+    fremde Bindung derselben Laufzeit wird abgelehnt, ohne Token oder Instanz
+    zu verändern.
     """
     paths = paths or vibe_paths.current()
     try:
         vibe_paths.ensure(paths, "runtime")
     except vibe_paths.ConfigError as error:
         raise SystemExit("Pfadkonfiguration: " + str(error)) from error
-    token = ""
-    if os.environ.get("VIBE_WEB_KEEP_TOKEN") == "1":
-        # GH-57: Beim Neustart per os.execv bleibt die Sitzung gültig.
-        try:
-            with open(paths.web_token, encoding="utf-8") as handle:
-                token = handle.read().strip()
-        except OSError:
-            token = ""
-    if not token:
-        token = secrets.token_urlsafe(24)
-        write_private(paths.web_token, token)
-    # GH-478: Ein vom Start uebergebenes VIBE_WEB_INSTANCE gewinnt, damit
-    # Register, web.instance und /api/health dieselbe Kennung tragen. Ohne
-    # Vorgabe bleibt die bisherige Zufallskennung.
-    instance = str(os.environ.get("VIBE_WEB_INSTANCE") or "").strip()
-    if not instance:
-        instance = secrets.token_hex(8)
-    write_private(paths.web_instance, instance)
+    with vibe_runs._registry_lock(  # pylint: disable=protected-access
+        paths.runtime, os.path.join(paths.runtime, "web.lock")
+    ):
+        owner = vibe_services.active_web_owner(paths, ignore_pid=os.getpid())
+        if owner:
+            owner_instance = str(owner.get("instance") or "?").strip() or "?"
+            owner_bind = str(owner.get("bind") or paths.ui_bind)
+            owner_port = owner.get("port", paths.ui_port)
+            raise SystemExit(
+                f"Dashboard läuft bereits (Instanz {owner_instance}, "
+                f"http://{owner_bind}:{owner_port}/); keine zweite Instanz für "
+                "dieselbe Laufzeit gestartet. Beenden: vibe ui stop"
+            )
+        token = ""
+        if os.environ.get("VIBE_WEB_KEEP_TOKEN") == "1":
+            # GH-57: Beim Neustart per os.execv bleibt die Sitzung gültig.
+            try:
+                with open(paths.web_token, encoding="utf-8") as handle:
+                    token = handle.read().strip()
+            except OSError:
+                token = ""
+        if not token:
+            token = secrets.token_urlsafe(24)
+            write_private(paths.web_token, token)
+        # GH-478: Ein vom Start uebergebenes VIBE_WEB_INSTANCE gewinnt, damit
+        # Register, web.instance und /api/health dieselbe Kennung tragen. Ohne
+        # Vorgabe bleibt die bisherige Zufallskennung.
+        instance = str(os.environ.get("VIBE_WEB_INSTANCE") or "").strip()
+        if not instance:
+            instance = secrets.token_hex(8)
+        write_private(paths.web_instance, instance)
+        write_private(
+            vibe_services.web_owner_path(paths),
+            json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "instance": instance,
+                    "bind": paths.ui_bind,
+                    "port": paths.ui_port,
+                },
+                ensure_ascii=False,
+            )
+            + "\n",
+        )
     return token, instance
+
+
+def release_runtime_owner(paths, instance):
+    """Entfernt die Laufzeitbindung dieses Prozesses beim geordneten Ende."""
+    try:
+        with vibe_runs._registry_lock(  # pylint: disable=protected-access
+            paths.runtime, os.path.join(paths.runtime, "web.lock")
+        ):
+            vibe_services.release_web_owner(paths, os.getpid(), instance)
+    except OSError:
+        pass
 
 
 def redact(text):
@@ -5123,6 +5162,8 @@ if __name__ == "__main__":
         STOP.set()
         with contextlib.suppress(Exception):
             SRV.server_close()
+        with contextlib.suppress(Exception):
+            release_runtime_owner(RESOLVED, INSTANCE)
     if RESTART.is_set():
         # GH-57: gleiche CLI/Umgebung, aber der geplante Port/Bind aus
         # ui.json muss Vorrang vor der ursprünglichen Umgebung erhalten.

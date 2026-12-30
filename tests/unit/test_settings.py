@@ -2119,6 +2119,197 @@ class PrepareRuntimeTokenTest(unittest.TestCase):
             token, self.token_path().read_text(encoding="utf-8"))
 
 
+class PrepareRuntimeOwnerTest(unittest.TestCase):
+    """prepare_runtime bindet die Laufzeit an den lebenden Webprozess."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.runtime = self.root / "_logs"
+        self.runtime.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        toolchain = self.root / "_toolchain"
+        toolchain.mkdir()
+        self.web = load_web_module(self.runtime)
+        self.processes = []
+        self.log_handles = []
+        self.addCleanup(self.stop_processes)
+
+    def stop_processes(self):
+        for process in self.processes:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        for handle in self.log_handles:
+            if not handle.closed:
+                handle.close()
+
+    def web_env(self, port):
+        return env_support.isolated_environ(
+            VIBE=str(self.root),
+            VIBE_NO_CONTAINER="1",
+            HOME=str(self.home),
+            VIBE_RUNTIME=str(self.runtime),
+            VIBE_STATE=str(self.root / "_toolchain"),
+            VIBE_INSTALL=str(self.root / "_toolchain"),
+            VIBE_AGENTS_DIR=str(self.home / ".config" / "opencode" / "agents"),
+            VIBE_CONFIG_FILE=str(self.home / ".config" / "vibe" / "config.json"),
+            VIBE_GLOBAL_AGENTS=None,
+            VIBE_WEB_KEEP_TOKEN=None,
+            VIBE_UI_PORT=str(port),
+            VIBE_UI_BIND="127.0.0.1",
+            PYTHONPATH=str(SRC),
+        )
+
+    def start_web(self, port):
+        log_path = self.root / ("web-" + str(port) + ".log")
+        handle = open(log_path, "w", encoding="utf-8")
+        self.log_handles.append(handle)
+        process = subprocess.Popen(
+            [sys.executable, str(WEB)],
+            env=self.web_env(port),
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.processes.append(process)
+        return process, log_path
+
+    def health_at(self, port):
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            connection.request("GET", "/api/health")
+            response = connection.getresponse()
+            body = response.read()
+            connection.close()
+        except OSError:
+            return None
+        if response.status != 200:
+            return None
+        try:
+            return json.loads(body)
+        except ValueError:
+            return None
+
+    def wait_for(self, predicate, timeout=20):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def log_text(self, path):
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    def start_owner(self):
+        port = free_port()
+        process, log_path = self.start_web(port)
+        self.assertTrue(
+            self.wait_for(lambda: self.health_at(port)),
+            "Test-Dashboard startete nicht:\n" + self.log_text(log_path),
+        )
+        return process, port, self.health_at(port)
+
+    def test_live_owner_blocks_binding_and_preserves_instance_and_token(self):
+        owner, port, health = self.start_owner()
+        instance_before = health.get("instance")
+        self.assertTrue(instance_before)
+        instance_path = self.runtime / "web.instance"
+        token_path = self.runtime / "web.token"
+        instance_file_before = instance_path.read_text(encoding="utf-8").strip()
+        token_before = token_path.read_text(encoding="utf-8").strip()
+        self.assertEqual(instance_file_before, instance_before)
+
+        with self.assertRaises((SystemExit, RuntimeError)) as caught:
+            self.web.prepare_runtime(self.web.test_paths)
+
+        error = caught.exception
+        message = str(error) if str(error) else str(getattr(error, "code", ""))
+        self.assertIn(instance_before, message)
+        self.assertIn(f"http://127.0.0.1:{port}/", message)
+        self.assertIn("vibe ui stop", message)
+        self.assertEqual(
+            instance_path.read_text(encoding="utf-8").strip(),
+            instance_before,
+        )
+        self.assertEqual(
+            token_path.read_text(encoding="utf-8").strip(),
+            token_before,
+        )
+        after = self.health_at(port)
+        self.assertIsNotNone(after)
+        self.assertEqual(after.get("instance"), instance_before)
+        owner_path = self.runtime / "web.owner"
+        self.assertTrue(owner_path.exists())
+        owner_text = owner_path.read_text(encoding="utf-8")
+        self.assertIn(str(owner.pid), owner_text)
+        self.assertIn(instance_before, owner_text)
+
+    def test_dead_owner_is_taken_over(self):
+        owner, port, health = self.start_owner()
+        old_instance = health.get("instance")
+        owner.kill()
+        owner.wait(timeout=5)
+        self.assertTrue(self.wait_for(lambda: self.health_at(port) is None, 5))
+
+        token, instance = self.web.prepare_runtime(self.web.test_paths)
+
+        self.assertTrue(token)
+        self.assertTrue(instance)
+        self.assertNotEqual(instance, old_instance)
+        self.assertEqual(
+            (self.runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            instance,
+        )
+        self.assertEqual(
+            (self.runtime / "web.token").read_text(encoding="utf-8").strip(),
+            token,
+        )
+        owner_path = self.runtime / "web.owner"
+        self.assertTrue(
+            owner_path.exists(),
+            "prepare_runtime muss die Laufzeitbindung in web.owner festhalten",
+        )
+        owner_text = owner_path.read_text(encoding="utf-8")
+        self.assertIn(str(os.getpid()), owner_text)
+        self.assertIn(instance, owner_text)
+
+    def test_repeated_preparation_in_the_same_process_stays_allowed(self):
+        first_token, first_instance = self.web.prepare_runtime(self.web.test_paths)
+        self.assertTrue(first_token)
+        self.assertTrue(first_instance)
+
+        second_token, second_instance = self.web.prepare_runtime(self.web.test_paths)
+
+        self.assertTrue(second_token)
+        self.assertTrue(second_instance)
+        self.assertEqual(
+            (self.runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            second_instance,
+        )
+        self.assertEqual(
+            (self.runtime / "web.token").read_text(encoding="utf-8").strip(),
+            second_token,
+        )
+        owner_path = self.runtime / "web.owner"
+        self.assertTrue(
+            owner_path.exists(),
+            "prepare_runtime muss die Laufzeitbindung in web.owner festhalten",
+        )
+        owner_text = owner_path.read_text(encoding="utf-8")
+        self.assertIn(str(os.getpid()), owner_text)
+
+
 class BackendDuplicationSanityTest(unittest.TestCase):
     """Sanity-Check: Duplikate im Backend sind entfernt (Vertrag Punkt 5)."""
 

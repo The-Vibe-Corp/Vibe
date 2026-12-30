@@ -524,6 +524,37 @@ class LifecycleFixture(unittest.TestCase):
         self.fake_servers.append(server)
         return server
 
+    def start_direct_web(self, port, name="direct-web", **overrides):
+        """Startet ``vibe_web.py`` direkt, protokolliert und räumt auf."""
+        env = self.cli_env(VIBE_UI_PORT=str(port), **overrides)
+        log_path = self.root / f"{name}-{port}.log"
+        handle = open(log_path, "w", encoding="utf-8")
+        self.addCleanup(handle.close)
+        process = subprocess.Popen(
+            [sys.executable, str(WEB)],
+            env=env,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.addCleanup(self.stop_process, process)
+        return process, log_path
+
+    def stop_process(self, process):
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+    def log_text(self, path):
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
     def load_cli_module(self):
         old = {key: os.environ.get(key) for key in self.env}
         os.environ.update(self.env)
@@ -936,9 +967,14 @@ class InstanceRegistryStopTest(LifecycleFixture):
     def test_ui_start_refuses_a_duplicate_instance_and_reports_actual_port(self):
         first = self.cli("ui", "start")
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        self.started_dashboard_health()
+        health = self.started_dashboard_health()
         entries = self.read_instances()
         self.assertEqual(len(entries), 1, entries)
+        instance_id = entries[0].get("id")
+        web_instance = (self.runtime / "web.instance").read_text(encoding="utf-8").strip()
+        web_token = (self.runtime / "web.token").read_text(encoding="utf-8").strip()
+        self.assertEqual(web_instance, instance_id)
+        self.assertEqual(health.get("instance"), instance_id)
         other_port = free_port()
 
         second = self.cli_with(
@@ -946,16 +982,38 @@ class InstanceRegistryStopTest(LifecycleFixture):
             "ui", "start",
         )
 
-        self.assertNotEqual(
-            second.returncode, 0, second.stdout + second.stderr
-        )
+        text = second.stdout + second.stderr
+        self.assertNotEqual(second.returncode, 0, text)
         self.assertIn(
-            str(self.ui_port), second.stdout + second.stderr,
+            str(self.ui_port), text,
             "Die Meldung muss den tatsächlichen Port der vorhandenen Instanz nennen",
         )
-        self.assertEqual(len(self.read_instances()), 1, self.read_instances())
+        self.assertIn(
+            f"http://127.0.0.1:{self.ui_port}/", text,
+            "Die Meldung muss die URL der vorhandenen Instanz nennen",
+        )
+        self.assertIn(
+            "vibe ui stop", text,
+            "Die Meldung muss den Weg zum Beenden nennen",
+        )
+        remaining = self.read_instances()
+        self.assertEqual(len(remaining), 1, remaining)
+        self.assertEqual(remaining[0].get("id"), instance_id)
         self.assertTrue(self.session_exists("vibe-ui"))
-        self.assertIsNotNone(self.health())
+        self.assertEqual(
+            (self.runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            web_instance,
+            "Ein abgelehnter Doppelstart darf web.instance nicht überschreiben",
+        )
+        self.assertEqual(
+            (self.runtime / "web.token").read_text(encoding="utf-8").strip(),
+            web_token,
+            "Ein abgelehnter Doppelstart darf web.token nicht überschreiben",
+        )
+        after = self.health()
+        self.assertIsNotNone(after)
+        self.assertEqual(after.get("instance"), instance_id)
+        self.assertIsNone(self.health_at(other_port))
 
     def test_ui_stop_uses_recorded_explicit_namespace_when_caller_differs(self):
         recorded = self.make_tmux_namespace("r")
@@ -1195,8 +1253,208 @@ class InstanceRegistryStopTest(LifecycleFixture):
         )
 
 
+class UiStatusTest(LifecycleFixture):
+    """``vibe ui status`` meldet aktive Instanzen ohne Nebeneffekte."""
+
+    def test_status_without_dashboard_reports_not_running_and_creates_nothing(self):
+        result = self.cli_with(
+            {"TMUX_TMPDIR": None, "TMUX": None, "TMUX_PANE": None},
+            "ui", "status",
+        )
+
+        text = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, text)
+        self.assertIn("läuft nicht", text.lower(), text)
+        self.assertEqual(
+            list(self.runtime.iterdir()),
+            [],
+            "vibe ui status darf keine Laufzeitdateien oder tmux-Ordner anlegen",
+        )
+
+    def test_status_lists_active_dashboard_url_and_instance(self):
+        first = self.cli("ui", "start")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.started_dashboard_health()
+        entries = self.read_instances()
+        self.assertEqual(len(entries), 1, entries)
+        instance_id = entries[0].get("id")
+        other_port = free_port()
+
+        result = self.cli_with(
+            {"VIBE_UI_PORT": str(other_port)}, "ui", "status"
+        )
+
+        text = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, text)
+        self.assertIn(f"http://127.0.0.1:{self.ui_port}/", text)
+        self.assertIn(instance_id, text)
+        self.assertNotIn(f"http://127.0.0.1:{other_port}/", text)
+
+
+class DashboardOwnerTest(LifecycleFixture):
+    """Direkte Dashboard-Prozesse respektieren die Laufzeitbindung."""
+
+    def test_second_direct_dashboard_is_refused_and_preserves_runtime_binding(self):
+        first = self.cli("ui", "start")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        health = self.started_dashboard_health()
+        instance_id = health.get("instance")
+        web_instance = (self.runtime / "web.instance").read_text(encoding="utf-8").strip()
+        web_token = (self.runtime / "web.token").read_text(encoding="utf-8").strip()
+        self.assertEqual(web_instance, instance_id)
+        other_port = free_port()
+
+        process, log_path = self.start_direct_web(other_port, name="second")
+        exited = wait_for(lambda: process.poll() is not None, 10)
+        output = self.log_text(log_path)
+        if not exited:
+            self.stop_process(process)
+            self.fail(
+                "Ein zweiter direkter vibe-web-Prozess lief trotz aktiver "
+                "Dashboard-Instanz weiter:\n" + self.log_text(log_path)
+            )
+
+        self.assertNotEqual(process.returncode, 0, output)
+        self.assertIn(instance_id, output)
+        self.assertIn(f"http://127.0.0.1:{self.ui_port}/", output)
+        self.assertIn("vibe ui stop", output)
+        self.assertEqual(
+            (self.runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            web_instance,
+            "Der abgelehnte Direktstart darf web.instance nicht überschreiben",
+        )
+        self.assertEqual(
+            (self.runtime / "web.token").read_text(encoding="utf-8").strip(),
+            web_token,
+            "Der abgelehnte Direktstart darf web.token nicht überschreiben",
+        )
+        after = self.health()
+        self.assertIsNotNone(after)
+        self.assertEqual(after.get("instance"), instance_id)
+        self.assertIsNone(self.health_at(other_port))
+
+    def test_stale_owner_is_taken_over_after_crash(self):
+        first_port = free_port()
+        first, first_log = self.start_direct_web(first_port, name="crash")
+        self.assertTrue(
+            wait_for(lambda: self.health_at(first_port), 20),
+            "Erster direkter vibe-web-Prozess startete nicht:\n"
+            + self.log_text(first_log),
+        )
+        first_instance = self.health_at(first_port).get("instance")
+        self.assertTrue(first_instance)
+
+        first.kill()
+        first.wait(timeout=5)
+        self.assertTrue(wait_for(lambda: self.health_at(first_port) is None, 5))
+
+        second_port = free_port()
+        second, second_log = self.start_direct_web(second_port, name="takeover")
+        self.assertTrue(
+            wait_for(lambda: self.health_at(second_port), 20),
+            "Nach einem abgestürzten Vorgänger muss ein neuer Start möglich sein:\n"
+            + self.log_text(second_log),
+        )
+        second_health = self.health_at(second_port)
+        second_instance = second_health.get("instance")
+        self.assertNotEqual(first_instance, second_instance)
+        self.assertEqual(
+            (self.runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            second_instance,
+        )
+        owner_path = self.runtime / "web.owner"
+        self.assertTrue(
+            owner_path.exists(),
+            "prepare_runtime muss die Laufzeitbindung in web.owner festhalten",
+        )
+        owner_text = owner_path.read_text(encoding="utf-8")
+        self.assertIn(str(second.pid), owner_text)
+        self.assertIn(second_instance, owner_text)
+
+    def test_owner_is_taken_over_after_ui_stop(self):
+        first = self.cli("ui", "start")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        first_health = self.started_dashboard_health()
+        first_instance = first_health.get("instance")
+
+        stopped = self.cli("ui", "stop")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertTrue(wait_for(lambda: not self.session_exists("vibe-ui"), 10))
+
+        port = free_port()
+        process, log_path = self.start_direct_web(port, name="after-stop")
+        self.assertTrue(
+            wait_for(lambda: self.health_at(port), 20),
+            "Nach vibe ui stop muss ein direkter Start möglich sein:\n"
+            + self.log_text(log_path),
+        )
+        health = self.health_at(port)
+        self.assertNotEqual(first_instance, health.get("instance"))
+        owner_path = self.runtime / "web.owner"
+        self.assertTrue(
+            owner_path.exists(),
+            "prepare_runtime muss die Laufzeitbindung in web.owner festhalten",
+        )
+        owner_text = owner_path.read_text(encoding="utf-8")
+        self.assertIn(str(process.pid), owner_text)
+        self.assertIn(health.get("instance"), owner_text)
+
+
 class TwoRuntimeIsolationTest(LifecycleFixture):
     """Gleicher Sitzungsname in getrennten Laufzeiten kollidiert nicht."""
+
+    def test_prod_and_dev_dashboards_with_separate_paths_are_independent(self):
+        self.install_strict_tmux_wrapper()
+        dev_root = self.root / "dev"
+        dev_workspace = dev_root / "workspace"
+        dev_workspace.mkdir(parents=True)
+        dev_install = dev_root / "_toolchain"
+        dev_install.mkdir()
+        dev_runtime = dev_root / "_logs"
+        dev_runtime.mkdir()
+        dev_port = free_port()
+        dev_oc_port = free_port()
+        self.track_tmux_dir(self.runtime / "tmux")
+        self.track_tmux_dir(dev_runtime / "tmux")
+        base = {"TMUX_TMPDIR": None, "TMUX": None, "TMUX_PANE": None}
+
+        first = self.cli_with(base, "ui", "start")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        prod_health = self.started_dashboard_health(self.ui_port)
+        second = self.cli_with(
+            {
+                **base,
+                "VIBE_PROFILE": "dev",
+                "VIBE": str(dev_workspace),
+                "VIBE_INSTALL": str(dev_install),
+                "VIBE_RUNTIME": str(dev_runtime),
+                "VIBE_UI_PORT": str(dev_port),
+                "VIBE_OPENCODE_PORT": str(dev_oc_port),
+            },
+            "ui", "start",
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        dev_health = self.started_dashboard_health(dev_port)
+
+        self.assertNotEqual(prod_health.get("instance"), dev_health.get("instance"))
+        self.assertTrue(self.session_exists_in(self.runtime / "tmux", "vibe-ui"))
+        self.assertTrue(
+            self.session_exists_in(dev_runtime / "tmux", "vibe-ui-dev")
+        )
+        prod_entries = self.read_instances(self.runtime)
+        dev_entries = self.read_instances(dev_runtime)
+        self.assertEqual(len(prod_entries), 1, prod_entries)
+        self.assertEqual(len(dev_entries), 1, dev_entries)
+        self.assertEqual(prod_entries[0].get("profile"), "prod", prod_entries)
+        self.assertEqual(dev_entries[0].get("profile"), "dev", dev_entries)
+        self.assertEqual(
+            (self.runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            prod_health.get("instance"),
+        )
+        self.assertEqual(
+            (dev_runtime / "web.instance").read_text(encoding="utf-8").strip(),
+            dev_health.get("instance"),
+        )
 
     def test_two_runtimes_with_same_ui_session_name_are_independent(self):
         self.install_strict_tmux_wrapper()

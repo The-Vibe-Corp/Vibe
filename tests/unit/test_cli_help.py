@@ -109,6 +109,20 @@ class CliHelpTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assert_command_overview(result.stdout)
 
+    def test_help_lists_ui_status_action(self):
+        result = self.run_cli("--help")
+        self.assertEqual(0, result.returncode, result.stderr)
+        lines = [
+            line for line in result.stdout.splitlines()
+            if line.strip().startswith("vibe ui [")
+        ]
+        self.assertTrue(lines, "CLI-Übersicht ohne vibe-ui-Zeile:\n" + result.stdout)
+        self.assertIn(
+            "status",
+            lines[0],
+            "Die vibe-ui-Nutzung muss die Status-Aktion nennen",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

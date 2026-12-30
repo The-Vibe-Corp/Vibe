@@ -94,6 +94,28 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
   refuses a duplicate live or uncheckable instance for the current
   runtime/profile (naming the recorded port) and ignores/prunes confirmed
   stale entries.
+- `vibe ui start` refuses a second managed dashboard for the same
+  runtime/profile even when a different port is requested. The conflict
+  message names the existing instance URL and `vibe ui stop`; start checks,
+  session spawn, and registration are serialized per runtime so concurrent
+  starts cannot race past the check. An unregistered live dashboard process
+  is likewise detected through `<runtime>/web.owner` and reported instead of
+  starting a second instance (GH-479).
+- `<runtime>/web.owner` binds the runtime to the live dashboard process
+  (PID, instance id, bind, port) and is written atomically under a runtime
+  lock together with `web.instance` and `web.token`. A live foreign owner
+  blocks `prepare_runtime` before any token or instance file is modified, so
+  a running dashboard keeps consistent `web.instance`/`web.token` values and
+  its health response remains attributable to the recorded instance.
+  Confirmed dead or gracefully released owners (crash or `vibe ui stop`) are
+  taken over by the next start; same-process restart preparation stays
+  allowed (GH-479).
+- `dashboard_health` accepts an optional explicit expected instance id; the
+  default still compares against `web.instance`. `vibe ui status` reports the
+  active managed dashboard instance(s) of the current runtime/profile with
+  their recorded URL/port and instance id without creating runtime or tmux
+  files, and reports when no dashboard is running. Separate profile/runtime
+  paths (prod/dev) remain independent (GH-479).
 - `vibe ui stop` and `vibe server stop` inspect all registry entries of the
   matching runtime/profile/kind, each in its recorded namespace and server,
   plus the canonical legacy session in the effective namespace. They kill only
