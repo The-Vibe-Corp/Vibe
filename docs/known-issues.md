@@ -72,6 +72,26 @@ an accepted signature only for the named environment.
 - **Next step:** Make the remaining case deterministic or isolate its
   temporary directory; do not add a baseline entry for a flaky unit test.
 
+## Pre-existing failure in `tests.unit.test_settings`
+
+- **Observation:** `PrepareRuntimeOwnerTest.test_dead_owner_is_taken_over`
+  fails in focused runs (`AssertionError: '10c2987796037d26' ==
+  '10c2987796037d26'`) on both the worktree and the unchanged scratch
+  baseline. Under the parallel `full` load,
+  `test_live_owner_blocks_binding_and_preserves_instance_and_token`
+  additionally fails while removing a `TemporaryDirectory`
+  (`OSError`, `sha256:3fffc226676274afa5eb34ac5d1d6835cc9da4a16e7cd0ba13ee9e91485c1b08`,
+  `[Errno 39] Directory not empty`).
+- **Impact:** `tests.unit.test_settings` is not green in `full`; the module
+  is not in `tests/verify-baseline.json` for `head_of_vibe`, so `full` exits 7
+  with this module as a new signature even when no changed module fails.
+- **Evidence:** Observed in GH-491 on the worktree (`files 4728, 9 modules
+  failed`) and reproduced identically in
+  `python3 -m unittest tests.unit.test_settings` in the untouched baseline
+  copy; the ENOTEMPTY class is already documented above.
+- **Next step:** Make the dead-owner handover and temporary-directory cleanup
+  deterministic; do not add a baseline entry for a flaky unit test.
+
 ## Real-sandbox acceptance tests skip in nested environments
 
 - **Observation:** The acceptance tests for the read-only project sandbox

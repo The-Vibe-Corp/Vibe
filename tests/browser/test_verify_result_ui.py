@@ -6,7 +6,12 @@ Nutzt die isolierte Server-/Browser-Fixture der Projektansicht
 das Register „Ausgabe“. Dort erscheint oberhalb des Agentenprotokolls eine
 Ergebniskarte mit Status (laufend/bestanden/fehlgeschlagen), Exit-Code,
 Zeitstempeln und Log; ein Fehlschlag ist zusätzlich als
-``nv-verify-result-failed`` hervorgehoben.
+``nv-verify-result-failed`` hervorgehoben. Die Karte kennzeichnet die
+Herkunft (``data-source``/``[data-nv-verify-source]``: „Manuelle Prüfung“
+bzw. „Automatische Prüfung des Laufs“) und zeigt den ausgeführten Befehl
+(``[data-nv-verify-command]``, Platzhalter „–“ wenn leer) – auch für einen
+vom Läufer geschriebenen automatischen Abschlusszustand ohne manuellen
+Zusatzlauf.
 
 Aufruf: python3 -m unittest tests.browser.test_verify_result_ui -v
 """
@@ -21,7 +26,10 @@ QUICK_PASS_MARKER = "verify-ui-quick-pass-marker"
 QUICK_SLEEP_START_MARKER = "verify-ui-quick-sleep-start-marker"
 QUICK_SLEEP_END_MARKER = "verify-ui-quick-sleep-end-marker"
 FULL_FAIL_MARKER = "verify-ui-full-fail-marker"
+AUTO_PASS_MARKER = "verify-ui-auto-pass-marker"
+AUTO_FAIL_MARKER = "verify-ui-auto-fail-marker"
 FAILED_EXIT_CODE = 7
+AUTO_MISSING_EXIT_CODE = 3
 
 DATE_OR_TIME = re.compile(
     r"(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})"
@@ -101,21 +109,27 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
 
     # ---------- Glocke: abgeschlossene Prüfläufe ----------
 
-    def _write_verify_state(self, state, mode, exit_code, run_id):
+    def _write_verify_state(self, state, mode, exit_code, run_id,
+                            source=None, command=None, log_text=None):
         """Schreibt einen abgeschlossenen Verify-Zustand samt Protokoll."""
         record = {
             "run_id": run_id,
             "state": state,
             "mode": mode,
-            "command": f"echo gh460-{state}",
+            "command": (
+                command if command is not None else f"echo gh460-{state}"),
             "started_at": "2026-12-29T10:00:00Z",
             "finished_at": "2026-12-29T10:00:02Z",
             "exit_code": exit_code,
         }
+        if source is not None:
+            record["source"] = source
         (self.log_dir / f"{PROJECT}.verify.json").write_text(
             json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
         (self.log_dir / f"{PROJECT}.verify.log").write_text(
-            f"$ echo gh460-{state}\n", encoding="utf-8")
+            log_text if log_text is not None
+            else f"$ {record['command']}\n",
+            encoding="utf-8")
 
     def _refresh_bell(self):
         self.page.evaluate(
@@ -283,7 +297,8 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
             f"{text!r}")
 
     def _assert_terminal_card(self, expected_state, expected_mode,
-                              expected_exit, marker):
+                              expected_exit, marker,
+                              expected_source=None, expected_command=None):
         card = self._verify_card()
         card.wait_for(state="visible", timeout=20000)
         self.assertEqual(
@@ -340,6 +355,49 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
             exit_node.inner_text() or "", rf"\b{expected_exit}\b",
             "Der sichtbare Exit-Code stimmt nicht")
 
+        if expected_source is not None:
+            self.assertEqual(
+                expected_source, card.get_attribute("data-source"),
+                "Die Ergebniskarte trägt nicht die erwartete Herkunft")
+            source_node = card.locator("[data-nv-verify-source]")
+            self.assertEqual(
+                1, source_node.count(),
+                "Das Herkunftselement [data-nv-verify-source] fehlt")
+            self.assertTrue(
+                source_node.is_visible(),
+                "Die Herkunft ist in der Karte verborgen")
+            expected_source_text = {
+                "manual": "Manuelle Prüfung",
+                "auto": "Automatische Prüfung des Laufs",
+                "": "",
+            }[expected_source]
+            self.assertEqual(
+                expected_source_text,
+                (source_node.inner_text() or "").strip(),
+                "Die Karte kennzeichnet die Herkunft nicht mit dem "
+                "erwarteten Text")
+        if expected_command is not None:
+            self.assertIn(
+                "Befehl", card.inner_text() or "",
+                "Die Karte zeigt kein Befehl-Label")
+            command_node = card.locator("[data-nv-verify-command]")
+            self.assertEqual(
+                1, command_node.count(),
+                "Das Befehlselement [data-nv-verify-command] fehlt")
+            self.assertTrue(
+                command_node.is_visible(),
+                "Der Befehl ist in der Karte verborgen")
+            command_text = (command_node.inner_text() or "").strip()
+            if expected_command == "":
+                self.assertEqual(
+                    "–", command_text,
+                    "Ein leerer Befehl muss als Platzhalter „–“ "
+                    "dargestellt sein")
+            else:
+                self.assertIn(
+                    expected_command, command_text,
+                    "Die Karte zeigt den ausgeführten Befehl nicht")
+
         self._assert_visible_timestamp(card, "started")
         self._assert_visible_timestamp(card, "finished")
 
@@ -392,7 +450,9 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
             "dargestellt")
 
         card = self._assert_terminal_card(
-            "passed", "quick", 0, QUICK_SLEEP_END_MARKER)
+            "passed", "quick", 0, QUICK_SLEEP_END_MARKER,
+            expected_source="manual",
+            expected_command=QUICK_SLEEP_START_MARKER)
         log_locator = card.locator("[data-nv-verify-log]")
         collapsed_text = log_locator.inner_text() or ""
         self.assertNotIn(
@@ -449,7 +509,9 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
         self._click_verify_action("quick")
         self._assert_output_active()
         self._wait_for_verify_state("passed")
-        self._assert_terminal_card("passed", "quick", 0, QUICK_PASS_MARKER)
+        self._assert_terminal_card(
+            "passed", "quick", 0, QUICK_PASS_MARKER,
+            expected_source="manual", expected_command=QUICK_PASS_MARKER)
         passed_style = self._computed_card_style()
         self.assertIsNotNone(passed_style, "Die bestandene Karte fehlt")
 
@@ -457,7 +519,8 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
         self._assert_output_active()
         self._wait_for_verify_state("failed")
         self._assert_terminal_card(
-            "failed", "full", FAILED_EXIT_CODE, FULL_FAIL_MARKER)
+            "failed", "full", FAILED_EXIT_CODE, FULL_FAIL_MARKER,
+            expected_source="manual", expected_command=FULL_FAIL_MARKER)
 
         failed_style = self._computed_card_style()
         self.assertIsNotNone(failed_style, "Die fehlgeschlagene Karte fehlt")
@@ -472,6 +535,95 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
             "Die fehlgeschlagene Karte ist visuell nicht vom bestandenen "
             f"Zustand abgehoben: bestanden={passed_style!r} "
             f"fehlgeschlagen={failed_style!r}")
+        self.assert_clean_page()
+
+    def test_auto_passed_state_shows_automatic_source_and_command(self):
+        """Vorbedingung: vom Läufer geschriebener Verify-Zustand
+        ``passed``/``full`` mit ``source="auto"``, Befehl und Log
+        (``# pass 7``/``# fail 0``).
+
+        Aktion: Projekt öffnen und in das Ausgabe-Register wechseln,
+        ohne einen manuellen Prüflauf zu starten.
+        Erwartung: Die Ergebniskarte meldet unmittelbar ``passed``
+        mit Exit-Code 0, Zeitstempeln und Prüfprotokoll; sie trägt
+        ``data-source="auto"``, zeigt „Automatische Prüfung des
+        Laufs“ und den ausgeführten Befehl.
+        Fehlerfall: Die Karte meldet „Keine Prüfung gestartet“ oder
+        kennzeichnet die automatische Prüfung nicht als solche.
+        """
+        self.post_language("de")
+        command = f"echo {AUTO_PASS_MARKER}"
+        self._write_verify_state(
+            "passed", "full", 0, "verify-auto-passed",
+            source="auto", command=command,
+            log_text=(
+                f"=== Abschlussprüfung ===\n$ {command}\n"
+                f"{AUTO_PASS_MARKER}\n# pass 7\n# fail 0\n"))
+        self.open_project()
+        self.open_tab("output")
+
+        self._wait_for_verify_state("passed")
+        self._assert_terminal_card(
+            "passed", "full", 0, AUTO_PASS_MARKER,
+            expected_source="auto", expected_command=AUTO_PASS_MARKER)
+        self.assert_clean_page()
+
+    def test_auto_failed_state_is_highlighted_with_source_and_command(
+            self):
+        """Vorbedingung: vom Läufer geschriebener Verify-Zustand
+        ``failed``/``full`` mit Exit-Code 7 und ``source="auto"``.
+
+        Aktion: Projekt öffnen und in das Ausgabe-Register wechseln.
+        Erwartung: Die Karte meldet ``failed`` mit Exit-Code 7 und
+        Fehlschlag-Log, trägt die Fehlschlag-Hervorhebung
+        (``nv-verify-result-failed``), ``data-source="auto"``, den
+        Text „Automatische Prüfung des Laufs“ und den Befehl.
+        Fehlerfall: Ein automatisch fehlgeschlagener Lauf erscheint
+        als bestanden, ohne Hervorhebung oder ohne Herkunft.
+        """
+        self.post_language("de")
+        command = f"echo {AUTO_FAIL_MARKER}; exit {FAILED_EXIT_CODE}"
+        self._write_verify_state(
+            "failed", "full", FAILED_EXIT_CODE, "verify-auto-failed",
+            source="auto", command=command,
+            log_text=f"=== Abschlussprüfung ===\n$ {command}\n"
+                     f"{AUTO_FAIL_MARKER}\n")
+        self.open_project()
+        self.open_tab("output")
+
+        self._wait_for_verify_state("failed")
+        self._assert_terminal_card(
+            "failed", "full", FAILED_EXIT_CODE, AUTO_FAIL_MARKER,
+            expected_source="auto", expected_command=AUTO_FAIL_MARKER)
+        self.assert_clean_page()
+
+    def test_auto_failed_state_without_command_shows_dash_placeholder(
+            self):
+        """Vorbedingung: vom Läufer geschriebener Verify-Zustand
+        ``failed``/``full`` mit Exit-Code 3, ``source="auto"`` und
+        leerem Befehl (fehlende ``VERIFY_FULL``).
+
+        Aktion: Projekt öffnen und in das Ausgabe-Register wechseln.
+        Erwartung: Die Karte meldet ``failed`` mit Exit-Code 3 und
+        Fehlschlag-Hervorhebung, kennzeichnet die automatische
+        Herkunft und zeigt für den leeren Befehl den Platzhalter
+        „–“ unter dem Label „Befehl“.
+        Fehlerfall: Fehlender Befehl wird verschwiegen oder der
+        Fehlschlag erscheint nicht als solcher.
+        """
+        self.post_language("de")
+        self._write_verify_state(
+            "failed", "full", AUTO_MISSING_EXIT_CODE, "verify-auto-missing",
+            source="auto", command="",
+            log_text="=== Abschlussprüfung ===\n"
+                     "FEHLT: keine VERIFY_FULL-Prüfung definiert\n")
+        self.open_project()
+        self.open_tab("output")
+
+        self._wait_for_verify_state("failed")
+        self._assert_terminal_card(
+            "failed", "full", AUTO_MISSING_EXIT_CODE, "VERIFY_FULL",
+            expected_source="auto", expected_command="")
         self.assert_clean_page()
 
     def test_passed_verification_state_appears_as_live_bell_row(self):

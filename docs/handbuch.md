@@ -423,11 +423,14 @@ vibe answer <id> --option 1 --by nutzer
 
 Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL` und
 `VERIFY_TESTS` in `.vibe/project.env` konfiguriert. Die Ausgabe erscheint im
-Register „Ausgabe“. Ein Klick auf „Prüfen“ oder „Vollprüfung“ wechselt dorthin
-und zeigt oberhalb des Agentenprotokolls das Prüfergebnis mit Status (läuft,
-bestanden oder fehlgeschlagen), Exit-Code, Start- und Endzeitpunkt sowie dem
-Prüfprotokoll (gekürzt oder vollständig einblendbar); ein Fehlschlag ist
-hervorgehoben. Exitcodes werden unverändert angezeigt; ein fehlender
+Register „Ausgabe“. Die automatische Abschlussprüfung eines Laufs und eine
+manuelle Prüfung schreiben denselben Prüfzustand und erscheinen daher beide
+oberhalb des Agentenprotokolls in derselben Ergebniskarte – ohne manuellen
+Zusatzlauf, sobald die Abschlussprüfung endet. Die Karte kennzeichnet
+„Automatische Prüfung des Laufs“ bzw. „Manuelle Prüfung“ und zeigt Status
+(läuft, bestanden oder fehlgeschlagen), Befehl, Exit-Code, Start- und
+Endzeitpunkt sowie das Prüfprotokoll (gekürzt oder vollständig einblendbar);
+ein Fehlschlag ist hervorgehoben. Exitcodes werden unverändert angezeigt; ein fehlender
 Prüfbefehl ist ein Fehler, kein Erfolg. Im Dashboard pflegt der Bereich
 „Verifikation“ der Projekteinstellungen die vier Einträge: Status,
 Vorlage aus dem erkannten Projekttyp, mehrzeiliger Editor und für die drei

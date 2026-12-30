@@ -338,8 +338,11 @@ NV.output = {
     var VERIFY_LOG_LINES = 12;
     var verifyView = {expanded: false, data: null};
     var verifyStatus = el('span', {class: 'nv-pill', 'data-nv-verify-status': ''});
+    var verifySource = el('span', {class: 'nv-muted',
+      'data-nv-verify-source': '', hidden: ''});
     var verifyMessage = el('p', {class: 'nv-verify-message',
       'data-nv-verify-message': ''});
+    var verifyCommand = el('span', {'data-nv-verify-command': ''}, '–');
     var verifyExit = el('span', {'data-nv-verify-exit': ''}, '–');
     var verifyStarted = el('span', {'data-nv-verify-started': ''}, '–');
     var verifyFinished = el('span', {'data-nv-verify-finished': ''}, '–');
@@ -353,13 +356,15 @@ NV.output = {
       verifyExpandText);
     var verifyCard = el('section', {class: 'nv-card nv-verify-result',
       'data-nv-verify-result': '', 'data-state': 'idle', 'data-mode': '',
-      'data-exit-code': ''},
+      'data-source': '', 'data-exit-code': ''},
       el('div', {class: 'nv-out-main-head'},
-        el('b', {}, tr('Prüfergebnis')), verifyStatus),
+        el('b', {}, tr('Prüfergebnis')), verifySource, verifyStatus),
       verifyMessage,
       el('div', {class: 'nv-verify-meta',
         style: 'display:flex;flex-wrap:wrap;gap:var(--nv-space-2) var(--nv-space-4);'
           + 'margin:var(--nv-space-2) 0;'},
+        el('span', {}, el('span', {class: 'nv-muted'}, tr('Befehl')), ': ',
+          verifyCommand),
         el('span', {}, el('span', {class: 'nv-muted'}, tr('Exit-Code')), ': ',
           verifyExit),
         el('span', {}, el('span', {class: 'nv-muted'}, tr('Gestartet')), ': ',
@@ -414,10 +419,14 @@ NV.output = {
       var state = String(data.state || 'idle');
       if (['idle', 'running', 'passed', 'failed'].indexOf(state) < 0) state = 'idle';
       var mode = String(data.mode || '');
+      var rawSource = String(data.source || '');
+      var source = ['manual', 'auto'].indexOf(rawSource) >= 0
+        ? rawSource : (state === 'idle' ? '' : 'manual');
       var exitCode = (data.exit_code === null || data.exit_code === undefined
         || data.exit_code === '') ? '' : String(data.exit_code);
       verifyCard.setAttribute('data-state', state);
       verifyCard.setAttribute('data-mode', mode);
+      verifyCard.setAttribute('data-source', source);
       verifyCard.setAttribute('data-exit-code', exitCode);
       verifyCard.classList.toggle('nv-verify-result-failed', state === 'failed');
       syncVerifyStyle(state === 'failed');
@@ -426,6 +435,16 @@ NV.output = {
         : state === 'failed' ? 'Fehlgeschlagen' : 'Keine Prüfung';
       setTx(verifyStatus, tr(statusKey));
       verifyStatus.setAttribute('data-state', state);
+      if (source === 'auto') {
+        setTx(verifySource, tr('Automatische Prüfung des Laufs'));
+        verifySource.hidden = false;
+      } else if (source === 'manual') {
+        setTx(verifySource, tr('Manuelle Prüfung'));
+        verifySource.hidden = false;
+      } else {
+        verifySource.textContent = '';
+        verifySource.hidden = true;
+      }
       var message;
       if (state === 'passed') {
         message = exitCode !== ''
@@ -441,6 +460,8 @@ NV.output = {
         message = tr('Keine Prüfung gestartet.');
       }
       setTx(verifyMessage, message);
+      var command = String(data.command || '');
+      verifyCommand.textContent = command || '–';
       verifyExit.textContent = exitCode !== '' ? exitCode : '–';
       verifyStarted.textContent = verifyTimeText(data.started_at);
       verifyFinished.textContent = verifyTimeText(data.finished_at);
@@ -1197,6 +1218,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Prüfung bestanden – Exit-Code {{code}}': 'Prüfung bestanden – Exit-Code {{code}}',
       'Prüfung fehlgeschlagen – Exit-Code {{code}}': 'Prüfung fehlgeschlagen – Exit-Code {{code}}',
       'Keine Prüfung gestartet.': 'Keine Prüfung gestartet.',
+      'Automatische Prüfung des Laufs': 'Automatische Prüfung des Laufs',
+      'Manuelle Prüfung': 'Manuelle Prüfung',
+      'Befehl': 'Befehl',
       'Exit-Code': 'Exit-Code',
       'Gestartet': 'Gestartet',
       'Beendet': 'Beendet',
@@ -1280,6 +1304,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Prüfung bestanden – Exit-Code {{code}}': 'Check passed – exit code {{code}}',
       'Prüfung fehlgeschlagen – Exit-Code {{code}}': 'Check failed – exit code {{code}}',
       'Keine Prüfung gestartet.': 'No check started.',
+      'Automatische Prüfung des Laufs': 'Automatic run check',
+      'Manuelle Prüfung': 'Manual check',
+      'Befehl': 'Command',
       'Exit-Code': 'Exit code',
       'Gestartet': 'Started',
       'Beendet': 'Finished',

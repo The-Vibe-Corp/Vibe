@@ -721,6 +721,7 @@ def agents_info(vibe):
 
 VERIFY_LOG_LIMIT = 200000
 VERIFY_STATES = ("idle", "running", "passed", "failed")
+VERIFY_SOURCES = ("manual", "auto")
 _VERIFY_STATE_LOCK = threading.Lock()
 
 
@@ -729,12 +730,16 @@ def _verify_now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _verify_state_path(vibe, name):
-    """Pfad der persistenten Verify-Zustandsdatei neben dem Prüfprotokoll."""
-    log_path = vibe.logpath(name, "verify")
+def _verify_state_path_from_log(log_path):
+    """Leitet den Zustandspfad aus dem Pfad des Prüfprotokolls ab."""
     if log_path.endswith(".verify.log"):
         return log_path[: -len(".verify.log")] + ".verify.json"
     return os.path.splitext(log_path)[0] + ".verify.json"
+
+
+def _verify_state_path(vibe, name):
+    """Pfad der persistenten Verify-Zustandsdatei neben dem Prüfprotokoll."""
+    return _verify_state_path_from_log(vibe.logpath(name, "verify"))
 
 
 def _read_verify_state_file(path):
@@ -763,10 +768,47 @@ def _write_verify_state_file(path, data):
             pass
 
 
+def write_verify_state(
+    log_path,
+    *,
+    state,
+    mode="",
+    source="",
+    command="",
+    started_at=None,
+    finished_at=None,
+    exit_code=None,
+    run_id="",
+):
+    """Schreibt den Verify-Zustand atomar neben das Prüfprotokoll.
+
+    Manuelle und automatische Prüfung teilen sich diese Datei
+    (``<base>.verify.json`` neben ``<base>.verify.log``). ``run_id`` ist
+    optional und dient dem manuellen Prüfprozess zur Zuordnung seines
+    Zustandswechsels.
+    """
+    data = {
+        "state": str(state),
+        "mode": str(mode),
+        "source": str(source),
+        "command": str(command),
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "exit_code": exit_code,
+    }
+    if run_id:
+        data["run_id"] = str(run_id)
+    path = _verify_state_path_from_log(str(log_path))
+    with _VERIFY_STATE_LOCK:
+        _write_verify_state_file(path, data)
+    return data
+
+
 def _default_verify_state():
     return {
         "state": "idle",
         "mode": "",
+        "source": "",
         "exit_code": None,
         "started_at": None,
         "finished_at": None,
@@ -806,21 +848,21 @@ def verify_bg(vibe, name, mode):
     if not argv:
         return False, "Keine Prüfbefehle in .vibe/project.env"
     log_path = vibe.logpath(name, "verify")
-    state_path = _verify_state_path(vibe, name)
+    state_path = _verify_state_path_from_log(log_path)
     command = vibe.verify_command(name, mode)
     run_id = secrets.token_hex(8)
     started_at = _verify_now_iso()
-    state = {
-        "run_id": run_id,
-        "state": "running",
-        "mode": str(mode),
-        "command": str(command),
-        "started_at": started_at,
-        "finished_at": None,
-        "exit_code": None,
-    }
-    with _VERIFY_STATE_LOCK:
-        _write_verify_state_file(state_path, state)
+    state = write_verify_state(
+        log_path,
+        state="running",
+        mode=str(mode),
+        source="manual",
+        command=str(command),
+        started_at=started_at,
+        finished_at=None,
+        exit_code=None,
+        run_id=run_id,
+    )
     # Bewusster Hintergrundstart (consider-using-with): Ein mit-Block um den
     # Startvorgang würde die Dashboard-Anfrage auf die Prüfungsdauer blockieren.
     try:
@@ -870,6 +912,11 @@ def verify_state(vibe, name):
             return _default_verify_state()
         result["state"] = state
         result["mode"] = str(saved.get("mode") or "")
+        if state == "idle":
+            result["source"] = ""
+        else:
+            source = saved.get("source")
+            result["source"] = source if source in VERIFY_SOURCES else "manual"
         result["command"] = str(saved.get("command") or "")
         started = saved.get("started_at")
         finished = saved.get("finished_at")

@@ -4538,6 +4538,25 @@
     "docs/reviews/GH-501-review-1.md",
     "docs/import-manifest.json"
    ]
+  },
+  {
+   "arbeitspaket": "GH-491",
+   "datum": "2026-12-30",
+   "grund": "GH-491 (Automatische Abschlussprüfung als Prüfergebnis in der Ausgabe): Die automatische Abschlussprüfung des Läufers schreibt denselben Verify-Zustand (<name>.verify.json) wie die manuelle Prüfung, mit source=auto, mode=full, exaktem Exit-Code, Zeitstempeln und dem geleerten Prüfprotokoll des aktuellen Abschlusslaufs (running vor dem Start, passed/failed danach); fehlender VERIFY_FULL endet als failed mit Exit-Code 3, ein TODO-Platzhalter blockiert weiter im Preflight ohne Auto-Zustand. vibe_services führt das Feld source (manual/auto, leer bei idle; Altdateien ohne source gelten außerhalb idle als manual) und die gemeinsame atomare Schreibfunktion write_verify_state. Die Ausgabe-Karte kennzeichnet Automatische Prüfung des Laufs bzw. Manuelle Prüfung und zeigt den Befehl neben Exit-Code und Zeitstempeln; deutsche und englische Texte ergänzt. Tests decken manuelle und automatische Prüfung (passed, failed, fehlend, running), die gemeinsame Zustandsquelle/API sowie die Karte im Browser ab; lebende Doku verification.md, handbuch.md, GH-491-Datensatz und Feature-Index aktualisiert; Größe und SHA-256 der geänderten Programmdateien erneuert.",
+   "dateien": [
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_runner.py",
+    "bin/web/nova-output.js",
+    "tests/unit/test_verify_result_api.py",
+    "tests/unit/test_run_control.py",
+    "tests/browser/test_verify_result_ui.py",
+    "docs/features/current/verification.md",
+    "docs/handbuch.md",
+    "docs/features/GH-491.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-491-review-1.md",
+    "docs/import-manifest.json"
+   ]
   }
  ],
  "files": [
@@ -4662,9 +4681,9 @@
    "sha256": "28a5ffa6a52be97bbff490a484e48051b8672734dd5209fd759f3a92d7649e1a"
   },
   {
-   "bytes": 61533,
+   "bytes": 62818,
    "path": "bin/web/nova-output.js",
-   "sha256": "b2aef853e775fdda51ec2067f7db49dca0c705be17323453b556c0d5e3a024cf"
+   "sha256": "e043c46829ee06e6a699ce9ec673a2692cab5f6c66e286429224dfee9c80094a"
   },
   {
    "bytes": 68992,
@@ -5002,9 +5021,9 @@
    "sha256": "0b2fd8fe3656b5360e6bcea675bc86e60d526c25b8d3015ec754cf5d78f32b9a"
   },
   {
-   "bytes": 178483,
+   "bytes": 180660,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "00772937c2b15bd62f2ef1d7db09ebab975eba45332774ec4439b180f4b6b8e4"
+   "sha256": "3b1a234ae0038aaa98213a26db3e028f3c36611c0fde83081884fc5003e7ca2c"
   },
   {
    "bytes": 5287,
@@ -5027,9 +5046,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 42119,
+   "bytes": 43407,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "395fb719a3e9d49c2f07b35e12d2d71e46f1d94b83ab16ac97b2e6ad76151ab3"
+   "sha256": "f219732a6ecba180f2c1bee902711a4eed0295b0c6251cdc25d438e1974396c7"
   },
   {
    "bytes": 12117,
