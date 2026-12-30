@@ -151,6 +151,9 @@ if [ "$1" = "models" ]; then
   if [ -n "${VIBE_FAKE_MODELS_EXTRA:-}" ] && [ -f "$VIBE_FAKE_MODELS_EXTRA" ]; then
     printf 'opencode/extra-test\\n'
   fi
+  if [ -n "${VIBE_FAKE_MODELS_FREE:-}" ] && [ -f "$VIBE_FAKE_MODELS_FREE" ]; then
+    printf 'opencode/deepseek-v4.1-flash-free\\n'
+  fi
   exit 0
 fi
 if [ "$1" = "run" ]; then
@@ -227,6 +230,8 @@ exit 0
 
 OC_FREE_MODEL = "opencode/free-test"
 OC_FOREIGN_MODEL = "openai/foreign-test"
+OC_KEYLESS_FREE_MODEL = "opencode/deepseek-v4.1-flash-free"
+OC_PAID_MODEL = "opencode/glm-5.3"
 
 
 def free_port():
@@ -339,6 +344,7 @@ class SetupUIBase(unittest.TestCase):
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
         cls.models_extra_marker = cls.root / "opencode.models.extra"
+        cls.models_free_marker = cls.root / "opencode.models.free"
         cls.npm_fail_marker = cls.root / "npm.fail"
         cls.npm_delay_marker = cls.root / "npm.delay"
         cls.npm_log = cls.root / "npm.argv.log"
@@ -380,6 +386,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
             "VIBE_FAKE_MODELS_EXTRA": str(cls.models_extra_marker),
+            "VIBE_FAKE_MODELS_FREE": str(cls.models_free_marker),
             "VIBE_FAKE_RUN_LOG": str(cls.run_log),
             "VIBE_FAKE_RUN_REJECTED": str(cls.run_rejected_marker),
             "VIBE_FAKE_RUN_NETWORK": str(cls.run_network_marker),
@@ -460,6 +467,7 @@ class SetupUIBase(unittest.TestCase):
         self.models_delay_marker.unlink(missing_ok=True)
         self.models_fail_marker.unlink(missing_ok=True)
         self.models_extra_marker.unlink(missing_ok=True)
+        self.models_free_marker.unlink(missing_ok=True)
         self.npm_fail_marker.unlink(missing_ok=True)
         self.npm_delay_marker.unlink(missing_ok=True)
         self.npm_log.unlink(missing_ok=True)
@@ -2273,9 +2281,11 @@ class OpencodeStepUITest(SetupUIBase):
         Aktion: OpenCode-Schritt in DE und EN öffnen und den Abschnitt
         „Entscheidungshilfe“ lesen. Erwartung: der sichtbare Abschnitt nennt
         das Minimum (ein verbundener Anbieter per OAuth oder API-Schlüssel
-        im Tresor, Modellwahl optional), den Einsteigerweg ohne
-        Schlüsselkopieren und ohne Zahlungsdaten zu einem kostenlos
-        markierten Modell, die Kostenlage (Vibe selbst keine
+        im Tresor, Modellwahl optional), sagt ohne keylos verfügbares
+        Free-Modell eindeutig, dass ein Provider-Konto/API-Key (oder OAuth)
+        nötig ist – ohne pauschal zu behaupten, ein als kostenlos
+        markiertes Modell brauche keine Zahlungsdaten, solange es keinen
+        Auswahlweg gibt –, die Kostenlage (Vibe selbst keine
         Anbieterkosten; Anbieter nach eigenen Preisen; Tabelle mit Preis/
         Datenbedingungen aus lokalem Katalog ohne Gewähr) sowie Ollama als
         kostenlose lokale Alternative mit Installations-/Start- und
@@ -2334,11 +2344,10 @@ class OpencodeStepUITest(SetupUIBase):
                             "ohne schlüssel zu kopieren",
                             "keinen schlüssel kopieren",
                             "kein schlüsselkopieren"],
-                "payment": ["zahlungsdaten", "zahlungsinformationen",
-                            "kreditkartendaten", "ohne zahlung",
-                            "ohne bezahlung", "ohne zahlungs"],
-                "free_model": ["kostenlos markiert", "als kostenlos",
-                               "kostenloses modell", "kostenlos markiertes"],
+                "account": ["provider-konto", "anbieter-konto",
+                            "ein konto", "konto beim anbieter",
+                            "provider-konto/api-key", "konto und api"],
+                "blanket_claim": "braucht keine zahlungsdaten",
                 "no_provider_costs": ["keine anbieterkosten",
                                        "keine kosten beim anbieter",
                                        "keine kosten bei deinem anbieter",
@@ -2367,11 +2376,10 @@ class OpencodeStepUITest(SetupUIBase):
                 "no_copy": ["without copying a key",
                             "without having to copy a key",
                             "without key copying", "no key copying"],
-                "payment": ["payment details", "billing details",
-                            "payment information", "without payment",
-                            "no payment details", "without billing"],
-                "free_model": ["marked free", "marked as free",
-                               "free model", "free of charge model"],
+                "account": ["provider account", "an account with",
+                            "provider-account", "account and an api",
+                            "account or api key", "account/api"],
+                "blanket_claim": "needs no payment details",
                 "no_provider_costs": ["no provider costs",
                                        "no provider charges",
                                        "cause no provider costs",
@@ -2455,14 +2463,22 @@ class OpencodeStepUITest(SetupUIBase):
                     or "model selection" in lowered,
                     "Die optionale Modellwahl fehlt in " + language)
 
-                # (b) Einsteigerweg: OAuth ohne Schlüsselkopieren, freies
-                # Modell ohne Zahlungsdaten.
+                # (b) Einsteigerweg und klare Ansage: OAuth ohne
+                # Schlüsselkopieren; ohne keylos verfügbares Free-Modell
+                # sagt die Hilfe eindeutig, dass ein Provider-Konto (oder
+                # OAuth/API-Key) nötig ist, und sie behauptet nicht mehr
+                # pauschal, ein kostenlos markiertes Modell brauche keine
+                # Zahlungsdaten, solange kein Auswahlweg existiert.
                 assert_any(expected["no_copy"],
                            "den Einsteigerweg ohne Schlüsselkopieren")
-                assert_any(expected["payment"],
-                           "das freie Modell ohne Zahlungsdaten")
-                assert_any(expected["free_model"],
-                           "das als kostenlos markierte Modell")
+                assert_any(expected["account"],
+                           "dass ein Provider-Konto nötig ist")
+                self.assertNotIn(
+                    expected["blanket_claim"], lowered,
+                    "Die Entscheidungshilfe (" + language + ") behauptet "
+                    "pauschal, ein kostenloses Modell brauche keine "
+                    "Zahlungsdaten, obwohl kein keyloses Free-Modell "
+                    "wählbar ist: " + repr(text[:600]))
 
                 # (c) Kosten: die Anbieter rechnen ab, die Tabelle zeigt
                 # Preis und Datenbedingungen ohne Gewähr.
@@ -2518,6 +2534,217 @@ class OpencodeStepUITest(SetupUIBase):
                         for href in section["links"]),
                     "Der Doku-Link zu Ollama fehlt in der Entscheidungshilfe: "
                     + repr(section["links"]))
+        self.assert_no_page_errors()
+
+    def _write_keyless_models_cache(self):
+        """Modellstand mit keyless freiem OpenCode-Modell (Katalog frei),
+        einem bezahlten OpenCode-Modell und einem fremden Modell."""
+        def detail(anbieter, preis):
+            return {
+                "anbieter": anbieter,
+                "preis": preis,
+                "fakten": {"daten": {"wert": "unbekannt", "quelle": "",
+                                     "datum": "", "art": "altbestand"}},
+                "id_status": "aktiv",
+                "hinweis": "",
+            }
+
+        payload = {
+            "models": [OC_KEYLESS_FREE_MODEL, OC_PAID_MODEL, OC_FOREIGN_MODEL],
+            "providers": ["opencode", "openai"],
+            "stand": "",
+            "info": {
+                OC_KEYLESS_FREE_MODEL: detail(
+                    "opencode", {"status": "kostenlos", "text": "kostenlos"}),
+                OC_PAID_MODEL: detail(
+                    "opencode",
+                    {"status": "bezahlt", "text": "1,00 / 2,00 EUR je 1M Token"}),
+                OC_FOREIGN_MODEL: detail(
+                    "openai", {"status": "unbekannt", "text": "unbekannt"}),
+            },
+            "info_unvollstaendig": [],
+        }
+        (self.state_dir / "models-cache.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    def _decision_aid_text(self):
+        panel = self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]")
+        if not panel.count():
+            return ""
+        aid = panel.locator("[data-nv-opencode-decision-aid]")
+        if aid.count():
+            return aid.first.inner_text() or ""
+        return panel.first.inner_text() or ""
+
+    def _visible_free_model_button(self):
+        """Sichtbarer Button im Panel, der das keyless Free-Modell wählbar
+        macht (Modell-ID oder Free-Formulierung im Text) – ohne dass die
+        optionale Modelltabelle geöffnet wurde."""
+        return self.page.evaluate("""(modelId) => {
+          const panel = document.querySelector(
+            "[role='tabpanel'][data-nv-setup-panel]");
+          if (!panel) return null;
+          const visible = (node) => !!node && node.getClientRects().length > 0;
+          const buttons = Array.from(panel.querySelectorAll('button'));
+          const hit = buttons.find((node) => {
+            if (!visible(node) || node.disabled) return false;
+            const text = (node.textContent || '').trim().toLowerCase();
+            return text.includes(modelId.toLowerCase())
+              || (text.includes('free') && (text.includes('modell verwendet')
+                || text.includes('modell verwenden') || text.includes('model')
+                || text.includes('verwenden') || text.includes('use')));
+          });
+          return hit ? (hit.textContent || '').trim() : null;
+        }""", OC_KEYLESS_FREE_MODEL)
+
+    def _click_visible_free_model_button(self):
+        clicked = self.page.evaluate("""(modelId) => {
+          const panel = document.querySelector(
+            "[role='tabpanel'][data-nv-setup-panel]");
+          if (!panel) return false;
+          const visible = (node) => !!node && node.getClientRects().length > 0;
+          const buttons = Array.from(panel.querySelectorAll('button'));
+          const hit = buttons.find((node) => {
+            if (!visible(node) || node.disabled) return false;
+            const text = (node.textContent || '').trim().toLowerCase();
+            return text.includes(modelId.toLowerCase())
+              || (text.includes('free') && (text.includes('modell verwendet')
+                || text.includes('modell verwenden') || text.includes('model')
+                || text.includes('verwenden') || text.includes('use')));
+          });
+          if (!hit) return false;
+          hit.scrollIntoView();
+          hit.click();
+          return true;
+        }""", OC_KEYLESS_FREE_MODEL)
+        self.assertTrue(clicked, "Kein sichtbarer Free-Modell-Button zum Klicken")
+
+    def test_keyless_free_model_is_offered_without_auth_in_de_and_en(self):
+        """Vorbedingung: OpenCode installiert (Marker), Live-Liste mit
+        keyless freiem Modell (Katalog frei), aber keine Anmeldung und
+        kein Tresor-Key.
+
+        Erwartung je Sprache: Die API meldet Zustand F mit keyless Zugang
+        und nutzbarer Free-Zeile; der Schritt bietet einen sichtbaren
+        „Free-Modell verwenden“-Weg, ohne die eingeklappte Modelltabelle
+        zu öffnen; der Zugangsstatus zeigt nicht „Nicht verbunden“; die
+        Entscheidungshilfe nennt den keylosen Weg. Ein Klick auf den Weg
+        wählt das Free-Modell. Fehlerfall: „Not connected“ trotz
+        nutzbarem Free-Modell oder der Weg versteckt sich in der Tabelle.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.models_free_marker.write_text("free", encoding="utf-8")
+        self._write_keyless_models_cache()
+
+        scenarios = (
+            ("de", "Nicht verbunden",
+             ["keylos", "ohne api-key", "ohne api schlüssel",
+              "ohne schlüssel", "kein api-key", "keinen schlüssel"]),
+            ("en", "Not connected",
+             ["keyless", "without an api key", "without a key",
+              "no api key", "without api key"]),
+        )
+        for language, not_connected, keyless_words in scenarios:
+            with self.subTest(language=language):
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+
+                def keyless_ready():
+                    view = self.opencode_state()
+                    rows = {row.get("id"): row for row in view.get("models") or []}
+                    free = rows.get(OC_KEYLESS_FREE_MODEL) or {}
+                    return (
+                        view.get("state") == "F"
+                        and (view.get("access") or {}).get("connected") is True
+                        and (view.get("access") or {}).get("keyless") is True
+                        and free.get("usable") is True
+                        and free.get("keyless") is True
+                        and free.get("provider_connected") is False
+                    )
+
+                self.wait_until(
+                    keyless_ready, timeout=20,
+                    message="Keyless-Zustand F wurde in " + language
+                            + " nicht erreicht: "
+                            + repr(self.opencode_state().get("state")))
+
+                aid = self._decision_aid_text().lower()
+                self.assertTrue(
+                    any(word in aid for word in keyless_words),
+                    "Die Entscheidungshilfe (" + language + ") nennt den "
+                    "keylosen Weg nicht: " + repr(aid[:600]))
+
+                access_item = self.page.locator(
+                    "[data-nv-opencode-status-item='access']")
+                self.assertGreater(access_item.count(), 0,
+                                   "Der Zugangsstatus fehlt in " + language)
+                self.assertNotIn(
+                    not_connected,
+                    access_item.first.inner_text() or "",
+                    "Der Zugangsstatus zeigt „" + not_connected + "“, obwohl "
+                    "ein keyless Free-Modell nutzbar ist")
+
+                self.wait_until(
+                    lambda: self._visible_free_model_button() is not None,
+                    timeout=15,
+                    message="Kein sichtbarer Free-Modell-Weg im "
+                            "OpenCode-Schritt (" + language + ")")
+                self._click_visible_free_model_button()
+
+                self.wait_until(
+                    lambda: (self.opencode_state().get("model") or {}).get(
+                        "selected") == OC_KEYLESS_FREE_MODEL,
+                    timeout=20,
+                    message="Das keyless Free-Modell wurde nicht gewählt")
+        self.assert_no_page_errors()
+
+    def test_decision_help_in_state_a_says_check_after_install_or_account(self):
+        """Vorbedingung: OpenCode nicht installiert (Zustand A), keine
+        Anmeldung.
+
+        Erwartung je Sprache: Die Entscheidungshilfe sagt klar, dass nach
+        der Installation geprüft wird, ob ein keyless Free-Modell
+        verfügbar ist, und dass sonst ein Provider-Konto/API-Key (oder
+        OAuth) nötig ist. Fehlerfall: Zustand A verspricht einen
+        keylosen Weg, den es mangels Installation noch nicht geben kann,
+        oder verschweigt die Kontonotwendigkeit.
+        """
+        scenarios = (
+            ("de",
+             ["nach der installation", "nach der install", "wird geprüft",
+              "geprüft wird", "überprüft", "prüfen wir"],
+             ["provider-konto", "anbieter-konto", "ein konto",
+              "api-key", "api-schlüssel", "oauth"],
+             ["nötig", "brauchst", "erforderlich", "benötigst"]),
+            ("en",
+             ["after installation", "after install", "will check",
+              "we check", "checked", "check after"],
+             ["provider account", "an account", "api key", "oauth", "account"],
+             ["needed", "required", "you need", "requires"]),
+        )
+        for language, check_words, account_words, need_words in scenarios:
+            with self.subTest(language=language):
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+                self.wait_until(
+                    lambda: len(self._decision_aid_text().strip()) > 100,
+                    timeout=15,
+                    message="Die Entscheidungshilfe fehlt in Zustand A ("
+                            + language + ")")
+                lowered = self._decision_aid_text().lower()
+                self.assertTrue(
+                    any(word in lowered for word in check_words),
+                    "Zustand A (" + language + ") sagt nicht, dass nach "
+                    "der Installation geprüft wird: " + repr(lowered[:600]))
+                self.assertTrue(
+                    any(word in lowered for word in account_words)
+                    and any(word in lowered for word in need_words),
+                    "Zustand A (" + language + ") sagt nicht eindeutig, "
+                    "dass sonst ein Konto/API-Key nötig ist: "
+                    + repr(lowered[:600]))
         self.assert_no_page_errors()
 
     def test_opencode_step_texts_and_layout_in_de_and_en_at_390px(self):

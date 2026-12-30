@@ -4468,6 +4468,25 @@
    ],
    "datum": "2026-12-29",
    "grund": "GH-354 (Rollenauswahl im Agenteneditor): bin/web/nova-agents.js ergaenzt im strukturierten Editor das Rollen-Select select[data-nv-field=role] mit aria-label Rolle, der leeren Option — keine Rolle — und dem Katalog NV_AGENT_ROLES (coder, reviewer, vibe, tester, analyst, sonstiges, content-creator) wie im New-agent-Wizard; der Startwert kommt aus der Agentenliste (row.role, Standard leer). Beim Speichern wird role nur bei Aenderung gegenueber der geladenen Baseline gesendet, wobei der leere Wert die Rolle ausdruecklich entfernt; unveraenderte strukturierte Speicherungen und Rohtext-Speicherungen lassen die Rolle unangetastet, und nach erfolgreichem Speichern wird die Rollen-Baseline aktualisiert. Projektagenten sehen das Feld sichtbar, aber deaktiviert samt Hinweis 'Rollen gelten nur fuer systemweite Agenten.' (englische Uebersetzung ueber VIBE_I18N.extend) und senden nie role. Die bestehende Backend-Validierung in POST /api/agent (nur globale Agenten, bekannte Rollen, letzter Vibe-Agent nicht entziehbar) bleibt unveraendert und Fehler erscheinen als Formularfehler. Tests decken Katalog/Preload, Speichern und Leeren, unrelated Feld- und Rohtext-Speicherung, deaktiviertes Projektfeld sowie die Ablehnung unbekannter Rollen und des letzten Vibe-Agenten ab. Lebende Doku agents-models.md beschreibt die Rollenzuweisung im Editor; Groesse und SHA-256 von bin/web/nova-agents.js wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-490",
+   "dateien": [
+    "src/vibe/vibe_setup_opencode.py",
+    "bin/web/nova-setup.js",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_vibe_agent.py",
+    "tests/browser/test_setup_ui.py",
+    "docs/features/GH-490.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/reviews/GH-490-review-1.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-490-review-2.md"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-490 (Keylose OpenCode-Free-Modelle im Setup): src/vibe/vibe_setup_opencode.py erkennt keylose Free-Modelle des OpenCode-Harness (Anbieter opencode, Katalogpreis kostenlos, live gelistet, nicht entfernt) ohne auth.json/Tresor als nutzbar (models.usable/keyless, provider_connected bleibt ehrlich falsch), meldet access.connected/keyless samt keyless_models und Zustand F (bzw. C bei assumed-Probe), behaelt das GH-373-Gate fuer nicht bestandene Schluesselpruefungen bei und laesst select_model, test_request und model_warning keyless zu; bezahlte und fremde Free-Modelle bleiben provider_not_connected. bin/web/nova-setup.js zeigt in F/C einen sofort sichtbaren Free-Modell-Weg mit Auswahlbutton, meldet den Zugangsstatus als 'Kostenloses Modell ohne Schluessel' statt 'Nicht verbunden', entfernt die pauschale Zahlungsdaten-Aussage aus der Entscheidungshilfe und benennt keylose Verfuegbarkeit bzw. die Notwendigkeit von Provider-Konto/API-Key (DE/EN). Tests decken frisches Home ohne auth.json bis zum Vibe-Agent und abgeschlossenen Lauf sowie Browser-Weg und Entscheidungshilfe ab; Living-Docs und Handbuch aktualisiert. Review-Runde 1: GH-373-Gate wird auch in select_model und test_request angewandt und check_key nutzt kein keyless Modell als Pruefmodell; in Zustand A/B/X zaehlen keyless Modelle nur bei nutzbarer CLI (allow_keyless)."
   }
  ],
  "files": [
@@ -4652,9 +4671,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 307323,
+   "bytes": 312170,
    "path": "bin/web/nova-setup.js",
-   "sha256": "43e5ba5c106e93cf9e5e965db87fb91858f47c107a00681997234f7c5b2e80ad"
+   "sha256": "97ef70c37e3f3c13d6a7ebc45bc5cabae7cf8ce96eda97b36f6526ec6a033d19"
   },
   {
    "bytes": 48193,
@@ -4972,9 +4991,9 @@
    "sha256": "58d33aa34f005aa756d5dabc6ae2e9cd7e4371d81a518b1e9ced8aabdf6a187a"
   },
   {
-   "bytes": 76133,
+   "bytes": 79813,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "e1dccf54cdbb2223c60bfa957de304ee0170697a32adde587fc31d51537dd804"
+   "sha256": "0e4cf6dfe5c2c75bec4b61c6858c4bd110966b772c5b3ea8e41f9e35c23211b5"
   },
   {
    "bytes": 6715,

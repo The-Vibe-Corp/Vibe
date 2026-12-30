@@ -270,6 +270,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-459.md](GH-459.md) — browser locale as initial UI language; English-mode diagnostic/git/demo cleanup; localized SPEC.md headings
 - [GH-460.md](GH-460.md) — separate transient confirmation toasts from persistent bell notifications; prioritize important notices and completed verifications
 - [GH-462.md](GH-462.md) — finish missing-step separator, distinct save label for the test-suite editor, and chat reload recovery during a running answer
+- [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 
 ### Cross-cutting and internal work
 

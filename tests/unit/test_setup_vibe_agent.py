@@ -29,6 +29,8 @@ WEB = REPO / "bin" / "vibe-web.py"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from tests.unit import runner_support as support  # noqa: E402
+from tests.unit.test_github_runner import AP9WiringFixture  # noqa: E402
 from vibe import vibe_paths, vibe_setup  # noqa: E402
 
 NO_TOKEN = object()
@@ -36,6 +38,8 @@ USE_TOKEN = object()
 
 FREE_MODEL = "opencode/free-test"
 FOREIGN_MODEL = "openai/foreign-test"
+KEYLESS_FREE_MODEL = "opencode/deepseek-v4.1-flash-free"
+PAID_MODEL = "opencode/glm-5.3"
 
 
 def _free_port():
@@ -515,6 +519,260 @@ class VibeAgentApiTest(unittest.TestCase):
                          (self.toolchain / "profiles.json").read_bytes())
         self.assertFalse(self.run_log.exists(),
                          "Es wurde ein Modellaufruf ausgelöst")
+
+
+# Keyless-Attrappe: kein angemeldeter Anbieter (``auth`` immer leer), die
+# Live-Modellliste enthält das im echten Katalog als kostenlos geführte
+# ``opencode/deepseek-v4.1-flash-free`` sowie ein bezahltes und ein fremdes
+# Modell. Der ``run``-Zweig protokolliert seine Argumente und antwortet OK;
+# es gibt keine echten Modell- oder Netzaufrufe.
+FAKE_KEYLESS_OPENCODE = """#!/usr/bin/env bash
+case "$1" in
+  --version)
+    printf 'opencode v9.8.7\\n'
+    exit 0 ;;
+  auth)
+    if [ "$2" = "import" ]; then
+      cat > /dev/null
+      printf 'imported\\n'
+      exit 0
+    fi
+    if [ "$2" = "logout" ]; then
+      printf 'removed\\n'
+      exit 0
+    fi
+    printf '[]\\n'
+    exit 0 ;;
+  models)
+    printf 'opencode/deepseek-v4.1-flash-free\\nopencode/glm-5.3\\nopenai/foreign-test\\n'
+    exit 0 ;;
+  run)
+    if [ -n "${VIBE_FAKE_RUN_LOG:-}" ]; then
+      printf '%s\\n' "$*" >> "$VIBE_FAKE_RUN_LOG"
+    fi
+    printf 'OK\\n'
+    exit 0 ;;
+esac
+printf 'unerwarteter Aufruf: %s\\n' "$*" >&2
+exit 2
+"""
+
+KEYLESS_PROJECT_ENV = """TYPE=generic
+AGENT=coder
+TESTER=tester
+REVIEWER=reviewer
+VERIFY_PACKAGE="true"
+VERIFY_FULL="true"
+VERIFY_TESTS="tests"
+MAX_RETRIES=1
+"""
+
+
+class KeylessFreeSetupTest(AP9WiringFixture):
+    """Frisches Home ohne Auth/Tresor: Free-Modell wählen, Vibe-Agent
+    anlegen und einen Paketlauf über den echten Paketläufer abschließen.
+
+    Der Setup-Teil läuft gegen ein isoliertes ``vibe-web`` mit der
+    Keyless-Attrappe oben und dem echten Modellkatalog (``data/models.json``
+    in der temporären Installation); der Lauf-Teil nutzt die
+    AP9-Läuferfixture (Attrappen-Agent schließt das Paket ab) mit denselben
+    Agenten-, Rollen- und Zustandsdateien, die der Setup-Teil geschrieben
+    hat. Kein echter Modell- oder Netzaufruf.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.srv_root = Path(cls.srv_tmp.name)
+        cls.srv_home = cls.srv_root / "home"
+        cls.srv_agents = cls.srv_home / ".config" / "opencode" / "agents"
+        cls.srv_agents.mkdir(parents=True)
+        cls.srv_toolchain = cls.srv_root / "_toolchain"
+        cls.srv_toolchain.mkdir()
+        # Echter Katalog des Produkts: Das Free-Modell ist dort als
+        # kostenlos geführt, alles andere bleibt unbekannt/bezahlt.
+        (cls.srv_toolchain / "models.json").write_bytes(
+            (REPO / "data" / "models.json").read_bytes())
+        cls.srv_runtime = cls.srv_root / "_logs"
+        cls.srv_runtime.mkdir()
+        cls.srv_data = cls.srv_root / "_data"
+        cls.srv_data.mkdir()
+        cls.srv_fakebin = cls.srv_root / "_bin"
+        cls.srv_fakebin.mkdir()
+        fake = cls.srv_fakebin / "opencode"
+        fake.write_text(FAKE_KEYLESS_OPENCODE, encoding="utf-8")
+        fake.chmod(0o755)
+        cls.srv_run_log = cls.srv_root / "opencode.run.log"
+        cls.srv_port = _free_port()
+        env = env_support.isolated_environ(
+            VIBE=str(cls.srv_root),
+            VIBE_NO_CONTAINER="1",
+            VIBE_UI_PORT=str(cls.srv_port),
+            VIBE_INSTALL=str(cls.srv_toolchain),
+            VIBE_STATE=str(cls.srv_toolchain),
+            VIBE_RUNTIME=str(cls.srv_runtime),
+            VIBE_DATA=str(cls.srv_data),
+            VIBE_AGENTS_DIR=str(cls.srv_agents),
+            VIBE_CONFIG_FILE=str(cls.srv_home / ".config" / "vibe" / "config.json"),
+            VIBE_STORAGE_LOCK_DIR=str(cls.srv_root / "locks"),
+            VIBE_KEYS_VAULT_KEY="",
+            VIBE_FAKE_RUN_LOG=str(cls.srv_run_log),
+            HOME=str(cls.srv_home),
+            PATH=str(cls.srv_fakebin) + os.pathsep + "/usr/bin:/bin",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        cls.srv_log_path = cls.srv_root / "server.log"
+        cls.srv_log_file = open(cls.srv_log_path, "w", encoding="utf-8")
+        cls.srv_proc = subprocess.Popen(
+            [sys.executable, str(WEB)],
+            env=env,
+            stdout=cls.srv_log_file,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        token_file = cls.srv_runtime / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(
+                            ("127.0.0.1", cls.srv_port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.srv_proc.poll() is not None:
+                raise AssertionError(
+                    "vibe-web vorzeitig beendet: " + cls.srv_server_log())
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web nicht erreichbar: " + cls.srv_server_log())
+        cls.srv_token = token_file.read_text(encoding="utf-8").strip()
+
+    @classmethod
+    def srv_server_log(cls):
+        try:
+            return cls.srv_log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.srv_proc.poll() is None:
+            cls.srv_proc.terminate()
+            try:
+                cls.srv_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cls.srv_proc.kill()
+                cls.srv_proc.wait()
+        cls.srv_log_file.close()
+        cls.srv_tmp.cleanup()
+
+    def setUp(self):
+        AP9WiringFixture.setUp(self)
+        for path in self.srv_agents.glob("*.md"):
+            path.unlink()
+        for name in ("profiles.json", "setup.json", "agents.json", "teams.json",
+                     "keys.json", "vault.key", "models-cache.json"):
+            (self.srv_toolchain / name).unlink(missing_ok=True)
+
+    def srv_request(self, method, path, body=None):
+        data = (
+            json.dumps(body, ensure_ascii=False).encode("utf-8")
+            if body is not None else None
+        )
+        headers = {"Host": "127.0.0.1:" + str(self.srv_port),
+                   "X-Token": self.srv_token}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+            headers["Origin"] = "http://127.0.0.1:" + str(self.srv_port)
+            headers["Sec-Fetch-Site"] = "same-origin"
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.srv_port, timeout=30)
+        try:
+            connection.request(method, path, body=data, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def test_fresh_home_reaches_vibe_agent_and_a_completed_run_keylessly(self):
+        # Frisches Home: keine OpenCode-Anmeldung, kein Tresoreintrag.
+        self.assertFalse(
+            (self.srv_home / ".local" / "share" / "opencode" / "auth.json").exists())
+        self.assertFalse((self.srv_toolchain / "keys.json").exists())
+        self.assertFalse((self.srv_toolchain / "vault.key").exists())
+
+        # OpenCode-Schritt: keyless als verbunden/nutzbar erkannt.
+        status, body = self.srv_request("GET", "/api/setup/opencode")
+        self.assertEqual(200, status, body)
+        view = json.loads(body)
+        self.assertEqual("F", view["state"], view)
+        self.assertTrue(view["access"]["connected"], view["access"])
+        self.assertTrue(view["access"].get("keyless"), view["access"])
+        rows = {row["id"]: row for row in view["models"]}
+        free = rows[KEYLESS_FREE_MODEL]
+        self.assertTrue(free["free"], free)
+        self.assertTrue(free["usable"], free)
+        self.assertEqual("", free["reason"], free)
+        self.assertTrue(free.get("keyless"), free)
+        self.assertFalse(free["provider_connected"], free)
+        self.assertFalse(rows[PAID_MODEL]["usable"], rows[PAID_MODEL])
+        self.assertEqual(
+            "provider_not_connected", rows[PAID_MODEL]["reason"], rows[PAID_MODEL])
+        self.assertFalse(rows[FOREIGN_MODEL]["usable"], rows[FOREIGN_MODEL])
+
+        # Free-Modell wählen: die Standardagenten erhalten es.
+        status, body = self.srv_request(
+            "POST", "/api/setup/opencode",
+            {"action": "select_model", "model": KEYLESS_FREE_MODEL})
+        self.assertEqual(200, status, body)
+
+        # Vibe-Agent-Schritt bietet nur das keyless nutzbare Modell an und
+        # legt den Agenten damit an.
+        status, body = self.srv_request("GET", "/api/setup/vibe_agent")
+        self.assertEqual(200, status, body)
+        offered = [row["id"] for row in json.loads(body)["models"]]
+        self.assertEqual([KEYLESS_FREE_MODEL], offered, offered)
+
+        status, body = self.srv_request(
+            "POST", "/api/setup/vibe_agent",
+            {"name": "vibe-keyless", "model": KEYLESS_FREE_MODEL,
+             "prompt": "Eigener Prompt."})
+        self.assertEqual(200, status, body)
+        agent_text = (self.srv_agents / "vibe-keyless.md").read_text(
+            encoding="utf-8")
+        self.assertRegex(
+            agent_text, r"(?m)^model: " + re.escape(KEYLESS_FREE_MODEL) + r"$")
+        roles = json.loads(
+            (self.srv_toolchain / "profiles.json").read_text(
+                encoding="utf-8")).get("rollen", {})
+        self.assertEqual("vibe", roles.get("vibe-keyless"), roles)
+
+        # Lauf starten und abschließen: Der Paketläufer (AP9-Attrappe)
+        # bearbeitet ein Paket mit den setup-erzeugten Agenten/Rollen und
+        # schließt es ab; das Paket landet im Integrationsstand.
+        project = self.root / "proj"
+        support.init_repo(project)
+        support.write_project(
+            project, KEYLESS_PROJECT_ENV,
+            feedback=[support.ticket_record(
+                "F1", "Erstes Paket", type="feedback", description="Test")])
+        support.commit_all(project, "Ausgangsstand")
+        result = self.run_runner(
+            project,
+            VIBE_DATA=str(self.root / "data"),
+            HOME=str(self.srv_home),
+            XDG_CONFIG_HOME=str(self.srv_home / ".config"),
+            VIBE_STATE=str(self.srv_toolchain),
+            VIBE_AGENTS_DIR=str(self.srv_agents),
+        )
+        output = result.stdout + result.stderr
+        log = self.log(project)
+        self.assertEqual(0, result.returncode, output + "\n" + log)
+        self.assertIn("FERTIG", log, log)
+        self.assertEqual(
+            0, support.git(project, "cat-file", "-e", "HEAD:impl-F1.txt").returncode,
+            "Das abgeschlossene Paket fehlt im Integrationsstand:\n" + log)
 
 
 def _prompt_body(text):

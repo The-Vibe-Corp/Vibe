@@ -1041,7 +1041,48 @@ def _gated_connected_providers(auth, vault, key_check=None):
     return connected, matching_check
 
 
-def _access_view(auth, vault, models_state, catalog, key_check=None, provider_checks=None):
+def _keyless_free_models(models_state, blocked_provider=""):
+    """Nutzbare keylose Free-Modelle des OpenCode-Harness.
+
+    Erlaubt sind ausschließlich Modelle mit Anbieter ``opencode``, bekanntem
+    Katalogdetail mit Preis ``kostenlos`` und aktivem Status in der
+    Live-Modellliste. Ein blockierter Anbieter (GH-373-Gate) sperrt seine
+    Modelle auch hier. Liefert eine sortierte Liste von Modell-IDs.
+    """
+    info = models_state.get("info")
+    if not isinstance(info, dict):
+        return []
+    live = [str(model) for model in (models_state.get("models") or [])]
+    blocked = blocked_provider == HARNESS_ID
+    if blocked:
+        return []
+    keyless = []
+    for model_id in live:
+        if _provider_of(model_id) != HARNESS_ID:
+            continue
+        detail = info.get(model_id)
+        if not isinstance(detail, dict):
+            continue
+        if not vibe_models.is_free(detail):
+            continue
+        if (_text(detail.get("id_status")) or _text(detail.get("status"))) == "entfernt":
+            continue
+        keyless.append(model_id)
+    return sorted(keyless)
+
+
+def _blocked_keyless_provider(vault, matching_check):
+    """Vom GH-373-Gate gesperrter Anbieter für keylose Modelle."""
+    if (
+        isinstance(matching_check, dict)
+        and matching_check.get("result") != "ok"
+    ):
+        return _vault_provider(vault)
+    return ""
+
+
+def _access_view(auth, vault, models_state, catalog, key_check=None,
+                 provider_checks=None, allow_keyless=True):
     """Anbieter, Katalog und Zugangsquelle ohne Geheimnisse."""
     provider_checks = provider_checks if isinstance(provider_checks, dict) else {}
     auth_providers = _auth_providers(auth)
@@ -1081,6 +1122,16 @@ def _access_view(auth, vault, models_state, catalog, key_check=None, provider_ch
     connected, matching_check = _gated_connected_providers(auth, vault, key_check)
     if source != "vault":
         matching_check = None
+    # GH-490: Keylose Free-Modelle des Harness verbinden den Zugang ohne
+    # Anmeldung/Tresor; das GH-373-Gate sperrt sie für den betroffenen Anbieter.
+    keyless_models = (
+        _keyless_free_models(
+            models_state, _blocked_keyless_provider(vault, matching_check)
+        )
+        if allow_keyless else []
+    )
+    if source == "none" and keyless_models:
+        source = "keyless"
 
     catalog_rows = _catalog_rows(catalog, ids, connected)
     labels = {row["id"]: row["name"] for row in catalog_rows}
@@ -1131,9 +1182,16 @@ def _access_view(auth, vault, models_state, catalog, key_check=None, provider_ch
             }
         )
 
+    provider_row_reachable = any(row["reachable"] for row in rows)
     return {
-        "connected": bool(connected),
-        "reachable": any(row["reachable"] for row in rows),
+        "connected": bool(connected) or bool(keyless_models),
+        # Ein keyloses Free-Modell macht den Zugang erreichbar, wenn kein
+        # verbundener Anbieter mit eigenem Prüfurteil existiert; ein
+        # fehlgeschlagener Anbieter-Check bleibt so sichtbar nicht erreichbar.
+        "reachable": provider_row_reachable
+        or (bool(keyless_models) and not connected),
+        "keyless": bool(keyless_models),
+        "keyless_models": keyless_models,
         "providers": rows,
         "catalog": catalog_rows,
         "catalog_source": catalog.get("source", "embedded"),
@@ -1144,10 +1202,12 @@ def _access_view(auth, vault, models_state, catalog, key_check=None, provider_ch
     }
 
 
-def _models_view(models_state, connected, provider_checks=None, model_checks=None):
+def _models_view(models_state, connected, provider_checks=None, model_checks=None,
+                 keyless=None):
     """Modellzeilen mit Verfügbarkeit, Nutzbarkeit, Preis und Datenbedingungen."""
     provider_checks = provider_checks if isinstance(provider_checks, dict) else {}
     model_checks = model_checks if isinstance(model_checks, dict) else {}
+    keyless_set = set(keyless or [])
     info = models_state.get("info") if isinstance(models_state.get("info"), dict) else {}
     live = [str(model) for model in (models_state.get("models") or [])]
     live_set = set(live)
@@ -1167,15 +1227,22 @@ def _models_view(models_state, connected, provider_checks=None, model_checks=Non
         data_terms = vibe_models.model_value(detail, "fakten", "daten") if detail else "unbekannt"
         id_status = _text(detail.get("id_status")) or _text(detail.get("status"))
         provider_connected = provider in connected
+        keyless_flag = (
+            model_id in keyless_set and id_status != "entfernt"
+        )
         available = model_id in live_set or not live
-        usable = provider_connected and id_status != "entfernt" and available
+        usable = (
+            (provider_connected or keyless_flag)
+            and id_status != "entfernt"
+            and available
+        )
         reason = ""
-        if not provider_connected:
-            reason = "provider_not_connected"
-        elif id_status == "entfernt":
+        if id_status == "entfernt":
             reason = "model_removed"
         elif not available:
             reason = "model_unavailable"
+        elif not usable:
+            reason = "provider_not_connected"
         provider_check = _public_check(provider_checks.get(provider))
         check = _public_check(model_checks.get(model_id))
         rows.append(
@@ -1186,6 +1253,7 @@ def _models_view(models_state, connected, provider_checks=None, model_checks=Non
                 "provider_connected": provider_connected,
                 "available": available,
                 "usable": usable,
+                "keyless": bool(keyless_flag),
                 "free": vibe_models.is_free(detail) if detail else False,
                 "price": price_label,
                 "price_unknown": price_unknown,
@@ -1330,7 +1398,8 @@ def model_warning(model, paths=None, deps=None):
             models_state = _cached_models_state(resolved)
         auth = _read_auth(resolved_deps)
         connected = set(_auth_providers(auth))
-        rows = _models_view(models_state, connected)
+        keyless = _keyless_free_models(models_state)
+        rows = _models_view(models_state, connected, keyless=keyless)
     except Exception:  # pylint: disable=broad-exception-caught
         return ""
     for row in rows:
@@ -1365,11 +1434,22 @@ def state(paths=None, deps=None):
     provider_checks = _read_provider_checks(resolved)
     model_checks = _read_model_checks(resolved)
 
+    # GH-490: Keylose Modelle zählen nur, wenn die CLI nutzbar ist; ein
+    # Cache-Treffer in Zustand A/B/X öffnet keinen Zugang ohne Installation.
+    cli_usable = (
+        not harness["error"]
+        and probe["status"] in ("ready", "assumed")
+        and bool(probe["version"])
+    )
     access = _access_view(
-        auth, vault, models_state, catalog, key_check, provider_checks
+        auth, vault, models_state, catalog, key_check, provider_checks,
+        allow_keyless=cli_usable,
     )
     connected = {row["id"] for row in access["providers"] if row.get("connected")}
-    models = _models_view(models_state, connected, provider_checks, model_checks)
+    models = _models_view(
+        models_state, connected, provider_checks, model_checks,
+        keyless=access["keyless_models"],
+    )
 
     try:
         selected = _call(resolved_deps["selected_model"])
@@ -1714,8 +1794,17 @@ def _action_select_model(paths, resolved_deps, body):
     auth = _read_auth(resolved_deps)
     vault = _vault_view(resolved_deps)
     models_state = _read_models_state(resolved_deps)
-    connected = _connected_providers(auth, vault)
-    rows = {row["id"]: row for row in _models_view(models_state, connected)}
+    key_check = _read_key_check(paths)
+    connected, matching_check = _gated_connected_providers(
+        auth, vault, key_check
+    )
+    keyless = _keyless_free_models(
+        models_state, _blocked_keyless_provider(vault, matching_check)
+    )
+    rows = {
+        row["id"]: row
+        for row in _models_view(models_state, connected, keyless=keyless)
+    }
     row = rows.get(model)
     if row is None:
         raise SetupOpenCodeError(400, "invalid_model", "Unbekanntes Modell: " + _short(model, 80))
@@ -1842,13 +1931,20 @@ def _run_opencode_probe(deps, model, timeout=TEST_TIMEOUT):
 
 def _action_test_request(paths, resolved_deps, body):
     _require_consent(body)
+    auth = _read_auth(resolved_deps)
+    vault = _vault_view(resolved_deps)
+    key_check = _read_key_check(paths)
+    connected, matching_check = _gated_connected_providers(auth, vault, key_check)
+    blocked_provider = _blocked_keyless_provider(vault, matching_check)
     model = _text(body.get("model")).strip()
-    if model:
-        auth = _read_auth(resolved_deps)
-        vault = _vault_view(resolved_deps)
+    explicit_model = bool(model)
+    if explicit_model:
         models_state = _read_models_state(resolved_deps)
-        connected = _connected_providers(auth, vault)
-        rows = {row["id"]: row for row in _models_view(models_state, connected)}
+        keyless = _keyless_free_models(models_state, blocked_provider)
+        rows = {
+            row["id"]: row
+            for row in _models_view(models_state, connected, keyless=keyless)
+        }
         if model not in rows:
             raise SetupOpenCodeError(
                 400, "model_unknown", "Unbekanntes Modell: " + _short(model, 80)
@@ -1856,18 +1952,19 @@ def _action_test_request(paths, resolved_deps, body):
     else:
         current = state(paths, resolved_deps)
         model = current["model"]["selected"]
+        keyless = []
     if not model:
         raise SetupOpenCodeError(400, "model_missing", "Es ist kein Modell ausgewählt.")
-    auth = _read_auth(resolved_deps)
-    vault = _vault_view(resolved_deps)
-    key_check = _read_key_check(paths)
-    connected, _matching_check = _gated_connected_providers(auth, vault, key_check)
-    if _provider_of(model) not in connected:
+    if not explicit_model:
+        models_state = _read_models_state(resolved_deps)
+        keyless = _keyless_free_models(models_state, blocked_provider)
+    if _provider_of(model) not in connected and model not in keyless:
         raise SetupOpenCodeError(
             400,
             "not_connected",
             "Der Anbieter des gewählten Modells ist nicht verbunden.",
         )
+
     code, output = _run_opencode_probe(resolved_deps, model, TEST_TIMEOUT)
     result = _classify_test(code, output)
     error_text = "" if result == "ok" else _short(output)
@@ -1913,6 +2010,8 @@ def _check_key_model(resolved_deps, vault, provider):
     auth = _read_auth(resolved_deps)
     models_state = _read_models_state(resolved_deps)
     connected = _connected_providers(auth, vault)
+    # Ein Prüfmodell für den Tresorschlüssel muss über den Anbieter selbst
+    # nutzbar sein; keylose Free-Modelle dürfen den Prüfstand nicht ersetzen.
     rows = _models_view(models_state, connected)
     try:
         selected = _call(resolved_deps["selected_model"])
