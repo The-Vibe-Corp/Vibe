@@ -3847,13 +3847,25 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-result-files li { overflow-wrap: anywhere; }
 .nv-result-criterion {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--nv-space-2);
   min-width: 0;
 }
+.nv-result-criterion-text { flex: 1 1 10rem; }
 .nv-result-mark { flex: 0 0 auto; font-weight: 700; }
 .nv-result-mark.is-ok { color: var(--nv-ok-text); }
-.nv-result-mark.is-missing { color: var(--nv-warn-text); }
+.nv-result-mark.is-neutral { color: var(--nv-muted); }
+.nv-result-criterion-label {
+  flex: 0 0 auto;
+  max-width: 100%;
+  color: var(--nv-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.nv-result-criterion-label.is-ok { color: var(--nv-ok-text); }
 .nv-result-link {
   display: inline-block;
   max-width: 100%;

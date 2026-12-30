@@ -353,12 +353,21 @@ was nach dem Lauf gilt, ohne dass man Logs oder Diffs lesen muss:
   Link zum Pull Request; ohne PR-URL steht „unbekannt“, wenn GitHub für das
   Projekt konfiguriert ist oder ein GitHub-Remote existiert, sonst
   „nicht konfiguriert (lokaler Merge)“.
-- **Akzeptanzkriterien:** jedes Kriterium mit Haken oder Kreuz und der
-  Nachweisangabe (Befehl, Ergebnis und Grenzen der Aussage). Gelesen werden
-  die Einträge unter der Überschrift `Akzeptanzkriterien` oder
-  `Acceptance criteria`; fehlt diese Überschrift, zählen bestehende
-  `- [ ]`/`- [x]`-Checkboxlisten in der ganzen Beschreibung als Kriterien,
-  einfache Aufzählungen ohne Checkbox dagegen nicht.
+- **Akzeptanzkriterien:** jedes Kriterium mit Marke und Label sowie der
+  Nachweisangabe (Befehl, Ergebnis und Grenzen der Aussage). Ein abgehaktes
+  `[x]`-Kriterium trägt Haken und „Nachgewiesen“. Bei einem erledigten Paket
+  zeigt ein nicht abgehaktes `[ ]`- oder unmarkiertes Kriterium den neutralen
+  Zustand „Nicht einzeln geprüft“ statt eines Fehlers; bei anderen Zuständen
+  steht „Offen“. Die Aussage bei erledigtem Paket mit Testbefehl lautet
+  „Nachweis vorhanden – Kriterien nicht einzeln geprüft“, bei vollständig
+  abgehakten Kriterien „Nachweis vorhanden“; ohne Testbefehl bleibt es bei
+  „nicht belegt“, bei blockierten Paketen bei „blockiert – nicht erledigt“.
+  Der Quellenhinweis nennt die Ticket-Checkboxen als Grundlage und weist auf
+  die fehlende Einzelprüfung je Kriterium hin. Gelesen werden die Einträge
+  unter der Überschrift `Akzeptanzkriterien` oder `Acceptance criteria`;
+  fehlt diese Überschrift, zählen bestehende `- [ ]`/`- [x]`-Checkboxlisten
+  in der ganzen Beschreibung als Kriterien, einfache Aufzählungen ohne
+  Checkbox dagegen nicht.
 - **Kosten:** der Wert aus „Auswertungen → Kosten“ für dieses Paket mit
   Währung und Einheit; bei unbekanntem Modellpreis steht ein Hinweis.
 - **Abnahme (Web-Projekte):** Nach erfolgreichem Stand (erledigt, wartet auf

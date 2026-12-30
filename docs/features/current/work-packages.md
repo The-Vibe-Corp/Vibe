@@ -139,6 +139,19 @@ dependency chains remain intact while its store ticket is still open.
   `- [x]`, `* [ ]`, and variants) and reports them with `checked` `True` or
   `False`; simple bullet and numbered lines without a checkbox are ignored,
   and empty checkbox texts are dropped (`GH-449`).
+  `result_info()` adds a `status` to each criterion: `proven` for `[x]`,
+  `unverified` for `[ ]` or unmarked items on a `done` ticket, and `open` for
+  `[ ]` or unmarked items on any other state (`GH-493`). The card shows
+  proven criteria with a check mark and the label "Nachgewiesen"/"Proven",
+  unverified criteria with a neutral marker and "Nicht einzeln geprüft"/"Not
+  individually checked", and open criteria with a neutral marker and
+  "Offen"/"Open". For a done ticket with a test command the outcome reads
+  "Nachweis vorhanden – Kriterien nicht einzeln geprüft" / "Evidence available
+  – criteria not individually checked" unless all criteria are proven; a done
+  ticket without a test command still reads "nicht belegt"/"not evidenced".
+  The source note names the ticket checkboxes as the basis and states that
+  there is no individual check per criterion; no failure symbol is used for
+  unverified or open criteria (`GH-493`).
 - **Changes block:** the commit count is shown only when it is known and the
   file count is reported separately, so a missing commit count no longer puts
   an "unknown" line next to known file data; the block shows a single
