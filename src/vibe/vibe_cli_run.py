@@ -114,7 +114,7 @@ def runner_inner(
         encoded = base64.b64encode(instruction.encode("utf-8")).decode("ascii")
         instruction_export = " export VIBE_INSTRUCTION_B64=" + encoded + ";"
     return (
-        "source ~/.bashrc; "
+        "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "
         + child_exports()
         + keep_export
         + continue_export

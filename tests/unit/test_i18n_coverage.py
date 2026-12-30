@@ -286,6 +286,28 @@ RESULT_MARK = "/* GH-293 Ergebnis-Karte */"
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
 
+def _module_extend_entries(filename):
+    """Return the ``en``/``de`` maps of a web module's extend block.
+
+    The module registers its texts through a
+    ``VIBE_I18N.extend({ en: {...}, de: {...} })`` call (the order of the two
+    language objects may differ per module). Both objects are parsed from
+    that same call, so the check stays scoped to the named module and does
+    not depend on any other dictionary.
+    """
+    text = (WEB / filename).read_text(encoding="utf-8")
+    for call in re.finditer(r"VIBE_I18N\.extend\s*\(\s*\{", text):
+        body = _object_after(text, call.start())
+        en_marker = re.search(r"\ben\s*:\s*\{", body)
+        de_marker = re.search(r"\bde\s*:\s*\{", body)
+        if not en_marker or not de_marker:
+            continue
+        en_entries = dict(_pairs(_object_after(body, en_marker.start())))
+        de_entries = dict(_pairs(_object_after(body, de_marker.start())))
+        return en_entries, de_entries
+    return {}, {}
+
+
 def _result_card_extend_entries():
     """Return the ``en``/``de`` maps of the marked result-card extend block.
 
@@ -737,6 +759,63 @@ class CentralGermanDictionaryCoverageTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(english, en_entries.get(key))
                 self.assertEqual(key, de_entries.get(key))
+
+
+class GermanThemeAndRunLabelsTest(unittest.TestCase):
+    """The header theme toggle and the run-phase heading are German in
+    German mode and unchanged in English mode."""
+
+    def test_theme_button_german_label_is_darstellung_and_english_stays_theme(self):
+        """Precondition: the ``VIBE_I18N.extend`` block of
+        ``nova-core-shell.js``. Action: look up the ``Theme`` key in both
+        languages. Expected: ``de`` renders ``Darstellung`` while ``en``
+        stays ``Theme``. Failure: the German header still shows the
+        English word ``Theme`` on the toggle button.
+        """
+        en_entries, de_entries = _module_extend_entries("nova-core-shell.js")
+        self.assertEqual("Darstellung", de_entries.get("Theme"))
+        self.assertEqual("Theme", en_entries.get("Theme"))
+
+    def test_theme_toggle_tooltip_german_is_darstellung_wechseln_and_english_is_toggle_theme(
+            self):
+        """Precondition: the ``VIBE_I18N.extend`` block of
+        ``nova-core-shell.js``. Action: look up the ``Theme wechseln`` key
+        in both languages. Expected: ``de`` renders ``Darstellung
+        wechseln`` (the toggle's tooltip/aria-label) while ``en`` stays
+        ``Toggle theme``. Failure: the German tooltip still says
+        ``Theme wechseln``.
+        """
+        en_entries, de_entries = _module_extend_entries("nova-core-shell.js")
+        self.assertEqual("Darstellung wechseln", de_entries.get("Theme wechseln"))
+        self.assertEqual("Toggle theme", en_entries.get("Theme wechseln"))
+
+    def test_run_phase_heading_german_is_lauf_and_english_stays_run(self):
+        """Precondition: the ``VIBE_I18N.extend`` block of ``nova-output.js``.
+        Action: look up the ``Run`` key in both languages. Expected: ``de``
+        renders ``Lauf`` while ``en`` stays ``Run``. Failure: the German
+        run-phases help still heads the first phase with the English word
+        ``Run``.
+        """
+        en_entries, de_entries = _module_extend_entries("nova-output.js")
+        self.assertEqual("Lauf", de_entries.get("Run"))
+        self.assertEqual("Run", en_entries.get("Run"))
+
+    def test_theme_and_run_keys_are_used_at_their_call_sites(self):
+        """Precondition: ``nova-core-shell.js`` and ``nova-output.js``.
+        Action: look for the label keys at their call sites. Expected: the
+        theme button label goes through ``tr('Theme')``, its tooltip/aria
+        key ``Theme wechseln`` is handed to ``setChromeLabel`` (which sets
+        aria-label/title through ``tr()``), and the run-phase heading goes
+        through ``tr('Run')``. Failure: a label is hardcoded instead of
+        translated, so the dictionary entries above never reach the UI.
+        """
+        shell = (WEB / "nova-core-shell.js").read_text(encoding="utf-8")
+        output = (WEB / "nova-output.js").read_text(encoding="utf-8")
+        self.assertRegex(shell, r"tr\(\s*'Theme'\s*\)")
+        self.assertRegex(
+            shell,
+            r"setChromeLabel\(\s*themeToggle\s*,\s*'Theme wechseln'\s*\)")
+        self.assertRegex(output, r"tr\(\s*'Run'\s*\)")
 
 
 if __name__ == "__main__":

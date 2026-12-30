@@ -32,7 +32,7 @@ without a static sidebar.
   warning) show a visible text label next to their glyph on desktop widths;
   below 1400 px the text is hidden in favor of the glyph plus `aria-label` and
   tooltip (`GH-418`). Their accessible names include the visible label, e.g.
-  `Theme wechseln`/`Toggle theme` and `Meldungen anzeigen`/`Show notifications`.
+  `Darstellung wechseln`/`Toggle theme` and `Meldungen anzeigen`/`Show notifications`.
 - Dashboard and opencode status are shown in the header. There is exactly one
   dashboard surface; the former legacy shell was removed (`GH-210`).
 
@@ -150,21 +150,28 @@ without a static sidebar.
   1): Keine Schreibrechte auf /usr/local.* — and a top-level `output` field
   with the installer output (redacted and truncated) that the panel renders as
   the *Original message* block. The step then shows neither *Installation
-  completed.* nor a green installed dot. Alongside *Install now* the section
-  offers *Lokal
-  installieren (nach ~/.local)* (`data-nv-opencode-install-local`), which asks
-  for the same consent and posts the new `install_local` action; it runs `npm
-  install -g @opencode/cli --prefix ~/.local` with the prefix fixed
+  completed.* nor a green installed dot. *Install now* posts `install` and
+  runs the command matching the write permissions: global `npm install -g
+  @opencode/cli`, or directly `npm install -g @opencode/cli --prefix ~/.local`
+  when the global npm prefix is not writable (`user_npm_prefix()`), without a
+  prior failed global attempt. Alongside *Install now* the section offers
+  *Lokal installieren (nach ~/.local)* (`data-nv-opencode-install-local`),
+  which asks for the same consent and posts the `install_local` action; it runs
+  `npm install -g @opencode/cli --prefix ~/.local` with the prefix fixed
   server-side and turns the installed indicator green on success
-  (`B4-install-erfolg-trotz-fehler`).
+  (`B4-install-erfolg-trotz-fehler`). After a successful install,
+  `_prepend_user_bin` puts the detected npm prefix bin (`~/.local/bin`) on the
+  dashboard process `PATH`; `vibe_harness.binary_path` and `vibe doctor` also
+  resolve `~/.local/bin`, so the launcher is recognized without a restart.
 - OpenCode is not pinned to a tested version (`GH-457`). Install actions
   submit only consent and run `npm install -g @opencode/cli` unpinned (the
-  local variant adds `--prefix ~/.local`); a `version` field in the request
-  body is ignored. The state payload carries no `tested_version`,
-  `version_tested`, or `local_install`; any readable installed version is
-  shown as installed and marked `ok` without a test-version suffix, untested
-  notice, or tested-version action. Unknown-version and missing-npm behavior
-  stay unchanged, and the busy line keeps the 1–3 minute npm hint.
+  local variant and a non-writable global prefix add `--prefix ~/.local`); a
+  `version` field in the request body is ignored. The state payload carries no
+  `tested_version`, `version_tested`, or `local_install`; any readable
+  installed version is shown as installed and marked `ok` without a
+  test-version suffix, untested notice, or tested-version action.
+  Unknown-version and missing-npm behavior stay unchanged, and the busy line
+  keeps the 1–3 minute npm hint.
 - Saving a key or choosing a model reacts immediately: the existing trigger
   stays in place but disabled and a visible busy line (`data-nv-opencode-busy`)
   appears while the POST runs. The success message (`Schlüssel gespeichert.` /

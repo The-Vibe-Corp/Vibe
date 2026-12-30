@@ -33,6 +33,10 @@ replace the configured gate commands.
 - A self-path guard rejects a `VERIFY_QUICK` token that resolves to
   `verify.sh`, `verify.py`, or `verify_engine.py`. The depth guard rejects
   `VIBE_VERIFY_DEPTH >= 2`. Both end with exit 3.
+- The shell boundary reads `~/.bashrc` only when the file exists
+  (`if [ -f ~/.bashrc ]; then source ~/.bashrc; fi;`), so a fresh `HOME`
+  without `.bashrc` produces no `bash: ... No such file or directory` line in
+  the check log.
 
 ## Baseline and exit codes
 

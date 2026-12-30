@@ -112,7 +112,7 @@ For access from the local network, start the dashboard with `vibe ui --bind <IPv
 
 ### 3. Set up OpenCode
 
-The setup assistant asks for OpenCode only as the harness. Install it with `npm install -g @opencode/cli` or as a system package, then connect a model provider. If the global npm prefix is not writable, install it user-locally with `--prefix ~/.local`: the installer prints the prefixed command (run it yourself or use `--install-deps`), the setup assistant installs user-locally after its consent dialog, and Vibe looks in `~/.local/bin` itself:
+The setup assistant asks for OpenCode only as the harness. Install it with `npm install -g @opencode/cli` or as a system package, then connect a model provider. If the global npm prefix is not writable, install it user-locally with `--prefix ~/.local`: the installer prints the prefixed command (run it yourself or use `--install-deps`), the setup assistant's *Install now* chooses the command matching the write permissions after its consent dialog (directly `--prefix ~/.local` when the global prefix is not writable), a separate *Install locally* button offers the user-local install, and Vibe recognizes the launcher in `~/.local/bin` without a restart:
 
 - Add an API key with `vibe keys add <name> --provider <provider>` and select it with `vibe keys select <name>`, or
 - sign in through OpenCode with `opencode auth login` (or `/connect` inside OpenCode).

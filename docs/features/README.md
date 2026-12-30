@@ -203,6 +203,7 @@ Living documentation: [Installation, update, and release](current/install-releas
 - [F6.md](F6.md) — universal setup process
 - [GH-334.md](GH-334.md) — opencode and npm tools install without sudo
 - [GH-447.md](GH-447.md) — installer PATH check and copy-pasteable next steps
+- [GH-499.md](GH-499.md) — German UI labels, guarded `~/.bashrc` shell boundary, and OpenCode install docs aligned with actual behavior
 - [GH-413.md](GH-413.md) — clone names dev branch, headless/remote VM access, token and password recovery
 - [REPO-CLEANUP-GITHUB.md](REPO-CLEANUP-GITHUB.md) — clean repository for GitHub publication
 - [V-006.md](V-006.md) — separate source, install, runtime paths

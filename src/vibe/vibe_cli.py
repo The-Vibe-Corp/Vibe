@@ -1113,7 +1113,7 @@ def verify_argv(name, mode="quick"):
     cmd = verify_command(name, mode)
     if not cmd:
         return None
-    return ["bash", "-lc", "source ~/.bashrc; " + cmd]
+    return ["bash", "-lc", "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; " + cmd]
 
 
 def cmd_verify(name, mode="quick"):
@@ -1709,7 +1709,7 @@ def cmd_emu(action):
         sys.exit("Kein Android-Projekt vorhanden")
     script = os.path.join(p, "scripts", "emulator-" + action + ".sh")
     rc, out = run(
-        ["bash", "-lc", 'source ~/.bashrc; exec bash "$1"', "vibe-emu", script], timeout=300
+        ["bash", "-lc", 'if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; exec bash "$1"', "vibe-emu", script], timeout=300
     )
     if out:
         print(out)
@@ -2075,7 +2075,7 @@ def cmd_server(action="status", out=None):
                 "OPENCODE_SERVER_PASSWORD_FILE=" + password_file,
                 "bash",
                 "-lc",
-                'source ~/.bashrc; unset OPENCODE_PASSWORD; export OPENCODE_SERVER_PASSWORD="$(cat "$OPENCODE_SERVER_PASSWORD_FILE")"; exec '
+                'if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; unset OPENCODE_PASSWORD; export OPENCODE_SERVER_PASSWORD="$(cat "$OPENCODE_SERVER_PASSWORD_FILE")"; exec '
                 + shlex.join(command),
             ],
             env=tmux_env(tmux_tmpdir=namespace),
@@ -2538,7 +2538,7 @@ def cmd_ui(arguments=None):
         # Kindprozess dieselbe Konfiguration verwendet; shlex.quote schützt
         # Pfade mit Leerzeichen und Sonderzeichen.
         instance_id = new_instance_id()
-        inner = "source ~/.bashrc; " + child_exports(paths) + ' exec python3 "$1"'
+        inner = "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; " + child_exports(paths) + ' exec python3 "$1"'
         rc, out = run(
             [
                 "tmux",
