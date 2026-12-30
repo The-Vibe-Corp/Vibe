@@ -4616,6 +4616,21 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-471 (Proxy-Umgebung sicher in die Assistant-Sandbox durchreichen): src/vibe/vibe_assistant.py erweitert ENV_PASSTHROUGH um die Standard-Proxyvariablen HTTP_PROXY, HTTPS_PROXY, ALL_PROXY und NO_PROXY samt Kleinschreibung; sandbox_env trimmt Werte und uebernimmt nur gesetzte, nichtleere Variablen, waehrend Provider-Schluessel, OPENCODE_PASSWORD, SSH_AUTH_SOCK und uebrige Hostwerte ausgeschlossen bleiben; bwrap_argv gibt die Allowlist unveraendert per --setenv weiter und die Docstrings beschreiben die Grenze. src/vibe/vibe_audit.py maskiert Proxy-Schluessel als *** und ersetzt URL-Zugangsdaten (schema://user:pass@host) in freien Zeichenketten wie args und reason durch ***, ohne bestehende Redaktion zu aendern. Tests decken Proxy-Allowlist, Secret-Ausschluss, Audit-Redaktion und den Chat-Auftrag ueber einen Loopback-Proxy ab; lebende Doku security-sandbox.md und support-chat.md, GH-471-Datensatz und Feature-Index aktualisiert sowie Groesse und SHA-256 der geaenderten Programmdateien erneuert."
+  },
+  {
+   "arbeitspaket": "GH-496",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-base.js",
+    "tests/browser/test_setup_ui.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-496.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-496-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-496 (Schluesselpruefung zeigt widerspruechliche Warnungen waehrend der Pruefung): Waehrend eines pending-Schluesselpruefstatus zeigt der OpenCode-Einrichtungsschritt einen eigenen Pruefhinweis (Pruefung laeuft - das kann bis zu einer Minute dauern / The check is running ...) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus; Zugang zeigt Wird geprueft ... Der check_key-POST hat eine 90-Sekunden-Obergrenze per AbortController, und POST-, Netz- oder Refresh-Fehler zeigen eine Fehlermeldung mit Erneut-pruefen-Knopf statt eines dauerhaften Pruefzustands; unchecked erscheint als role=alert mit nicht geprueft und lokalisiertem Grund. nova-core-base.js reicht dafuer ein AbortSignal an api() durch, nova-setup.js enthaelt die deutschen und englischen Texte; Browser-Tests decken laufende, erfolgreiche, abgelehnte, ungepruefte und per POST-Fehler abgebrochene Pruefungen mit verzoegerter OpenCode-Attrappe ab. Groesse und SHA-256 der geaenderten Programmdateien erneuert."
   }
  ],
  "files": [
@@ -4695,9 +4710,9 @@
    "sha256": "708fa9f94e7cc638cdecaac1521324c9e9a25180e5b5599412022f87c7e5f434"
   },
   {
-   "bytes": 28504,
+   "bytes": 28564,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "9befaf78d1e28a425f3a0d8816a25a5d5e693e3fee64fc4155d833255312ae50"
+   "sha256": "3f02c7828e3bcd360a26cdd43f7bccd5be64e1cf7889e2c692012624415fcae3"
   },
   {
    "bytes": 47550,
@@ -4800,9 +4815,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 318652,
+   "bytes": 325882,
    "path": "bin/web/nova-setup.js",
-   "sha256": "affbdb39b794b999d212dff8c18b16403eb82bf66adc8b05143f12a9cbf832f7"
+   "sha256": "428613fb98dce67bb3bec6692a4e6062b5e4e1030d2a3a72b664aa0a50dbac2b"
   },
   {
    "bytes": 48193,
