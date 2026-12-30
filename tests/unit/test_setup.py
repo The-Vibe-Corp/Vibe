@@ -7,6 +7,7 @@ ohne echten opencode und ohne Modellaufruf. Die API-Fälle starten ein eigenes
 vibe-web auf einem freien Port mit isoliertem VIBE/HOME.
 """
 
+import contextlib
 import datetime
 import http.client
 import importlib.util
@@ -18,6 +19,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.unit import env_support
 
@@ -27,8 +29,10 @@ WEB = REPO / "bin" / "vibe-web.py"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from vibe import vibe_harness  # noqa: E402
 from vibe import vibe_paths  # noqa: E402
 from vibe import vibe_setup  # noqa: E402
+from vibe import vibe_setup_opencode  # noqa: E402
 
 # GH-339: Der Vibe-Agent ist ein eigener Pflichtschritt; ``finish`` fasst die
 # Pflichtschritte als Abschluss zusammen.
@@ -326,6 +330,215 @@ class DetectionTest(SetupFixture):
                     self.assertEqual(
                         set(REQUIRED_STEP_IDS) | {"project"}, set(calls)
                     )
+
+
+class OpencodeAccessProbeTest(SetupFixture):
+    """GH-492: Der OpenCode-Schritt ist erst mit verbundenem Zugang erledigt.
+
+    Die Installation (``vibe_harness.probe``) und der Zugang werden an der
+    Modulnaht ersetzt, sodass kein echtes ``opencode`` und kein Netz nötig
+    sind. Der Zugang läuft über die leichte Prüfung
+    ``vibe_setup_opencode.access_connected``; der volle
+    ``state``-Payload wird zusätzlich ersetzt, damit derselbe Fall auch
+    gegen den bisherigen ``state``-Pfad desselben Ergebnisses geprüft
+    werden kann (beide Nahten liefern dieselbe ``connected``-Aussage).
+    """
+
+    VERSION = "2.7.0"
+
+    def _harness(self, status, version=""):
+        return {
+            "status": status,
+            "version": version,
+            "installed": status != "missing",
+            "message": "",
+        }
+
+    def _access(self, letter, connected, providers=(), keyless=False):
+        """Minimaler, vertragstreuer ``vibe_setup_opencode.state``-Payload."""
+        return {
+            "state": letter,
+            "access": {
+                "connected": connected,
+                "keyless": keyless,
+                "keyless_models": (
+                    ["opencode/deepseek-v4.1-flash-free"] if keyless else []
+                ),
+                "providers": [
+                    {"id": provider, "connected": True}
+                    for provider in providers
+                ],
+            },
+            "opencode": {
+                "installed": letter != "A",
+                "version": self.VERSION if letter == "F" else "",
+                "status": {"A": "missing", "B": "unknown",
+                           "F": "ready"}.get(letter, "unknown"),
+            },
+        }
+
+    @contextlib.contextmanager
+    def _patched_opencode_probe(self, harness_result, opencode_state):
+        # ``_opencode_probe`` fragt den Zugang künftig über das leichte
+        # ``access_connected`` ab; der volle ``state`` bleibt als Naht für
+        # den bisherigen Pfad gepatcht. Beide liefern dieselbe Aussage:
+        # verbunden genau dann, wenn der Payload ``access.connected`` sagt.
+        connected = bool((opencode_state.get("access") or {}).get("connected"))
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(
+                vibe_harness, "probe", return_value=harness_result))
+            stack.enter_context(mock.patch.object(
+                vibe_setup_opencode, "state", return_value=opencode_state))
+            stack.enter_context(mock.patch.object(
+                vibe_setup_opencode, "access_connected",
+                return_value=connected, create=True))
+            # Falls der Probe den Zugang über eine direkte Funktionsreferenz
+            # im ``vibe_setup``-Modul holt, muss auch diese Naht ersetzt sein.
+            for attr in ("_opencode_state", "setup_opencode_state",
+                         "_setup_opencode_state"):
+                if hasattr(vibe_setup, attr):
+                    stack.enter_context(mock.patch.object(
+                        vibe_setup, attr, return_value=opencode_state))
+            yield
+
+    def _real_opencode_probes(self):
+        """Injizierte Probes für alle Pflichtschritte außer ``opencode``.
+
+        Fehlt ``opencode`` im Dict, nutzt ``state``/``update`` den echten
+        ``_opencode_probe`` — genau der Pfad, der hier geprüft werden soll.
+        """
+        probes = _probes(
+            systemcheck=_probe("done", code="systemcheck_ok"),
+            vibe_agent=_probe("done", code="vibe_agent_ready"),
+            security=_probe("done", code="security_ok"),
+            workspace=_probe("done", code="workspace_ok"),
+        )
+        probes.pop("opencode", None)
+        return probes
+
+    def test_opencode_probe_requires_connected_access_for_done(self):
+        cases = (
+            (
+                "ready_without_access",
+                self._harness("ready", self.VERSION),
+                self._access("D", False),
+                "open",
+                "opencode_access_missing",
+                self.VERSION,
+            ),
+            (
+                "ready_with_connected_provider",
+                self._harness("ready", self.VERSION),
+                self._access("F", True, providers=("opencode",)),
+                "done",
+                "opencode_ready",
+                self.VERSION,
+            ),
+            (
+                "ready_with_keyless_free_model",
+                self._harness("ready", self.VERSION),
+                self._access("F", True, keyless=True),
+                "done",
+                "opencode_ready",
+                self.VERSION,
+            ),
+            (
+                "unknown_version_without_access",
+                self._harness("unknown"),
+                self._access("D", False),
+                "open",
+                "opencode_access_missing",
+                None,
+            ),
+            (
+                # Real meldet ``vibe_setup_opencode.state`` bei unbekannter
+                # Version B, auch wenn ein Anbieter verbunden ist; für den
+                # Schritt zählt der verbundene Zugang (``access.connected``),
+                # nicht allein der Buchstabe F.
+                "unknown_version_with_connected_access",
+                self._harness("unknown"),
+                self._access("B", True, providers=("opencode",)),
+                "done",
+                "opencode_unknown_version",
+                None,
+            ),
+            (
+                "missing_opencode",
+                self._harness("missing"),
+                self._access("A", False),
+                "waiting",
+                "opencode_missing",
+                None,
+            ),
+        )
+        for label, harness, access, state, code, version in cases:
+            with self.subTest(case=label):
+                with self._patched_opencode_probe(harness, access):
+                    probe = vibe_setup._opencode_probe(self.paths)
+
+                self.assertEqual(state, probe["state"], probe)
+                self.assertEqual(code, probe["code"], probe)
+                if version is None:
+                    self.assertFalse(probe["params"].get("version"), probe)
+                else:
+                    self.assertEqual(version, probe["params"].get("version"),
+                                     probe)
+
+    def test_installed_without_access_stays_open_but_version_is_kept(self):
+        harness = self._harness("ready", self.VERSION)
+        access = self._access("D", False)
+        probes = self._real_opencode_probes()
+
+        with self._patched_opencode_probe(harness, access):
+            result = vibe_setup.state(paths=self.paths, probes=probes)
+            entry = _step(result, "opencode")
+            self.assertEqual("open", entry["state"], entry)
+            self.assertEqual("opencode_access_missing", entry["code"], entry)
+            self.assertEqual(self.VERSION, entry["params"].get("version"),
+                             entry)
+            self.assertEqual(self.VERSION, result["opencode_version"], result)
+            # Die vier übrigen Pflichtschritte sind erledigt; ``opencode``
+            # und ``finish`` bleiben offen und zählen nicht als erledigt.
+            self.assertEqual(4, result["done"], result)
+            finish = _step(result, "finish")
+            self.assertEqual("open", finish["state"], finish)
+            self.assertEqual("finish_open", finish["code"], finish)
+
+            vibe_setup.update("sync", paths=self.paths, probes=probes)
+
+        stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertEqual(self.VERSION, stored.get("opencode_version"), stored)
+        # Nur ``done``/``skipped`` werden gespeichert; der offene
+        # OpenCode-Schritt darf dort nicht als erledigt auftauchen.
+        self.assertNotIn("opencode", stored.get("steps") or {}, stored)
+
+        with self._patched_opencode_probe(harness, access):
+            fresh = vibe_setup.state(paths=self.paths, probes=probes)
+        self.assertEqual("open", _step(fresh, "opencode")["state"], fresh)
+        self.assertEqual(self.VERSION, fresh["opencode_version"], fresh)
+
+    def test_installed_with_connected_access_is_done_and_version_stored(self):
+        harness = self._harness("ready", self.VERSION)
+        access = self._access("F", True, providers=("opencode",))
+        probes = self._real_opencode_probes()
+
+        with self._patched_opencode_probe(harness, access):
+            result = vibe_setup.state(paths=self.paths, probes=probes)
+            entry = _step(result, "opencode")
+            self.assertEqual("done", entry["state"], entry)
+            self.assertEqual("opencode_ready", entry["code"], entry)
+            self.assertEqual(self.VERSION, entry["params"].get("version"),
+                             entry)
+            self.assertEqual(self.VERSION, result["opencode_version"], result)
+            self.assertEqual(6, result["done"], result)
+            self.assertEqual("done", _step(result, "finish")["state"], result)
+
+            vibe_setup.update("sync", paths=self.paths, probes=probes)
+
+        stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertEqual(self.VERSION, stored.get("opencode_version"), stored)
+        self.assertEqual(
+            "done", stored["steps"]["opencode"]["state"], stored)
 
 
 class FinishStepTest(SetupFixture):

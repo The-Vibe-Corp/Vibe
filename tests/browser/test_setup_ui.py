@@ -970,10 +970,12 @@ class SetupUIBase(unittest.TestCase):
         """Vorbedingung: Placeholder für ``opencode`` ohne echte Installation.
 
         Aktion: Assistent öffnen, dann Attrappen-Marker setzen und neu öffnen.
-        Erwartung: ohne opencode bleibt Schritt 2 offen; mit Version im PATH
-        ist Schritt 2 ``done`` und die Version gespeichert/angezeigt. Ohne
-        Zugang und Modell bleibt der OpenCode-Zustand D. Der Assistent bietet
-        dabei keinen Run-Start mehr an (GH-340).
+        Erwartung (GH-492): ohne opencode bleibt Schritt 2 offen; mit Version
+        im PATH, aber ohne verbundenen Zugang bleibt Schritt 2 offen mit dem
+        Code ``opencode_access_missing`` — nicht ``done``. Die erkannte
+        Version wird trotzdem im API-Zustand gemeldet, in ``setup.json``
+        gespeichert und im Schritt angezeigt; der OpenCode-Zustand bleibt D
+        und der Assistent bietet keinen Run-Start an (GH-340).
         """
         self.open_setup()
         self.select_step("opencode")
@@ -982,13 +984,24 @@ class SetupUIBase(unittest.TestCase):
             "done", step_state(self.get_setup(), "opencode"),
             "Schritt 2 war ohne opencode bereits erledigt")
 
+        def opencode_step(payload):
+            for step in payload.get("steps") or []:
+                if step.get("id") == "opencode":
+                    return step
+            return {}
+
         self.ready_marker.write_text("ready", encoding="utf-8")
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
             state="visible", timeout=25000)
         self.wait_server(
-            lambda data: step_state(data, "opencode") == "done",
-            timeout=15, message="Schritt 2 wurde nicht als erledigt erkannt")
+            lambda data: opencode_step(data).get("state") == "open"
+            and opencode_step(data).get("code") == "opencode_access_missing"
+            and (opencode_step(data).get("params") or {}).get("version")
+            == FAKE_VERSION,
+            timeout=15,
+            message="Schritt 2 wurde nach der Installation ohne Zugang "
+                    "nicht als offen (opencode_access_missing) erkannt")
         self.assert_no_setup_run_controls()
         status, opencode_body = self.request(
             "GET", "/api/setup/opencode", token=self.token)
@@ -998,15 +1011,33 @@ class SetupUIBase(unittest.TestCase):
         status, data = self.request("GET", "/api/setup", token=self.token)
         self.assertEqual(200, status)
         data = json.loads(data or "{}")
-        self.assertEqual("done", step_state(data, "opencode"),
-                         "Schritt 2 wurde nicht als erledigt erkannt")
+        entry = opencode_step(data)
+        self.assertEqual("open", entry.get("state"),
+                         "Schritt 2 darf ohne verbundenen Zugang nicht "
+                         "erledigt sein: " + repr(entry))
+        self.assertEqual("opencode_access_missing", entry.get("code"), entry)
+        self.assertEqual(FAKE_VERSION,
+                         (entry.get("params") or {}).get("version"), entry)
         self.assertEqual(FAKE_VERSION, data.get("opencode_version"),
                          "Die erkannte Version fehlt im API-Zustand")
+        # Fortschrittszähler und Navigation dürfen den offenen Schritt
+        # nicht als erledigt zählen.
+        done_steps = [
+            step for step in data.get("steps") or []
+            if step.get("state") == "done"
+        ]
+        self.assertEqual(len(done_steps), data.get("done"),
+                         "Der Zähler zählt nicht die erledigten Schritte")
+        self.assertNotIn("opencode", [step.get("id") for step in done_steps])
         saved = json.loads((self.data_dir / "setup.json").read_text(
             encoding="utf-8"))
         self.assertEqual(FAKE_VERSION, saved.get("opencode_version"),
                          "Die Version wurde nicht in setup.json gespeichert")
         self.select_step("opencode")
+        tab = self.page.locator("[role='tab'][data-nv-step='opencode']")
+        self.assertEqual(
+            "open", tab.get_attribute("data-state"),
+            "Die Navigation markiert Schritt 2 ohne Zugang als erledigt")
         self.assertIn(
             FAKE_VERSION,
             self.page.locator("[role='tabpanel'][data-nv-setup-panel]").inner_text(),
@@ -4797,11 +4828,14 @@ class FinishMissingListUITest(SetupUIBase):
 
     def setUp(self):
         super().setUp()
-        # Explizite Vorbedingung: OpenCode ist installiert ("done") und
-        # gehört nicht in die Fehlstellenliste. Lesende Fake-npm-Aufrufe
-        # erzeugen den Marker nicht mehr (nur "install"), daher hier
-        # selbst anlegen statt ihn implizit entstehen zu lassen.
+        # Explizite Vorbedingung: OpenCode ist installiert und ein Anbieter
+        # ist verbunden, sodass der Schritt ("done") nicht in die
+        # Fehlstellenliste gehört (GH-492). Lesende Fake-npm-Aufrufe
+        # erzeugen die Marker nicht mehr (nur "install"), daher hier
+        # selbst anlegen statt sie implizit entstehen zu lassen. Der Fall
+        # ohne verbundenen Zugang entfernt den Auth-Marker wieder.
         self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
 
     def finish_panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
@@ -5004,6 +5038,139 @@ class FinishMissingListUITest(SetupUIBase):
                     "Schrittname und Beschreibung sind in " + language
                     + " ohne Trennzeichen verkettet: " + repr(text))
                 self.assert_no_page_errors()
+
+    def test_finish_lists_opencode_without_access_until_provider_connected(self):
+        """GH-492: Installiert, aber kein Zugang verbunden.
+
+        Vorbedingung: OpenCode-Attrappe bereit, kein Auth-Marker (Zustand D),
+        kein Vibe-Agent angelegt.
+        Aktion: Abschlussschritt in DE und EN öffnen; danach den Auth-Marker
+        setzen (verbundener Anbieter) und erneut öffnen.
+        Erwartung: Solange kein Zugang verbunden ist, steht ``opencode``
+        offen mit Code ``opencode_access_missing``; die Fehlstellenliste
+        ``[data-nv-finish-missing]`` nennt sowohl ``opencode`` mit der
+        Meldung zum fehlenden Provider-Zugang (DE wie EN sichtbar) als auch
+        ``vibe_agent``. Navigation und Fortschrittszähler zählen OpenCode
+        nicht als erledigt. Mit verbundenem Anbieter ist der Schritt
+        ``done`` und fehlt nicht mehr in der Liste, der Vibe-Agent bleibt
+        darin. Fehlerfall: OpenCode grün/erledigt ohne Zugang (der Befund)
+        oder die Zeile wird nur in einer Sprache gezeigt.
+        """
+        self.auth_marker.unlink(missing_ok=True)
+        self.store_file.unlink(missing_ok=True)
+
+        def opencode_step(payload):
+            for step in payload.get("steps") or []:
+                if step.get("id") == "opencode":
+                    return step
+            return {}
+
+        cases = (
+            ("de", "Noch kein Vibe-Agent eingerichtet.",
+             r"(?i)anbieter|zugang|provider",
+             r"(?i)nicht verbunden|kein[^.]*?(verbunden|anbieter|zugang|provider)"
+             r"|noch nicht|fehlt|nicht eingerichtet"),
+            ("en", "No vibe agent is set up yet.",
+             r"(?i)provider|access",
+             r"(?i)not connected|no [^.]*connected|missing|not yet"
+             r"|no (provider|access)"),
+        )
+        for language, vibe_message, provider_re, missing_re in cases:
+            with self.subTest(language=language):
+                self.open_finish(language)
+                self.wait_server(
+                    lambda data: opencode_step(data).get("state") == "open"
+                    and opencode_step(data).get("code")
+                    == "opencode_access_missing"
+                    and step_state(data, "vibe_agent") == "open"
+                    and step_state(data, "finish") == "open",
+                    timeout=20,
+                    message="OpenCode steht ohne Zugang nicht offen "
+                            "mit opencode_access_missing")
+                payload = self.get_setup()
+                self.assertEqual(
+                    FAKE_VERSION, payload.get("opencode_version"), payload)
+
+                missing_list = self.page.locator("[data-nv-finish-missing]")
+                missing_list.wait_for(state="visible", timeout=20000)
+                row = self.page.locator(
+                    "[data-nv-finish-missing-step='opencode']")
+                row.wait_for(state="visible", timeout=20000)
+                self.wait_until(
+                    lambda: bool(re.search(
+                        provider_re, row.inner_text() or "")),
+                    timeout=15,
+                    message="Die OpenCode-Zeile nennt in " + language
+                            + " keinen Provider/Zugang: "
+                            + repr(row.inner_text() or ""))
+                row_text = row.inner_text() or ""
+                label = self.STEP_NAMES[language]["opencode"]
+                self.assertIn(
+                    label + ": ", row_text,
+                    "Die OpenCode-Zeile ist in " + language
+                    + " nicht mit Doppelpunkt getrennt: " + repr(row_text))
+                self.assertRegex(
+                    row_text, missing_re,
+                    "Die OpenCode-Zeile nennt in " + language
+                    + " keinen fehlenden Zugang: " + repr(row_text))
+
+                vibe_row = self.page.locator(
+                    "[data-nv-finish-missing-step='vibe_agent']")
+                vibe_row.wait_for(state="visible", timeout=20000)
+                vibe_text = vibe_row.inner_text() or ""
+                self.assertIn(
+                    self.STEP_NAMES[language]["vibe_agent"] + ": "
+                    + vibe_message,
+                    vibe_text,
+                    "Die Vibe-Agent-Zeile fehlt oder ist falsch: "
+                    + repr(vibe_text))
+
+                tab = self.page.locator(
+                    "[role='tab'][data-nv-step='opencode']")
+                self.assertEqual(
+                    "open", tab.get_attribute("data-state"),
+                    "Die Navigation zeigt OpenCode ohne Zugang als erledigt")
+                done_count = payload.get("done")
+                progress = self.page.locator("[data-nv-setup-progress]")
+                # Ziel-Anzeige des Zählers: „n von 6" bzw. „n of 6" –
+                # beide Zahlen müssen unmittelbar beieinander stehen.
+                self.wait_until(
+                    lambda: re.search(
+                        r"\b%s\b (?:von|of) 6\b" % re.escape(
+                            str(done_count)),
+                        progress.inner_text() or "") is not None,
+                    timeout=15,
+                    message="Der Fortschrittszähler zeigt nicht den "
+                            "Serverstand (%r): %r"
+                            % (done_count, progress.inner_text() or ""))
+                self.assert_no_page_errors()
+
+        # Verbundener Anbieter: OpenCode wird erledigt und verlässt die
+        # Fehlstellenliste; der Vibe-Agent bleibt als fehlend stehen.
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.wait_server(
+            lambda data: step_state(data, "opencode") == "done"
+            and opencode_step(data).get("code") == "opencode_ready",
+            timeout=20,
+            message="OpenCode wurde mit verbundenem Anbieter nicht "
+                    "als erledigt erkannt")
+        self.open_finish("en")
+        opencode_row = self.page.locator(
+            "[data-nv-finish-missing-step='opencode']")
+        self.wait_until(
+            lambda: opencode_row.count() == 0
+            or not opencode_row.first.is_visible(),
+            timeout=15,
+            message="OpenCode bleibt mit verbundenem Anbieter in der "
+                    "Fehlstellenliste")
+        vibe_row = self.page.locator(
+            "[data-nv-finish-missing-step='vibe_agent']")
+        vibe_row.wait_for(state="visible", timeout=20000)
+        tab = self.page.locator("[role='tab'][data-nv-step='opencode']")
+        self.assertEqual(
+            "done", tab.get_attribute("data-state"),
+            "Die Navigation zeigt OpenCode mit Zugang nicht als erledigt")
+        self.assert_no_page_errors()
 
 
 if __name__ == "__main__":

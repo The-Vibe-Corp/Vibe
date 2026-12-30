@@ -70,6 +70,22 @@ without a static sidebar.
   den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.* (`GH-408`).
   Keyless OpenCode free models count as usable and are offered here like models
   of a connected provider (`GH-490`).
+- The OpenCode step is `done` only when OpenCode is installed **and** usable
+  access is connected. Installation alone (a ready or unknown-version harness
+  probe while the lightweight access check reports no connected provider and
+  no usable keyless free model, e.g. OpenCode state D) keeps the step `open`
+  with code `opencode_access_missing` and the detected version in `params`;
+  `opencode_version` is still reported and stored while the access is missing
+  (`GH-492`). `vibe_setup_opencode.access_connected()` mirrors the state's
+  access semantics: a connected provider after the `GH-373` gate suffices
+  without reading the model list; otherwise only a usable keyless free model
+  with a usable CLI counts. Production calls cache the result per state
+  directory for `ACCESS_CACHE_TTL` (2 seconds) so setup polling stays cheap;
+  POST actions in the OpenCode step invalidate it immediately, and external
+  changes (for example `opencode auth login`) appear after the TTL. While
+  access is missing the Finish step lists both the OpenCode step (with the
+  missing-provider message in German or English) and the Vibe-agent step, and
+  the progress counter counts neither as done (`GH-492`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
@@ -240,7 +256,8 @@ without a static sidebar.
   and a *Schritt öffnen* button that jumps directly to that step (`GH-408`).
   Step name and message are separated by `: ` in both languages, for example
   `Vibe-Agent: Noch kein Vibe-Agent eingerichtet.` / `Vibe agent: No vibe agent
-  is set up yet.` (`GH-462`).
+  is set up yet.` (`GH-462`). An installed OpenCode without connected access
+  is listed as well with code `opencode_access_missing` (`GH-492`).
   Four option buttons start
   guided, DOM-only tutorials on the target routes: *First project* (`#/home`),
   *First work package* (the project's work view, available only when a

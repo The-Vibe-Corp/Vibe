@@ -304,12 +304,31 @@ def _systemcheck_probe(_paths):
     }
 
 
+def _opencode_access_connected(paths):
+    """Ob OpenCode einen nutzbaren Zugang meldet (GH-492)."""
+    from vibe import vibe_setup_opencode  # noqa: PLC0415 - Zyklus vermeiden
+
+    try:
+        connected = vibe_setup_opencode.access_connected(paths)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return False
+    return connected is True
+
+
 def _opencode_probe(paths):
     result = vibe_harness.probe("opencode", state_dir=paths.state)
     status = result.get("status")
     message = str(result.get("message") or "")
     if status == "ready":
         version = str(result.get("version") or "")
+        if not _opencode_access_connected(paths):
+            return {
+                "state": "open",
+                "code": "opencode_access_missing",
+                "params": {"version": version} if version else {},
+                "message": "OpenCode ist installiert, aber noch kein Modellanbieter verbunden.",
+                "hint": "Verbinde im OpenCode-Schritt einen Anbieter oder wähle ein nutzbares Free-Modell.",
+            }
         return {
             "state": "done",
             "code": "opencode_ready",
@@ -318,6 +337,14 @@ def _opencode_probe(paths):
             "hint": "",
         }
     if status == "unknown":
+        if not _opencode_access_connected(paths):
+            return {
+                "state": "open",
+                "code": "opencode_access_missing",
+                "params": {},
+                "message": "OpenCode ist installiert, aber noch kein Modellanbieter verbunden.",
+                "hint": "Verbinde im OpenCode-Schritt einen Anbieter oder wähle ein nutzbares Free-Modell.",
+            }
         return {
             "state": "done",
             "code": "opencode_unknown_version",
@@ -578,10 +605,8 @@ def _collect_detection(paths, probes=None):
 
 
 def _detected_version(detection):
-    """Erkannte OpenCode-Version, sofern der Schritt erledigt ist."""
+    """Erkannte OpenCode-Version, auch solange der Zugang noch fehlt."""
     entry = detection["opencode"]
-    if entry["state"] != "done":
-        return None
     version = entry["params"].get("version")
     return version if isinstance(version, str) and version else None
 
