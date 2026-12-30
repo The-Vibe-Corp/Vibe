@@ -221,6 +221,7 @@ Living documentation: [GitHub integration](current/github.md)
 - [GH-47.md](GH-47.md) — unified bidirectional GitHub issue sync
 - [GH-128.md](GH-128.md) — issue sync action in the project header above the Work board
 - [GH-186.md](GH-186.md) — narrow the eight broad exception handlers in the GitHub module
+- [GH-480.md](GH-480.md) — optional token for private GitHub checkouts during initial project setup
 
 ### Costs, environment, and diagnostics
 

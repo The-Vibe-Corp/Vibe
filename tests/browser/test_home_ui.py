@@ -614,6 +614,79 @@ class AP22HomeTest(unittest.TestCase):
             message="Die ungültige Clone-URL erzeugte keinen sichtbaren Fehler")
         self.assert_no_page_errors()
 
+    def test_clone_card_offers_optional_token_and_sends_it_in_the_request(self):
+        """Vorbedingung: frisches Profil, Feature ``github`` an.
+
+        Aktion: Clone-Karte mit ungültiger URL und eingegebenem Token absenden,
+        danach ohne Token erneut absenden.
+        Erwartung: Die Karte hat ein optionales Passwortfeld
+        ``input[data-nv-field="token"]``; bei nichtleerem Token steht es im
+        POST-Body an ``/api/clone``, ohne Token nicht; weder Antwort noch
+        sichtbarer Fehler enthalten den Tokeninhalt.
+        """
+        secret = "t-browser-4711"
+        self.boot()
+        self.page.locator("nav[data-nv-navs] [data-nv-nav='settings']").click()
+        self.page.locator(
+            "main#nv-main[data-nv-view='settings']").wait_for(
+                state="visible", timeout=20000)
+        toggle = self.page.locator("input[data-nv-feature='github']")
+        toggle.wait_for(state="visible", timeout=15000)
+        toggle.check()
+        self.page.locator("nav[data-nv-navs] [data-nv-nav='home']").click()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+
+        clone = self.page.locator("[data-nv-clone]")
+        clone.wait_for(state="visible", timeout=20000)
+        token_input = clone.locator("input[data-nv-field='token']")
+        self.assertEqual(
+            1, token_input.count(),
+            "Der Clone-Karte fehlt das optionale Token-Feld")
+        self.assertEqual(
+            "password", token_input.get_attribute("type"),
+            "Das Token-Feld muss als Passwortfeld ausgebildet sein")
+        self.assertIsNone(
+            token_input.get_attribute("required"),
+            "Das Token-Feld muss optional sein")
+
+        posts = []
+
+        def on_clone(request):
+            if request.method == "POST" and request.url.split("?")[0].endswith(
+                    "/api/clone"):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    posts.append({})
+
+        self.page.on("request", on_clone)
+        clone.locator("input[data-nv-field='url']").fill("kein-gueltiges-remote-token")
+        token_input.fill(secret)
+        clone.locator("[data-nv-action='clone']").click()
+        self.wait_until(
+            lambda: bool(posts), timeout=25,
+            message="Kein POST /api/clone mit Token wurde gesendet")
+        self.assertEqual(secret, posts[-1].get("token"), repr(posts))
+        self.wait_until(
+            lambda: self.visible_error_text() != "", timeout=25,
+            message="Die ungültige Clone-URL erzeugte keinen sichtbaren Fehler")
+        self.assertNotIn(secret, self.visible_error_text(),
+                         "Der Tokeninhalt darf nie im Fehlertext erscheinen")
+
+        button = clone.locator("[data-nv-action='clone']")
+        self.wait_until(
+            lambda: not button.is_disabled(), timeout=25,
+            message="Der Clone-Knopf bleibt nach der Fehlerantwort gesperrt")
+        token_input.fill("")
+        button.click()
+        self.wait_until(
+            lambda: len(posts) >= 2, timeout=25,
+            message="Kein zweiter POST /api/clone ohne Token wurde gesendet")
+        self.assertFalse(posts[-1].get("token"),
+                         "Ohne Eingabe darf kein Token gesendet werden: " + repr(posts))
+        self.assert_no_page_errors()
+
     def test_roots_card_and_garbage_path_error(self):
         """Vorbedingung: frisches Profil. Aktion: ungültigen Ordner hinzufügen.
 

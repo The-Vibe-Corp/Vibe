@@ -1,6 +1,28 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-480",
+   "dateien": [
+    "src/vibe/vibe_github.py",
+    "src/vibe/vibe_git.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-home.js",
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-en-1.js",
+    "tests/unit/test_project_management.py",
+    "tests/unit/test_web_routes.py",
+    "tests/browser/test_home_ui.py",
+    "docs/features/current/github.md",
+    "docs/features/GH-480.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-480-review-1.md",
+    "docs/reviews/GH-480-review-2.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-480 (privater GitHub-Checkout mit optionalem Token): vibe_github ergaenzt clean_token/mask_token und einen optionalen token-Parameter in clone, der den Token ueber die bestehende URL-gescopte Credential-Umgebung an Git gibt und Meldungen davon bereinigt. vibe_git.checkout_from_github nimmt token optional an, lehnt Steuerzeichen und Tokens fuer Nicht-GitHub-Remotes vor jedem Clone ab, speichert den Token nach erfolgreichem Clone verschluesselt als Projekt-Token fuer Folge-Git-Aufrufe und raeumt Zielordner samt Projekt-Token bei Clone-/Uebernahme-/Speicherfehlern auf. vibe_web /api/clone reicht token weiter und bereinigt Antworten; die Nova-Clone-Karte hat ein optionales Passwortfeld (data-nv-field=token), das nur bei Eingabe mitgesendet wird, inklusive i18n-Eintraegen. Tests decken Token-Checkout, Ablehnung, Fehlerbereinigung, Web-Weitergabe und Browserfeld ab; lebende Doku github.md sowie GH-480 und README aktualisiert; Manifestgroessen und SHA-256 erneuert. Reviewberichte GH-480-review-1 (CHANGES REQUIRED, Uebernahme-Fehlerbereinigung) und GH-480-review-2 (PASS) ergaenzt; Nachfix faengt bei der Projektuebernahme auch ValueError ab und raeumt Zielordner samt Projekt-Token auf."
+  },
+  {
    "arbeitspaket": "GH-479",
    "dateien": [
     "src/vibe/vibe_cli.py",
@@ -4475,9 +4497,9 @@
    "sha256": "6ee66af83bdd425e9ccef841e1342d9ad2a62d7201441bbbae917a80c6b27b07"
   },
   {
-   "bytes": 34619,
+   "bytes": 34727,
    "path": "bin/web/i18n-de-1.js",
-   "sha256": "672d3de734a4463124ff972733c911a02c0f59a5553c7a61f16de1f696896fdb"
+   "sha256": "76e233c3e83cd17098ebf332dd11c0e642d6cad2c6861d6260856f499e64a879"
   },
   {
    "bytes": 47943,
@@ -4485,9 +4507,9 @@
    "sha256": "cdf9a7434ea83972d0588d39dd9ca23a01272a1abd65ad07a6afa20147fc9a2c"
   },
   {
-   "bytes": 36598,
+   "bytes": 36705,
    "path": "bin/web/i18n-en-1.js",
-   "sha256": "aaa9cda50419e7203cfa7adf13912b9f4d6f02f6ca677a43e61af592f97c4393"
+   "sha256": "75053446f75b98aa6a35c1f46fdf7e0bddbd53e0ad63af2a515d401920cf44da"
   },
   {
    "bytes": 41229,
@@ -4560,9 +4582,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 22541,
+   "bytes": 23084,
    "path": "bin/web/nova-home.js",
-   "sha256": "cacd6287050816e19842d086b53a7e0388fb80c29bee6c0ce7f1c2e25c7e58de"
+   "sha256": "686ce5a6100d4e03c4b8f309cbd8b983112317a401997c69a4049484df91cb51"
   },
   {
    "bytes": 10123,
@@ -4815,14 +4837,14 @@
    "sha256": "62a42ee8653b2fdbae092e64511cdc38d2095087614119de876b0cb6b7170808"
   },
   {
-   "bytes": 12136,
+   "bytes": 13803,
    "path": "src/vibe/vibe_git.py",
-   "sha256": "deb123d29ddeef28ccddd85e2175246fbfeaf4d1c4868c26ab417dce93adcb4a"
+   "sha256": "e918d540e90f67c13764d75020d4bc011887c5066037e00b952e76dc7e09cfbe"
   },
   {
-   "bytes": 88384,
+   "bytes": 89933,
    "path": "src/vibe/vibe_github.py",
-   "sha256": "0430876a25c62595983556496def77e69693fd1404721656f4cf69f7b1b21c10"
+   "sha256": "f8a5d59f56357c766ed798b603a3b389f74d1feca7552faa30d4ef4c38da0a8c"
   },
   {
    "bytes": 32945,
@@ -5000,9 +5022,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 219132,
+   "bytes": 219482,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "0798d2361cf5628cacf083ce23524c31ebc57acc3be9b09caf2352d0980bd662"
+   "sha256": "5a8270371db96b371631807752f97d6baa7cc14bfba7d94bfc63665fc9821cca"
   },
   {
    "bytes": 359,

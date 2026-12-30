@@ -270,6 +270,33 @@ def _decrypt_token(master, payload):
     return None
 
 
+def clean_token(token):
+    """Prüft einen optionalen Token und normalisiert ihn; leer = kein Token.
+
+    Steuerzeichen werden vor jedem weiteren Schritt mit einer Meldung ohne
+    Tokeninhalt abgelehnt. Ohne Angabe (``None``/leer/nur Leerzeichen) bleibt
+    das bisherige Verhalten ohne Token erhalten."""
+    if token is None:
+        return None
+    value = str(token)
+    if "\x00" in value or any(ord(c) < 32 for c in value):
+        raise ValueError("Token enthält unerlaubte Steuerzeichen")
+    value = value.strip()
+    return value or None
+
+
+def mask_token(text, token):
+    """Entfernt den Tokeninhalt aus einer Meldung (auch mit Rand-Leerzeichen)."""
+    result = str(text or "")
+    value = str(token or "")
+    if value and value in result:
+        result = result.replace(value, "***")
+    stripped = value.strip()
+    if stripped and stripped != value and stripped in result:
+        result = result.replace(stripped, "***")
+    return result
+
+
 def save_project_token(project_path, token):
     """Hinterlegt einen GitHub-Token verschlüsselt für genau dieses Projekt.
 
@@ -1787,7 +1814,7 @@ def ensure_mergeable(project_path_config, worktree, base=""):
         return False, mask_embedded_credentials("Mergeability nicht prüfbar: " + str(error)), result
 
 
-def clone(url, target_dir, timeout=TIMEOUT_GIT, branch=None):
+def clone(url, target_dir, timeout=TIMEOUT_GIT, branch=None, token=None):
     """Checkt ein Repository nach target_dir aus (git clone, Argumentliste).
 
     Mit ``branch`` wird genau dieser Branch ausgecheckt (``git clone
@@ -1796,30 +1823,48 @@ def clone(url, target_dir, timeout=TIMEOUT_GIT, branch=None):
     Die URL wird als ein einziges Argument übergeben: Eine Shell gibt es
     nicht, versteckte Befehle in der Adresse werden nicht ausgeführt. Ohne
     Terminal-Prompt und mit dem bisherigen Credential-Umfeld (AP6); der
-    Tokeninhalt bleibt in der Prozessumgebung. Scheitert das Klonen, wird
-    ein vom Aufruf neu erzeugtes Zielverzeichnis vollständig entfernt, damit
-    kein halbes Projekt zurückbleibt; ein vorher vorhandener Ordner wird
-    niemals angetastet (der Aufrufer hat ihn zuvor abgelehnt).
+    Tokeninhalt bleibt in der Prozessumgebung. Mit ``token`` wird ein
+    ausdrücklich übergebener Token für den Clone verwendet (gleiche
+    URL-gescopte Credential-Konfiguration, nie in argv). Scheitert das
+    Klonen, wird ein vom Aufruf neu erzeugtes Zielverzeichnis vollständig
+    entfernt, damit kein halbes Projekt zurückbleibt; ein vorher vorhandener
+    Ordner wird niemals angetastet (der Aufrufer hat ihn zuvor abgelehnt).
     """
+    supplied = clean_token(token)
     target = os.fspath(target_dir)
     if not target or target in (".", ".."):
         raise ValueError("Zielordner fehlt")
     existed = os.path.lexists(target)
     extra = ["--branch", branch_name(branch)] if branch else []
-    rc, out = git(
-        os.path.dirname(target) or ".",
-        "clone",
-        "--quiet",
-        *extra,
-        str(url),
-        target,
-        timeout=timeout,
-    )
+    if supplied:
+        rc, out = git(
+            os.path.dirname(target) or ".",
+            "clone",
+            "--quiet",
+            *extra,
+            str(url),
+            target,
+            timeout=timeout,
+            token=supplied,
+        )
+    else:
+        rc, out = git(
+            os.path.dirname(target) or ".",
+            "clone",
+            "--quiet",
+            *extra,
+            str(url),
+            target,
+            timeout=timeout,
+        )
     if rc != 0 and not existed:
         shutil.rmtree(target, ignore_errors=True)
     # Fehlermeldungen von git können die Remote-Adresse samt eingebetteter
     # Zugangsdaten wiederholen; Meldungen verlassen das Modul nur maskiert.
-    return rc, mask_embedded_credentials(_auth_guidance(out))
+    message = mask_embedded_credentials(_auth_guidance(out))
+    if supplied:
+        message = mask_token(message, supplied)
+    return rc, message
 
 
 def check_api(url):

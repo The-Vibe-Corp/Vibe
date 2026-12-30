@@ -160,11 +160,14 @@ def _init_git(p):
 TEST_AGENT_REL = os.path.join(".opencode", "agents", "test-agent.md")
 
 
-def checkout_from_github(url, name=None, branch=None):
+def checkout_from_github(url, name=None, branch=None, token=None):
     """Checkt ein Repository aus und richtet es als neues Projekt ein.
 
     Mit ``branch`` wird genau dieser Branch ausgecheckt (AP9); ohne Angabe
-    gilt der Standard-Branch des Remotes.
+    gilt der Standard-Branch des Remotes. Mit ``token`` wird ein privates
+    GitHub-Repository direkt mit diesem Token ausgecheckt und der Token
+    verschlüsselt als Projekt-Token gespeichert (nur für github.com-Adressen;
+    der Inhalt erscheint in keiner Meldung und keiner Datei im Projekt).
 
     Liefert (Name, Zusammenfassung). Fehler werden als ValueError mit
     verständlicher Meldung geworfen; ein fehlgeschlagener Aufruf hinterlässt
@@ -179,7 +182,12 @@ def checkout_from_github(url, name=None, branch=None):
     url = str(url or "").strip()
     if not url:
         raise ValueError("Remote-Adresse fehlt")
+    supplied = vibe_github.clean_token(token)
     slug = vibe_github.parse_remote_url(url)
+    if supplied and not slug:
+        raise ValueError(
+            "Ein GitHub-Token kann nur für GitHub-Adressen (github.com) verwendet werden"
+        )
     name = _checkout_name(url, name)
     target = os.path.join(default_workspace(), name)
     _pm.clear()
@@ -188,29 +196,54 @@ def checkout_from_github(url, name=None, branch=None):
     if name in project_map():
         raise ValueError("Projektname ist bereits vergeben: " + name)
     # AP9: Der optionale Branch wird nur weitergereicht, wenn er gesetzt ist;
-    # der AP8-Standardaufruf bleibt unverändert.
-    if branch:
+    # der AP8-Standardaufruf bleibt unverändert. Ein Token wird ebenfalls nur
+    # übergeben, wenn er angegeben wurde.
+    if branch and supplied:
+        rc, out = vibe_github.clone(url, target, branch=branch, token=supplied)
+    elif branch:
         rc, out = vibe_github.clone(url, target, branch=branch)
+    elif supplied:
+        rc, out = vibe_github.clone(url, target, token=supplied)
     else:
         rc, out = vibe_github.clone(url, target)
     if rc != 0:
         shutil.rmtree(target, ignore_errors=True)
+        if supplied:
+            # Defensiv: ein früherer Rest für denselben Zielpfad darf nach
+            # einem fehlgeschlagenen Checkout nicht liegen bleiben.
+            vibe_github.delete_project_token(target)
+            out = vibe_github.mask_token(out, supplied)
         raise ValueError("Auschecken fehlgeschlagen: " + (out or "unbekannter Fehler"))
     _pm.clear()
+    if supplied:
+        try:
+            vibe_github.save_project_token(target, supplied)
+        except (ValueError, OSError, vibe_storage.StorageError):
+            shutil.rmtree(target, ignore_errors=True)
+            vibe_github.delete_project_token(target)
+            _pm.clear()
+            raise
     try:
         notes = _adopt_checked_out_project(target, name)
         if slug:
             set_env_values(name, {"GITHUB_ENABLED": "1", "GITHUB_REPO": slug})
             vibe_github.set_head_default(target)
             notes.append("GitHub verknüpft: " + slug)
-    except (OSError, vibe_storage.StorageError) as error:
+    except (OSError, ValueError, vibe_storage.StorageError) as error:
         # Das Projekt ist angelegt, aber nicht vollständig übernommen; ohne
         # Aufräumen bliebe ein halbes Projekt zurück und ein erneuter Versuch
         # scheiterte am Zielordner. Nur der frisch erzeugte Ordner wird
-        # entfernt — bestehende Ordner wurden oben abgelehnt.
+        # entfernt — bestehende Ordner wurden oben abgelehnt. ValueError
+        # schließt die in _adopt_checked_out_project gekapselten
+        # Übernahmefehler (_adopt_project_env/_remap_project_agents) ein.
         shutil.rmtree(target, ignore_errors=True)
+        if supplied:
+            vibe_github.delete_project_token(target)
         _pm.clear()
-        raise ValueError("Übernahme fehlgeschlagen, Zielordner entfernt: " + str(error)) from None
+        message = "Übernahme fehlgeschlagen, Zielordner entfernt: " + str(error)
+        if supplied:
+            message = vibe_github.mask_token(message, supplied)
+        raise ValueError(message) from None
     return name, "; ".join(notes) if notes else "Projekt übernommen (keine Anpassungen nötig)"
 
 

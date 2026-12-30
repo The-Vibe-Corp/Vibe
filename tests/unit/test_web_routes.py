@@ -287,6 +287,33 @@ class ShellRoutingTest(DashboardFixture):
         self.assertEqual(404, status, body)
 
 
+class CloneApiTokenTest(DashboardFixture):
+    """/api/clone nimmt einen optionalen Token an, ohne ihn je zurückzugeben."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.start_server()
+
+    def test_clone_api_rejects_token_for_non_github_remote_without_leak(self):
+        secret = "t-web-clone-471"
+        name = "token-pruefziel"
+        url = "file://" + str(self.root / "nicht-da.git")
+
+        status, text, _headers = self.post(
+            "/api/clone",
+            {"url": url, "name": name, "token": secret},
+        )
+
+        self.assertGreaterEqual(status, 400, text)
+        data = json.loads(text)
+        self.assertFalse(data.get("ok"), text)
+        self.assertIn("github", str(data.get("message") or "").lower(), text)
+        self.assertNotIn(secret, text,
+                         "Die Antwort darf den Tokeninhalt nie enthalten")
+        self.assertFalse((self.root / name).exists(),
+                         "Ein abgelehnter Token-Aufruf darf keinen Ordner hinterlassen")
+
+
 class LimitsRemovalApiTest(DashboardFixture):
     """The removed run-behaviour setting has no API and ignores stale data."""
 

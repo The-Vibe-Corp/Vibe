@@ -33,6 +33,15 @@ are unchanged.
 - `vibe clone <url> [name] [--branch <branch>]` checks out the repository,
   adopts it with the local template defaults, and records a github.com
   repository as enabled with its owner/name (`AP8`).
+- Initial checkout in the Nova home view or `POST /api/clone` accepts an
+  optional GitHub token for private `github.com` repositories (`GH-480`). The
+  token is passed only through the process environment to the clone and
+  stored encrypted as the new project's token; follow-up Git calls resolve it
+  through the existing credential chain, where an environment
+  `GITHUB_TOKEN`/`GH_TOKEN` still takes precedence. The token is removed again
+  with the target folder if checkout or adoption fails. A token supplied
+  for a non-GitHub remote is rejected before any clone; the token never appears
+  in argv, project files, HTTP responses, or error messages.
 
 ## Tokens
 
