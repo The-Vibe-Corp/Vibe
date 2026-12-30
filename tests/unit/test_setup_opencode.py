@@ -49,6 +49,8 @@ FREE_MODEL = "opencode/free-test"
 PAID_MODEL = "opencode/paid-test"
 FOREIGN_MODEL = "openai/foreign-test"
 REMOVED_MODEL = "opencode/removed-test"
+KEYLESS_FREE_MODEL = "opencode/deepseek-v4.1-flash-free"
+FOREIGN_FREE_MODEL = "openai/foreign-free-test"
 
 # Abhängigkeitsnamen für die Schlüsselprüfung. Der Vertrag legt die Namen
 # nicht wörtlich fest; die Tests übergeben deshalb dieselbe Attrappe unter
@@ -839,6 +841,452 @@ class ModelStateTest(OpencodeFixture):
         self.assertTrue(row["reason"])
 
 
+class KeylessFreeModelTest(OpencodeFixture):
+    """Keylose Free-Modelle des OpenCode-Anbieters ohne Auth/Tresor.
+
+    Vertrag: Ein Modell mit Anbieter ``opencode``, Katalogpreis
+    ``kostenlos``, in der Live-Modellliste und nicht entfernt ist ohne
+    ``auth.json``/Tresor-Key nutzbar (``usable``, leerer ``reason``,
+    ``keyless``), sobald die CLI lesbar ist; ``provider_connected``
+    bleibt ehrlich falsch. Bezahlte OpenCode-Modelle und Free-Modelle
+    fremder Anbieter bleiben ohne Auth nicht nutzbar. Mit einem
+    keyless nutzbaren Free-Modell ist der Zugang verbunden (``state``
+    F, bei assumed-Probe C), sonst bleibt es bei D; Modellwahl und
+    Testanfrage akzeptieren das keyless Modell wie ein verbundenes.
+    """
+
+    def _keyless_deps(self, ids_info, selected=None):
+        ids = [model_id for model_id, _detail in ids_info]
+        info = {model_id: _detail for model_id, _detail in ids_info}
+        return {
+            "auth_list": lambda *a, **k: AuthResult([]),
+            "vault_entries": lambda *a, **k: [],
+            "vault_selected": lambda *a, **k: None,
+            "models_state": lambda *a, **k: _models_state(ids, info),
+            "selected_model": lambda *a, **k: selected,
+        }
+
+    def _mixed_info(self):
+        return [
+            (KEYLESS_FREE_MODEL, _detail(preis="frei")),
+            (PAID_MODEL, _detail(preis="bezahlt")),
+            (FOREIGN_FREE_MODEL, _detail(anbieter="openai", preis="frei")),
+        ]
+
+    def test_keyless_opencode_free_model_is_usable_without_auth_or_vault(self):
+        """Frisches Home: Probe bereit, Auth/Tresor leer, Live-Liste mit
+        keyless freiem, bezahltem und fremdem Free-Modell.
+
+        Erwartung: Nur das freie OpenCode-Modell ist nutzbar und als
+        keyless markiert, mit leerem Grund und ehrlich falschem
+        ``provider_connected``; das bezahlte und das fremde Free-Modell
+        bleiben ``provider_not_connected`` und nicht keyless.
+        Fehlerfall: Das freie Modell bleibt ohne Anbieter-Anmeldung
+        blockiert oder fremde/paid Modelle werden keyless.
+        """
+        result = self.state(**self._keyless_deps(self._mixed_info()))
+        rows = {row["id"]: row for row in result["models"]}
+
+        free = rows[KEYLESS_FREE_MODEL]
+        self.assertTrue(free["free"])
+        self.assertTrue(free["usable"])
+        self.assertEqual("", free["reason"])
+        self.assertTrue(free.get("keyless"))
+        self.assertFalse(free["provider_connected"])
+
+        paid = rows[PAID_MODEL]
+        self.assertFalse(paid["usable"])
+        self.assertEqual("provider_not_connected", paid["reason"])
+        self.assertFalse(paid.get("keyless"))
+
+        foreign = rows[FOREIGN_FREE_MODEL]
+        self.assertTrue(foreign["free"])
+        self.assertFalse(foreign["usable"])
+        self.assertEqual("provider_not_connected", foreign["reason"])
+        self.assertFalse(foreign.get("keyless"))
+
+    def test_access_is_connected_via_a_keyless_free_model(self):
+        """Ohne Auth/Tresor, aber mit keyless Free-Modell in der Live-Liste
+        zählt der Zugang als verbunden: Zustand F (bereit), obwohl kein
+        Modell gewählt ist und ``provider_connected`` falsch bleibt."""
+        result = self.state(**self._keyless_deps(self._mixed_info()))
+
+        self.assertEqual("F", result["state"])
+        self.assertEqual("ready", result["state_code"])
+        self.assertTrue(result["access"]["connected"])
+        self.assertTrue(result["access"].get("keyless"))
+        self.assertEqual("", result["model"]["selected"])
+
+    def test_assumed_probe_with_keyless_free_model_is_state_c(self):
+        """Wie oben, aber die Probe ist nur ``assumed``: Zustand C statt F,
+        Zugang trotzdem als keyless verbunden gemeldet."""
+        deps = self._keyless_deps(self._mixed_info())
+        deps["probe"] = lambda *a, **k: _probe(status="assumed", assumed=True)
+        result = self.state(**deps)
+
+        self.assertEqual("C", result["state"])
+        self.assertTrue(result["access"]["connected"])
+        self.assertTrue(result["access"].get("keyless"))
+
+    def test_without_auth_and_without_keyless_free_model_state_stays_d(self):
+        """Nur bezahlte/fremde Modelle und kein Auth/Tresor: Zustand D,
+        kein verbundener und kein keyless Zugang."""
+        info = [
+            (PAID_MODEL, _detail(preis="bezahlt")),
+            (FOREIGN_FREE_MODEL, _detail(anbieter="openai", preis="frei")),
+        ]
+        result = self.state(**self._keyless_deps(info))
+
+        self.assertEqual("D", result["state"])
+        self.assertEqual("access_missing", result["state_code"])
+        self.assertFalse(result["access"]["connected"])
+        self.assertFalse(result["access"].get("keyless"))
+
+    def test_removed_keyless_free_model_is_not_usable(self):
+        """Ein als entfernt markiertes Free-Modell wird trotz Katalogpreis
+        ``kostenlos`` nicht keyless nutzbar."""
+        info = [(KEYLESS_FREE_MODEL, _detail(preis="frei", status="entfernt"))]
+        result = self.state(**self._keyless_deps(info))
+        row = result["models"][0]
+
+        self.assertFalse(row["usable"])
+        self.assertEqual("model_removed", row["reason"])
+        self.assertFalse(row.get("keyless"))
+        self.assertEqual("D", result["state"])
+
+    def test_select_model_accepts_the_keyless_free_model(self):
+        """``select_model`` schreibt das keyless Free-Modell ohne Auth/Tresor
+        wie ein verbundenes Modell; ein bezahltes bleibt ohne Auth abgelehnt."""
+        write = Recorder(lambda model, names: list(names))
+        result = self.action(
+            "select_model", {"action": "select_model", "model": KEYLESS_FREE_MODEL},
+            apply_model=write, **self._keyless_deps(self._mixed_info()),
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(all(
+            KEYLESS_FREE_MODEL in str(call) for call in write.calls
+        ), "Es wurde ein anderes Modell geschrieben: " + repr(write.calls))
+        self.assertTrue(
+            {"coder", "tester", "reviewer"} <= set(result.get("updated") or []),
+            "Die Antwort meldet nicht alle Standardagenten: "
+            + repr(result.get("updated")),
+        )
+
+        rejected_write = Recorder([])
+        code = self.error_code(
+            "select_model", {"action": "select_model", "model": PAID_MODEL},
+            apply_model=rejected_write, **self._keyless_deps(self._mixed_info()),
+        )
+        self.assertEqual("model_not_usable", code)
+        self.assertEqual([], rejected_write.calls)
+
+    def test_test_request_runs_the_keyless_free_model_without_auth(self):
+        """``test_request`` mit Zustimmung führt den injizierten Runner für
+        das keyless Free-Modell aus – explizit über die Body-Angabe und über
+        die gespeicherte Auswahl; ohne Zustimmung bleibt der Guard zu."""
+        # Explizites Modell (Zeilen-Knopf der Oberfläche).
+        run = Recorder((0, "OK"))
+        result = self.action(
+            "test_request",
+            {"action": "test_request", "consent": True,
+             "model": KEYLESS_FREE_MODEL},
+            run_command=run, **self._keyless_deps(self._mixed_info()),
+        )
+        self.assertEqual("ok", result["result"])
+        self.assertEqual(1, len(run.calls))
+        argv = list(run.calls[0][0][0])
+        self.assertIn(KEYLESS_FREE_MODEL, argv)
+
+        # Gespeicherte Auswahl ohne Body-Modell.
+        run = Recorder((0, "OK"))
+        deps = self._keyless_deps(
+            self._mixed_info(),
+            selected=SelectedModel(KEYLESS_FREE_MODEL, "coder"),
+        )
+        result = self.action(
+            "test_request", {"action": "test_request", "consent": True},
+            run_command=run, **deps,
+        )
+        self.assertEqual("ok", result["result"])
+        self.assertEqual(1, len(run.calls))
+
+        # Ohne Zustimmung läuft kein Runner, auch nicht keyless.
+        run = Recorder((0, "OK"))
+        code = self.error_code(
+            "test_request",
+            {"action": "test_request", "model": KEYLESS_FREE_MODEL},
+            run_command=run, **self._keyless_deps(self._mixed_info()),
+        )
+        self.assertEqual("consent_required", code)
+        self.assertEqual([], run.calls)
+
+        # Ein bezahltes Modell bleibt ohne Auth ``not_connected``.
+        run = Recorder((0, "OK"))
+        code = self.error_code(
+            "test_request",
+            {"action": "test_request", "consent": True, "model": PAID_MODEL},
+            run_command=run, **self._keyless_deps(self._mixed_info()),
+        )
+        self.assertEqual("not_connected", code)
+        self.assertEqual([], run.calls)
+
+    def test_matching_non_ok_key_check_blocks_the_keyless_free_model_everywhere(self):
+        """GH-373-Gate: passender Nicht-``ok``-Datensatz sperrt das keyless
+        Free-Modell in Zustand, Modellwahl und Testanfrage gleichermaßen.
+
+        Vorbedingung: leere Anmeldeliste, ein gewählter echter Tresoreintrag
+        (zusätzlich als Tresor-Attrappen gespiegelt) und ein passender
+        Prüfdatensatz (``name``/``provider`` = ``opencode``) mit ``result``
+        in (``rejected``, ``pending``, ``unchecked``); die Live-Liste enthält
+        das keyless freie OpenCode-Modell.
+        Erwartung je Ergebnis: Zustand D, Zugang weder verbunden noch
+        keyless, die Free-Zeile ist nicht nutzbar (``provider_not_connected``,
+        nicht keyless); ``select_model`` wirft ``model_not_usable`` und
+        schreibt nichts, ``test_request`` (mit Zustimmung, explizites Modell)
+        wirft ``not_connected`` und ruft den Runner nicht auf.
+        Fehlerfall: ``select_model`` akzeptiert das Modell über eine
+        ungegatete keylose Liste, obwohl Zustand und Testanfrage es sperren.
+        """
+        self.select_real_entry()
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "masked": "sk-***"}
+
+        for result_value in ("rejected", "pending", "unchecked"):
+            with self.subTest(result=result_value):
+                reason = "auth_error" if result_value == "rejected" else ""
+                record = _check_record(result_value, reason=reason)
+                _write_check_file(self.paths, record)
+                deps = self._keyless_deps(self._mixed_info())
+                deps.update({
+                    "vault_entries": lambda *a, **k: [dict(entry)],
+                    "vault_selected": lambda *a, **k: dict(entry),
+                })
+                for dep_name in KEY_CHECK_DEPS:
+                    deps[dep_name] = lambda *a, _r=record, **k: dict(_r)
+
+                result = self.state(**deps)
+                self.assertEqual("D", result["state"], result_value)
+                self.assertFalse(result["access"]["connected"], result_value)
+                self.assertFalse(result["access"].get("keyless"), result_value)
+                row = {item["id"]: item for item in result["models"]}[
+                    KEYLESS_FREE_MODEL]
+                self.assertFalse(row["usable"], result_value)
+                self.assertEqual(
+                    "provider_not_connected", row["reason"], result_value)
+                self.assertFalse(row.get("keyless"), result_value)
+
+                write = Recorder(lambda model, names: list(names))
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        "select_model",
+                        {"action": "select_model", "model": KEYLESS_FREE_MODEL},
+                        apply_model=write, **deps,
+                    )
+                self.assertEqual(
+                    "model_not_usable", _error_code(caught.exception),
+                    result_value)
+                self.assertEqual([], write.calls, result_value)
+
+                run = Recorder((0, "OK"))
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        "test_request",
+                        {"action": "test_request", "consent": True,
+                         "model": KEYLESS_FREE_MODEL},
+                        run_command=run, **deps,
+                    )
+                self.assertEqual(
+                    "not_connected", _error_code(caught.exception), result_value)
+                self.assertEqual([], run.calls, result_value)
+
+    def test_keyless_free_model_stays_usable_without_a_matching_non_ok_record(self):
+        """Gegenprobe: ohne Datensatz oder mit ``ok``-Datensatz bleibt das
+        keyless Free-Modell nutzbar.
+
+        Vorbedingung wie im Gate-Fall (leere Anmeldeliste, gewählter
+        Tresoreintrag), aber kein passender Prüfdatensatz bzw. ein passender
+        ``ok``-Datensatz. Erwartung je Fall: Zustand F, Zugang keyless
+        verbunden, Free-Zeile nutzbar und keyless; ``select_model`` schreibt
+        das Modell und ``test_request`` (mit Zustimmung, explizites Modell)
+        führt den injizierten Runner aus. Fehlerfall: Das Gate sperrte auch
+        ohne Nicht-``ok``-Datensatz oder bei ``ok``.
+        """
+        self.select_real_entry()
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "masked": "sk-***"}
+        scenarios = (
+            ("no record", None),
+            ("matching ok record", _check_record("ok")),
+        )
+        for label, record in scenarios:
+            with self.subTest(label=label):
+                target = Path(self.paths.state) / KEY_CHECK_FILE
+                if record is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    _write_check_file(self.paths, record)
+                deps = self._keyless_deps(self._mixed_info())
+                deps.update({
+                    "vault_entries": lambda *a, **k: [dict(entry)],
+                    "vault_selected": lambda *a, **k: dict(entry),
+                })
+                for dep_name in KEY_CHECK_DEPS:
+                    deps[dep_name] = (
+                        lambda *a, _r=record, **k: dict(_r) if _r else None
+                    )
+
+                result = self.state(**deps)
+                self.assertEqual("F", result["state"], label)
+                self.assertTrue(result["access"]["connected"], label)
+                self.assertTrue(result["access"].get("keyless"), label)
+                row = {item["id"]: item for item in result["models"]}[
+                    KEYLESS_FREE_MODEL]
+                self.assertTrue(row["usable"], label)
+                self.assertEqual("", row["reason"], label)
+                self.assertTrue(row.get("keyless"), label)
+
+                write = Recorder(lambda model, names: list(names))
+                selected = self.action(
+                    "select_model",
+                    {"action": "select_model", "model": KEYLESS_FREE_MODEL},
+                    apply_model=write, **deps,
+                )
+                self.assertTrue(selected["ok"], label)
+                self.assertTrue(all(
+                    KEYLESS_FREE_MODEL in str(call) for call in write.calls
+                ), label + ": " + repr(write.calls))
+
+                run = Recorder((0, "OK"))
+                tested = self.action(
+                    "test_request",
+                    {"action": "test_request", "consent": True,
+                     "model": KEYLESS_FREE_MODEL},
+                    run_command=run, **deps,
+                )
+                self.assertEqual("ok", tested["result"], label)
+                self.assertEqual(1, len(run.calls), label)
+                argv = list(run.calls[0][0][0])
+                self.assertIn(KEYLESS_FREE_MODEL, argv, label)
+
+    def test_keyless_free_model_does_not_open_access_without_a_usable_cli(self):
+        """Ein Cache-Treffer öffnet ohne nutzbare CLI keinen keylosen Zugang.
+
+        Vorbedingung: Live-/Cache-Liste enthält das keyless freie
+        OpenCode-Modell, Auth/Tresor sind leer, aber die CLI ist nicht
+        nutzbar (Probe ``missing`` bzw. Harness-Auswahl unlesbar).
+        Erwartung je Fall: Zustand A bzw. X, ``access.keyless`` falsch,
+        ``access.keyless_models`` leer und ``access.connected`` falsch; die
+        Free-Zeile ist weder ``usable`` noch ``keyless`` und meldet
+        ``provider_not_connected``.
+        Fehlerfall: Das keylose Modell macht den Zugang trotz fehlender
+        Installation/lesbarer Harness-Auswahl verbunden.
+        Die Gegenprobe (Probe ``ready`` → F/keyless) deckt bereits
+        ``test_access_is_connected_via_a_keyless_free_model`` ab.
+        """
+        def broken(*args, **kwargs):
+            raise vibe_harness.HarnessError("harness.json ist unlesbar")
+
+        scenarios = (
+            ("probe missing", "A",
+             {"probe": lambda *a, **k: _probe(status="missing", installed=False)}),
+            ("harness error", "X", {"harness_selection": broken}),
+        )
+        for label, expected_state, overrides in scenarios:
+            with self.subTest(label=label):
+                deps = self._keyless_deps(self._mixed_info())
+                deps.update(overrides)
+
+                result = self.state(**deps)
+
+                self.assertEqual(expected_state, result["state"], label)
+                self.assertFalse(result["access"]["connected"], label)
+                self.assertFalse(result["access"].get("keyless"), label)
+                self.assertEqual([], result["access"]["keyless_models"], label)
+                row = {item["id"]: item for item in result["models"]}[
+                    KEYLESS_FREE_MODEL]
+                self.assertFalse(row["usable"], label)
+                self.assertFalse(row.get("keyless"), label)
+                self.assertEqual(
+                    "provider_not_connected", row["reason"], label)
+
+    def test_check_key_does_not_use_the_keyless_free_model_as_probe_model(self):
+        """``check_key`` wird über ein keyless Free-Modell nicht ``ok``.
+
+        Vorbedingung: leere Anmeldeliste, ein gewählter Tresoreintrag für
+        ``opencode`` (echter Eintrag plus Attrappen), passender
+        ``rejected``-Datensatz und das keyless freie OpenCode-Modell in der
+        Live-Liste; Sync- und Runner-Attrappen sind verriegelt.
+        Aktion: ``check_key`` mit Zustimmung. Erwartung: ``unchecked`` mit
+        Grund ``no_model`` in Antwort und Datei, kein Runner-Aufruf und
+        kein ``ok`` – das Prüfmodell muss über den Anbieter selbst nutzbar
+        sein, nicht keyless.
+        Fehlerfall: Die Prüfung läuft über das keylose Modell und schreibt
+        bei Runner-Erfolg ``ok``, obwohl der Schlüssel ohne Anbieter gar
+        nicht geprüft wurde.
+        """
+        self.select_real_entry()
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "masked": "sk-***"}
+        record = _check_record("rejected", reason="auth_error")
+        _write_check_file(self.paths, record)
+        deps = self._keyless_deps(self._mixed_info())
+        deps.update({
+            "vault_entries": lambda *a, **k: [dict(entry)],
+            "vault_selected": lambda *a, **k: dict(entry),
+        })
+        for dep_name in KEY_CHECK_DEPS:
+            deps[dep_name] = lambda *a, _r=record, **k: dict(_r)
+        sync = Recorder((True, "ok"))
+        for dep_name in KEY_SYNC_DEPS:
+            deps[dep_name] = sync
+        run = Recorder((0, "OK"))
+
+        result = self.action(
+            "check_key", {"action": "check_key", "consent": True},
+            run_command=run, **deps,
+        )
+
+        self.assertEqual(1, len(sync.calls))
+        self.assertEqual([], run.calls)
+        self.assertEqual("unchecked", result["check"]["result"])
+        self.assertEqual("no_model", result["check"]["reason"])
+        stored = _read_check_file(self.paths)
+        self.assertIsNotNone(stored)
+        self.assertEqual("unchecked", stored["result"])
+        self.assertEqual("no_model", stored["reason"])
+
+    def test_model_warning_stays_empty_for_the_keyless_free_model(self):
+        """Die Laufstart-Warnung meldet das keyless Free-Modell nicht als
+        nicht nutzbar; ein bezahltes Modell ohne Auth bleibt gewarnt."""
+        info = {
+            KEYLESS_FREE_MODEL: _detail(preis="frei", status="aktiv"),
+            PAID_MODEL: _detail(preis="bezahlt", status="aktiv"),
+        }
+        models_state = _models_state([KEYLESS_FREE_MODEL, PAID_MODEL], info)
+        target = Path(self.paths.models_cache_file)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(models_state, ensure_ascii=False), encoding="utf-8")
+        deps = _deps(
+            auth_list=lambda *a, **k: AuthResult([]),
+            models_state=lambda *a, **k: dict(models_state),
+        )
+
+        self.assertEqual(
+            "", vibe_setup_opencode.model_warning(
+                KEYLESS_FREE_MODEL, paths=self.paths, deps=deps),
+        )
+        self.assertEqual(
+            "Warnung: Modell " + PAID_MODEL
+            + " ist nicht nutzbar (provider_not_connected).",
+            vibe_setup_opencode.model_warning(
+                PAID_MODEL, paths=self.paths, deps=deps),
+        )
+
+
 class ActionTest(OpencodeFixture):
     """Aktionen: Zustimmung, Validierung, Schlüssel und Modellwahl."""
 
@@ -1426,8 +1874,8 @@ class ActionTest(OpencodeFixture):
         scenarios = (
             ("foreign model, only opencode logged in",
              self.model_deps(SelectedModel(FOREIGN_MODEL, "coder")), {}),
-            ("free model, vault key selected but opencode reports nothing",
-             self.model_deps(SelectedModel(FREE_MODEL, "coder")), {
+            ("paid model, vault key selected but opencode reports nothing",
+             self.model_deps(SelectedModel(PAID_MODEL, "coder")), {
                  "auth_list": lambda *a, **k: AuthResult([]),
                  "vault_entries": lambda *a, **k: [{
                      "id": "key-1", "name": "opencode", "provider": "opencode",

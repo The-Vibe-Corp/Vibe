@@ -1674,6 +1674,9 @@ NV.views.setup = function setup(context, token) {
       var name = openCodeProviderName(item);
       if (name && names.indexOf(name) === -1) names.push(name);
     });
+    if (!names.length && access.keyless) {
+      return tr('Kostenloses Modell ohne Schlüssel');
+    }
     if (!names.length && access.selected_key) {
       var selected = access.selected_key;
       var name = String(selected.name || selected.provider || '');
@@ -2552,23 +2555,67 @@ NV.views.setup = function setup(context, token) {
       function () { testConsentOpen = false; testConsentModel = ''; renderOpenCodePanel(); });
   }
 
+  /* GH-490: Keylose Free-Modelle des OpenCode-Harness, sofort sichtbar
+     wählbar – ohne die optionale Modelltabelle aufzuklappen. */
+  function openCodeFreePath(data) {
+    var access = data && data.access && typeof data.access === 'object'
+      ? data.access : {};
+    if (!access.keyless) return null;
+    var models = Array.isArray(data && data.models) ? data.models : [];
+    var free = models.filter(function (model) {
+      return model && model.free && model.keyless && model.usable;
+    });
+    if (!free.length) return null;
+    var nodes = [
+      el('h3', {}, tr('Kostenloses Modell ohne Schlüssel')),
+      el('p', {class: 'nv-muted'}, tr('OpenCode bietet keylose Free-Modelle ohne API-Schlüssel. Wähle ein Modell, um es direkt zu verwenden.'))
+    ];
+    free.forEach(function (model) {
+      var id = String(model.id || '');
+      if (!id) return;
+      var choose = el('button', {class: 'nv-btn nv-primary nv-opencode-use-free-model',
+        type: 'button', 'data-nv-opencode-use-free-model': id,
+        on: {click: function () { selectOpenCodeModel(id); }}},
+        tr('Kostenloses Modell verwenden: {{model}}', {model: id}));
+      if (opencodeBusy || opencodeModelsLoading) choose.disabled = true;
+      nodes.push(choose);
+    });
+    return el('section', {class: 'nv-opencode-section nv-opencode-free-path',
+      'data-nv-opencode-free-path': ''}, nodes);
+  }
+
   /* GH-408: Entscheidungshilfe für den OpenCode-Schritt. Sie beantwortet
      die vier Fragen nach Mindestvoraussetzung, Einsteigerweg, Kosten und
-     lokaler Alternative und bleibt in allen Zuständen A–F sichtbar. */
-  function openCodeDecisionAid() {
+     lokaler Alternative und bleibt in allen Zuständen A–F sichtbar.
+     GH-490: Der keylose Weg steht gleichwertig neben OAuth und Tresorschlüssel. */
+  function openCodeDecisionAid(data) {
+    var access = data && data.access && typeof data.access === 'object'
+      ? data.access : {};
+    var overall = String((data && data.state) || '');
+    var items = [
+      el('li', {}, tr('Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung, API-Schlüssel im Tresor oder – falls verfügbar – ein keyloses Free-Modell. Die Modellwahl ist optional.')),
+      el('li', {}, tr('Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren.'))
+    ];
+    if (access.keyless) {
+      items.push(el('li', {}, tr('Keylos: Ein keyloses Free-Modell von OpenCode funktioniert ohne API-Key und ohne Schlüssel; wähle es unten aus, ohne ein Konto anzulegen.')));
+    } else {
+      items.push(el('li', {}, tr('Ohne keyloses Free-Modell brauchst du ein Provider-Konto und einen API-Schlüssel (oder eine OAuth-Anmeldung).')));
+    }
+    if (overall === 'A') {
+      items.push(el('li', {}, tr('Nach der Installation wird geprüft, ob ein keyloses Free-Modell verfügbar ist; sonst brauchst du ein Provider-Konto und einen API-Schlüssel (oder OAuth).')));
+    }
+    items.push(
+      el('li', {}, tr('Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.')),
+      el('li', {}, tr('Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.')),
+      el('li', {}, tr('Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.')),
+      el('li', {}, el('a', {class: 'nv-opencode-link',
+        'data-nv-opencode-decision-doc': '', href: 'https://docs.ollama.com',
+        target: '_blank', rel: 'noopener noreferrer'},
+        tr('Ollama-Dokumentation'))));
     return el('section', {class: 'nv-opencode-section nv-opencode-decision-aid',
       'data-nv-opencode-decision-aid': ''},
       el('h3', {}, tr('Entscheidungshilfe')),
-      el('ul', {class: 'nv-opencode-decision-aid-list'},
-        el('li', {}, tr('Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.')),
-        el('li', {}, tr('Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.')),
-        el('li', {}, tr('Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.')),
-        el('li', {}, tr('Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.')),
-        el('li', {}, tr('Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.')),
-        el('li', {}, el('a', {class: 'nv-opencode-link',
-          'data-nv-opencode-decision-doc': '', href: 'https://docs.ollama.com',
-          target: '_blank', rel: 'noopener noreferrer'},
-          tr('Ollama-Dokumentation')))));
+      el('ul', {class: 'nv-opencode-decision-aid-list'}, items));
   }
 
   function openCodeStateBody(data) {
@@ -2578,7 +2625,7 @@ NV.views.setup = function setup(context, token) {
         ? data.install : {};
       var aNodes = [
         openCodeBanner('A', tr(NV_OPENCODE_STATE_MESSAGES.A)),
-        openCodeDecisionAid(),
+        openCodeDecisionAid(data),
         openCodeInstallSection(data)
       ];
       if (!install.npm) aNodes.push(guideCardNode('packages'));
@@ -2587,7 +2634,7 @@ NV.views.setup = function setup(context, token) {
     }
     if (overall === 'B') {
       var nodes = [openCodeBanner('B', tr(NV_OPENCODE_STATE_MESSAGES.B)),
-        openCodeDecisionAid()];
+        openCodeDecisionAid(data)];
       var info = data.opencode && typeof data.opencode === 'object' ? data.opencode : {};
       if (info.message) nodes.push(el('p', {class: 'nv-muted'}, bt(String(info.message))));
       var original = openCodeOriginal('opencode',
@@ -2610,17 +2657,20 @@ NV.views.setup = function setup(context, token) {
       return nodes;
     }
     if (overall === 'C') {
-      return [
+      var cNodes = [
         openCodeBanner('C', tr(NV_OPENCODE_HINT_MESSAGES.version_assumed)),
-        openCodeDecisionAid(),
-        openCodeActions(openCodeRefreshButton(), openCodeContinueButton())
+        openCodeDecisionAid(data)
       ];
+      var cFree = openCodeFreePath(data);
+      if (cFree) cNodes.push(cFree);
+      cNodes.push(openCodeActions(openCodeRefreshButton(), openCodeContinueButton()));
+      return cNodes;
     }
     if (overall === 'D') {
       var providers = openCodeProviderList(data);
       var dNodes = [
         openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)),
-        openCodeDecisionAid(),
+        openCodeDecisionAid(data),
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
         openCodeProviderCards(providers),
@@ -2638,7 +2688,7 @@ NV.views.setup = function setup(context, token) {
       var eProviders = openCodeProviderList(data);
       return [
         openCodeBanner('E', tr(NV_OPENCODE_STATE_MESSAGES.E)),
-        openCodeDecisionAid(),
+        openCodeDecisionAid(data),
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
         openCodeProviderCards(eProviders),
@@ -2661,7 +2711,7 @@ NV.views.setup = function setup(context, token) {
             provider: status.access.value
           });
       var fNodes = [
-        openCodeDecisionAid(),
+        openCodeDecisionAid(data),
         el('div', {class: 'nv-opencode-ready', 'data-nv-opencode-ready': ''},
           el('p', {class: 'nv-opencode-ready-title'},
             el('span', {class: 'nv-opencode-ready-check',
@@ -2671,6 +2721,8 @@ NV.views.setup = function setup(context, token) {
           el('p', {class: 'nv-opencode-ready-summary',
             'data-nv-opencode-ready-summary': ''}, readySummary))
       ];
+      var freePath = openCodeFreePath(data);
+      if (freePath) fNodes.push(freePath);
       var fHints = Array.isArray(data.hints) ? data.hints : [];
       if (fHints.indexOf('oauth_sandbox') !== -1) fNodes.push(openCodeOauthNote());
       if (fHints.indexOf('provider_unchecked') !== -1) {
@@ -5727,8 +5779,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.': 'The running check finishes shortly; “Continue later” will be applied afterwards.',
       'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.': 'The running check finishes shortly; “Resume” will be applied afterwards.',
       'Entscheidungshilfe': 'Decision aid',
-      'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.': 'Minimum: You need at least one connected provider – via OAuth sign-in or an API key in the vault. Choosing a model is optional.',
-      'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.': 'Beginner path: OAuth sign-in works without copying a key; a model marked free in the model table needs no payment details.',
+      'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung, API-Schlüssel im Tresor oder – falls verfügbar – ein keyloses Free-Modell. Die Modellwahl ist optional.': 'Minimum: You need at least one connected provider – via OAuth sign-in, an API key in the vault or – if available – a keyless free model. Choosing a model is optional.',
+      'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren.': 'Beginner path: OAuth sign-in works without copying a key.',
+      'Keylos: Ein keyloses Free-Modell von OpenCode funktioniert ohne API-Key und ohne Schlüssel; wähle es unten aus, ohne ein Konto anzulegen.': 'Keyless: A keyless OpenCode free model works without an API key and without a key; choose it below without creating an account.',
+      'Ohne keyloses Free-Modell brauchst du ein Provider-Konto und einen API-Schlüssel (oder eine OAuth-Anmeldung).': 'Without a keyless free model you need a provider account and an API key (or an OAuth sign-in).',
+      'Nach der Installation wird geprüft, ob ein keyloses Free-Modell verfügbar ist; sonst brauchst du ein Provider-Konto und einen API-Schlüssel (oder OAuth).': 'After installation it is checked whether a keyless free model is available; otherwise you need a provider account and an API key (or OAuth).',
+      'Kostenloses Modell ohne Schlüssel': 'Free model without key',
+      'OpenCode bietet keylose Free-Modelle ohne API-Schlüssel. Wähle ein Modell, um es direkt zu verwenden.': 'OpenCode offers keyless free models without an API key. Choose a model to use it directly.',
+      'Kostenloses Modell verwenden: {{model}}': 'Use free model: {{model}}',
       'Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.': 'Costs: Vibe causes no provider costs. Providers charge for usage according to their own prices. The model table shows price and data terms from the local catalog without guarantee.',
       'Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.': 'Free and local: Ollama is free and local. It requires installation and launch as well as setup in OpenCode.',
       'Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.': 'This step still needs a connected provider; Ollama does not replace it.',
@@ -6172,8 +6230,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.': 'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.',
       'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.': 'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.',
       'Entscheidungshilfe': 'Entscheidungshilfe',
-      'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.': 'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.',
-      'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.': 'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.',
+      'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung, API-Schlüssel im Tresor oder – falls verfügbar – ein keyloses Free-Modell. Die Modellwahl ist optional.': 'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung, API-Schlüssel im Tresor oder – falls verfügbar – ein keyloses Free-Modell. Die Modellwahl ist optional.',
+      'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren.': 'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren.',
+      'Keylos: Ein keyloses Free-Modell von OpenCode funktioniert ohne API-Key und ohne Schlüssel; wähle es unten aus, ohne ein Konto anzulegen.': 'Keylos: Ein keyloses Free-Modell von OpenCode funktioniert ohne API-Key und ohne Schlüssel; wähle es unten aus, ohne ein Konto anzulegen.',
+      'Ohne keyloses Free-Modell brauchst du ein Provider-Konto und einen API-Schlüssel (oder eine OAuth-Anmeldung).': 'Ohne keyloses Free-Modell brauchst du ein Provider-Konto und einen API-Schlüssel (oder eine OAuth-Anmeldung).',
+      'Nach der Installation wird geprüft, ob ein keyloses Free-Modell verfügbar ist; sonst brauchst du ein Provider-Konto und einen API-Schlüssel (oder OAuth).': 'Nach der Installation wird geprüft, ob ein keyloses Free-Modell verfügbar ist; sonst brauchst du ein Provider-Konto und einen API-Schlüssel (oder OAuth).',
+      'Kostenloses Modell ohne Schlüssel': 'Kostenloses Modell ohne Schlüssel',
+      'OpenCode bietet keylose Free-Modelle ohne API-Schlüssel. Wähle ein Modell, um es direkt zu verwenden.': 'OpenCode bietet keylose Free-Modelle ohne API-Schlüssel. Wähle ein Modell, um es direkt zu verwenden.',
+      'Kostenloses Modell verwenden: {{model}}': 'Kostenloses Modell verwenden: {{model}}',
       'Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.': 'Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.',
       'Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.': 'Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.',
       'Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.': 'Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.',

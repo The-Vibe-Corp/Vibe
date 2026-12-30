@@ -68,14 +68,39 @@ without a static sidebar.
   (`GH-383`). When no usable model exists, the panel still links to the
   OpenCode step and names the minimum: *Keine nutzbaren Modelle. Richte zuerst
   den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.* (`GH-408`).
+  Keyless OpenCode free models count as usable and are offered here like models
+  of a connected provider (`GH-490`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
   connected — the step stays in state D — until the key check returns `ok`
   and `opencode auth list` reports the provider (`GH-339`, `GH-373`,
-  `GH-419`). The list is collapsed by default behind a visible
-  *Modelle (optional)* toggle; provider and key management remain available in
-  F (`GH-339`).
+  `GH-419`). A keyless free model of the OpenCode harness also suffices:
+  a live `opencode/...` model whose local catalog detail is free
+  (`preis.status = kostenlos`) and which is not marked `entfernt` is `usable`
+  and flagged `keyless` without `auth.json` or a vault key, while
+  `provider_connected` stays honestly false (`GH-490`). Only OpenCode-harness
+  free models qualify; paid OpenCode models and free models from other
+  providers stay `provider_not_connected`. `GET /api/setup/opencode` exposes
+  `access.keyless`, `access.keyless_models`, and `access.connected: true`; a
+  keyless model alone reaches state F/`ready` (state C when the version is
+  only assumed); a cached free model in states A/B/X does not count while the
+  CLI is missing or not ready. A matching non-`ok` key check for the selected
+  vault entry still blocks the keyless models of that provider in `state`,
+  `select_model`, and `test_request` (`GH-373`). `select_model` and
+  `test_request` accept a keyless model like a connected one,
+  `model_warning` stays empty for it, and `check_key` never uses a keyless
+  model as its probe model. The list is collapsed by default behind
+  a visible *Modelle (optional)* toggle; provider and key management remain
+  available in F (`GH-339`).
+- When `access.keyless` is true, states F and C show a non-collapsed
+  `section[data-nv-opencode-free-path]` with the heading *Kostenloses Modell
+  ohne Schlüssel* / *Free model without key*, an explanation, and a visible
+  enabled button per keyless usable free model
+  (`data-nv-opencode-use-free-model`). The button text contains the model ID
+  and calls `select_model` directly, so the optional model table need not be
+  opened. When only keyless access exists, the access status point shows that
+  label instead of *Nicht verbunden* / *Not connected* (`GH-490`).
 - The OpenCode step separates a stored key from a reachable provider and a
   model that really answers (`GH-420`). `GET /api/setup/opencode` reads
   `<state>/provider_check.json` and `<state>/model_check.json` and exposes a
@@ -153,14 +178,20 @@ without a static sidebar.
   default unless a project or team overrides it. Both texts are German and
   English (`GH-336`).
 - The OpenCode step shows a decision aid (`section[data-nv-opencode-decision-aid]`)
-  in states A–F. It states the minimum (one connected provider via OAuth or a
-  vault API key; model choice is optional), the beginner path (OAuth without
-  copying a key; a model marked free needs no payment details), the cost rule
+  in states A–F. It states the minimum (one connected provider via OAuth, a
+  vault API key, or — if available — a keyless free model; model choice is
+  optional), the beginner path (OAuth without copying a key), the cost rule
   (Vibe causes no provider costs; providers bill by their own prices; the model
   table shows price and data terms from the local catalog without guarantee),
   and the free local alternative (Ollama is free and local, requires
   installation, launch, and setup in OpenCode, and does not replace the
   connected provider). The aid links to the Ollama documentation (`GH-408`).
+  Without keyless access it states that a provider account and API key (or
+  OAuth) are needed; with keyless access it names the keyless path; in state A
+  it adds that after installation Vibe checks whether a keyless free model is
+  available and that otherwise a provider account and API key (or OAuth) are
+  needed. The earlier blanket claim that a model marked free needs no payment
+  details is gone (`GH-490`).
 - The OpenCode step updates in place instead of flashing. Choosing a provider
   in the explorer or in the radio cards only marks the selection and refreshes
   the provider setup; the guide poll replaces just the guide card
