@@ -81,6 +81,14 @@ UNAVAILABLE_PLATFORM_DE = (
     "installieren; auf macOS gibt es derzeit keine Sandbox.")
 HEADER_WARNING_DE = "Keine Sandbox aktiv – Agenten ohne Schreibgrenze"
 HEADER_WARNING_EN = "No sandbox active – agents without a write boundary"
+# GH-494: bei nicht verfügbarer Plattform bleibt die Warnung dauerhaft
+# sichtbar, auch ohne oder nach Widerruf der Zustimmung.
+HEADER_WARNING_UNAVAILABLE_DE = "Sandbox nicht verfügbar – Agenten ohne Schreibgrenze"
+HEADER_WARNING_UNAVAILABLE_EN = "Sandbox not available – agents without a write boundary"
+HEADER_LABEL_UNAVAILABLE_DE = "Sandbox nicht verfügbar"
+HEADER_LABEL_UNAVAILABLE_EN = "Sandbox not available"
+HEADER_LABEL_DE = "Keine Sandbox"
+HEADER_LABEL_EN = "No sandbox"
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +188,28 @@ def mock_setup_sync(page, initial):
 
     page.route("**/api/setup*", handler)
     return holder, posts
+
+
+def finish_setup_payload(security_step):
+    """``/api/setup``-Attrappe für den Finish-Schritt (GH-494).
+
+    Nur der Security-Schritt wird ersetzt; der Finish-Schritt ist erledigt,
+    damit der Sandbox-Status nicht als offene Fehlstelle, sondern als
+    dauerhafter Statusblock erscheinen muss.
+    """
+    payload = setup_sync_payload(True)
+    for step in payload["steps"]:
+        if step["id"] == "security":
+            step.update(security_step)
+        elif step["id"] == "finish":
+            step.update({
+                "state": "done", "code": "finish_ready", "params": {},
+                "message": "Die Pflichtschritte sind erledigt.",
+                "hint": "", "updated": None,
+            })
+    payload["done"] = len([
+        step for step in payload["steps"] if step.get("state") == "done"])
+    return payload
 
 
 def security_payload(platform="linux", bwrap=True, distro="fedora",
@@ -953,6 +983,131 @@ class SecurityStepUITest(_GH291SetupBase):
         self.open_setup()
         self.select_step("security")
 
+    def assert_header_warning(self, long_label, short_label):
+        """Sichtbare Kopfzeilen-Warnung mit exaktem Lang- und Kurzlabel."""
+        warning = self.page.locator("[data-nv-sandbox-warning]")
+        self.wait_until(
+            lambda: warning.count() > 0 and warning.first.is_visible(),
+            timeout=15, message="Die Header-Warnung wurde nicht sichtbar")
+        self.assertEqual(long_label, warning.first.get_attribute("aria-label"),
+                         "Das aria-label der Header-Warnung stimmt nicht")
+        self.assertEqual(long_label, warning.first.get_attribute("title"),
+                         "Der title der Header-Warnung stimmt nicht")
+        label = warning.first.locator("[data-nv-sandbox-label]")
+        self.assertEqual(1, label.count(),
+                         "Das sichtbare Kurzlabel fehlt an der Warnung")
+        self.assertEqual(short_label, (label.first.inner_text() or "").strip(),
+                         "Das sichtbare Kurzlabel der Warnung stimmt nicht")
+        return warning
+
+    def assert_without_bwrap_blocks(self, language, sudo):
+        """GH-494-Blöcke bei Linux ohne bubblewrap (DE/EN, sudo ja/nein).
+
+        Geprüft werden die Konzepte der Blöcke, nicht ein bestimmter
+        Wortlaut: Voraussetzungen/Kontakt, praktische Grenzen/Folgen und
+        kein user-lokaler/containerbasierter Fallback.
+        """
+        panel = self.panel()
+        panel_text = panel.inner_text() or ""
+
+        def block(selector, name):
+            node = panel.locator(selector)
+            self.assertEqual(1, node.count(), name + " fehlt")
+            self.assertTrue(node.first.is_visible(),
+                            name + " ist nicht sichtbar")
+            return node.first.inner_text() or ""
+
+        prerequisites = block("[data-nv-sandbox-prerequisites]",
+                              "Der Voraussetzungen-Block")
+        limits = block("[data-nv-sandbox-limits]", "Der Grenzen-Block")
+        fallback = block("[data-nv-sandbox-fallback]",
+                         "Die Fallback-Aussage")
+        low = {
+            "prerequisites": prerequisites.lower(),
+            "limits": limits.lower(),
+            "fallback": fallback.lower(),
+            "panel": panel_text.lower(),
+        }
+        if language == "de":
+            self.assertIn("bubblewrap", low["prerequisites"])
+            self.assertIn("sudo", low["prerequisites"])
+            self.assertRegex(low["prerequisites"], r"adminrechte|administrator")
+            self.assertRegex(low["prerequisites"], r"install|befehl")
+            self.assertRegex(low["prerequisites"],
+                             r"administratorin|administrator|\bit\b")
+            self.assertRegex(low["prerequisites"],
+                             r"nicht[^.]{0,50}(aktivierbar|aktiviert werden kann|"
+                             r"verfügbar)|kann[^.]*nicht[^.]*aktiv|"
+                             r"ohne[^.]{0,60}nicht")
+            self.assertRegex(low["limits"],
+                             r"ohne sandbox|ohne schreibgrenze|keine schreibgrenze")
+            self.assertIn("home", low["limits"])
+            self.assertIn("andere", low["limits"])
+            self.assertIn(".vibe", low["limits"])
+            self.assertIn("schreibgrenze", low["limits"])
+            self.assertRegex(low["limits"], r"schreibgrenze|schutz")
+            self.assertRegex(low["limits"], r"entfall|wegfall|nicht mehr")
+            self.assertRegex(low["limits"], r"läuf|paketprüfung|paketpruefung")
+            self.assertIn("lesen", low["limits"])
+            self.assertIn("netzwerk", low["limits"])
+            self.assertRegex(low["limits"],
+                             r"nicht[^.]{0,30}(eingeschränkt|beschränkt|begrenzt)"
+                             r"|bleiben erlaubt|bleibt erlaubt")
+            self.assertRegex(low["fallback"],
+                             r"user-lokal|userlokal|benutzerlokal|user-local")
+            self.assertRegex(low["fallback"], r"\bkein\w*\b|\bnicht\b")
+            self.assertIn("container", low["fallback"])
+            self.assertRegex(low["fallback"], r"fallback|ersatz|alternative")
+            self.assertIn("podman", low["fallback"])
+            self.assertIn("docker", low["fallback"])
+            self.assertRegex(low["fallback"], r"nicht als sandbox|nicht.*als sandbox")
+            for text in low.values():
+                self.assertNotIn("write boundary", text)
+                self.assertNotIn("user-local", text)
+                self.assertNotIn("container-based", text)
+            if sudo:
+                self.assertIn(SUDO_DE, panel_text)
+                self.assertNotIn(NO_SUDO_DE, panel_text)
+            else:
+                self.assertIn(NO_SUDO_DE, panel_text)
+                self.assertNotIn(SUDO_DE, panel_text)
+        else:
+            self.assertIn("bubblewrap", low["prerequisites"])
+            self.assertIn("sudo", low["prerequisites"])
+            self.assertRegex(low["prerequisites"], r"admin|administrator")
+            self.assertRegex(low["prerequisites"], r"install|command")
+            self.assertRegex(low["prerequisites"], r"administrator|\bit\b")
+            self.assertRegex(low["prerequisites"],
+                             r"cannot|can ?not|not activat|no way|unavailable|"
+                             r"without[^.]*not")
+            self.assertRegex(low["limits"],
+                             r"without[^.]*write boundary|no write boundary")
+            self.assertIn("home", low["limits"])
+            self.assertIn("other", low["limits"])
+            self.assertIn(".vibe", low["limits"])
+            self.assertRegex(low["limits"],
+                             r"no longer|does not apply|gone|removed|dropped|not apply")
+            self.assertRegex(low["limits"], r"\bruns?\b|package")
+            self.assertRegex(low["limits"], r"read|reading")
+            self.assertIn("network", low["limits"])
+            self.assertRegex(low["limits"],
+                             r"not restricted|unrestricted|not limited|allowed")
+            self.assertRegex(low["fallback"], r"user-local|user local")
+            self.assertRegex(low["fallback"], r"\bno\b|\bnot\b|unsupported")
+            self.assertIn("container", low["fallback"])
+            self.assertRegex(low["fallback"], r"fallback|alternative")
+            self.assertIn("podman", low["fallback"])
+            self.assertIn("docker", low["fallback"])
+            self.assertRegex(low["fallback"], r"not[^.]*sandbox")
+            for text in low.values():
+                for marker in ("schreibgrenze", "adminrechte", "ohne sandbox",
+                               "nicht verfügbar", "agenten laufen",
+                               "user-lokal", "containerbasiert"):
+                    self.assertNotIn(marker, text)
+            self.assertNotIn(NO_SUDO_DE, panel_text)
+            self.assertNotIn(SUDO_DE, panel_text)
+        return prerequisites, limits, fallback
+
     def choose_project(self, name):
         """Projektauswahl wechseln —select oder Combobox— ohne Implementierungswissen."""
         panel = self.panel()
@@ -1165,6 +1320,50 @@ class SecurityStepUITest(_GH291SetupBase):
                                   + repr(block_text))
         self.assert_no_page_errors()
 
+    def test_security_linux_without_bwrap_names_prerequisites_limits_and_no_fallback(self):
+        """Vorbedingung: Linux ohne bubblewrap, DE/EN, mit und ohne sudo.
+
+        Aktion: Sicherheitsschritt öffnen. Erwartung: zusätzlich zum
+        bestehenden Ohne-Sandbox-Block erscheinen sichtbare Blöcke zu
+        Voraussetzungen/Kontakt (bubblewrap + Adminrechte/sudo,
+        kopierbarer Befehl, Admin/IT ohne eigene Rechte, ohne Adminrechte
+        nicht aktivierbar), zu den praktischen Grenzen ohne Sandbox
+        (keine Schreibgrenze, Schreiben überall inkl. Home/anderer Projekte/
+        .vibe-Dateien, .vibe-Schutz und Schreibgrenze für Läufe/
+        Paketprüfung entfallen, Lesen/Netzwerk auch mit Sandbox nicht
+        eingeschränkt) und eine klare Aussage, dass es keinen user-lokalen
+        oder containerbasierten Fallback gibt (Podman/Docker keine Sandbox).
+        Fehlerfall: einer der Blöcke fehlt, die Sudo-Zeile ist falsch oder
+        EN zeigt deutsche Quelltexte.
+        """
+        for language in ("de", "en"):
+            for sudo in (True, False):
+                with self.subTest(language=language, sudo=sudo):
+                    self.post_language(language)
+                    payload = security_payload(
+                        bwrap=False, distro="fedora", projects=[], sudo=sudo,
+                        package_command="sudo dnf install -y bubblewrap")
+                    mock_security(self.page, payload)
+                    mock_sandbox(self.page)
+                    self.open_security()
+                    panel = self.panel()
+                    self.wait_until(
+                        lambda: "sudo dnf install -y bubblewrap"
+                        in (panel.inner_text() or ""),
+                        timeout=15, message="Die Installationsanleitung fehlt")
+                    code = find_code(
+                        self.page, "sudo dnf install -y bubblewrap", timeout=10)
+                    self.assertTrue(has_copy_button(code),
+                                    "Der Paketbefehl hat keinen Kopier-Knopf")
+                    self.assert_without_bwrap_blocks(language, sudo)
+                    no_admin = panel.locator("[data-nv-sandbox-no-admin]")
+                    self.assertEqual(1, no_admin.count(),
+                                     "Der bestehende Ohne-Sandbox-Block fehlt")
+                    self.assertTrue(no_admin.first.is_visible(),
+                                    "Der bestehende Ohne-Sandbox-Block ist "
+                                    "nicht sichtbar")
+        self.assert_no_page_errors()
+
     def test_security_unavailable_platforms_are_not_labeled_off(self):
         """Vorbedingung: Windows ohne WSL und macOS (je DE und EN).
 
@@ -1231,6 +1430,26 @@ class SecurityStepUITest(_GH291SetupBase):
                     0, panel.locator("[data-nv-sandbox-no-admin]").count(),
                     "Der Ohne-Sandbox-Block gehört nur zu Linux ohne "
                     "bubblewrap: " + platform)
+                # GH-494: Grenzen-/Fallback-Aussagen dürfen auch hier
+                # sichtbar sein; wenn sie erscheinen, müssen sie sichtbar
+                # und in der UI-Sprache sein. Der No-Admin-Block bleibt 0.
+                for selector in ("[data-nv-sandbox-limits]",
+                                 "[data-nv-sandbox-fallback]"):
+                    node = panel.locator(selector)
+                    if node.count():
+                        self.assertEqual(
+                            1, node.count(),
+                            selector + " erscheint mehrfach: " + platform)
+                        self.assertTrue(
+                            node.first.is_visible(),
+                            selector + " ist nicht sichtbar: " + platform)
+                        node_text = node.first.inner_text() or ""
+                        self.assertIn("sandbox", node_text.lower(),
+                                      selector + " nennt die Sandbox nicht")
+                        if language == "en":
+                            self.assertNotIn(
+                                "Schreibgrenze", node_text,
+                                selector + " zeigt deutschen Text in EN")
                 self.assertNotRegex(
                     text, re.compile(r"sandbox[^\n]{0,40}\b(aus|off)\b", re.I),
                     "Die Plattform wurde fälschlich als 'aus/off' gemeldet: "
@@ -1269,14 +1488,17 @@ class SecurityStepUITest(_GH291SetupBase):
         self.assert_no_page_errors()
 
     def test_security_consent_acknowledge_and_revoke_controls_header_warning(self):
-        """Vorbedingung: keine aktive Sandbox, DE.
+        """Vorbedingung: Plattform ohne Sandbox (Windows), DE, keine Zustimmung.
 
         Aktion: Zustimmungs-Haken setzen und wieder entfernen. Erwartung:
-        Haken sendet ``acknowledge``, zeigt einen Zeitstempel und macht
-        ``[data-nv-sandbox-warning]`` im Header sichtbar; Abhaken sendet
-        ``revoke`` und verbirgt die Warnung. Die Zustimmung ist Pflicht: ohne
-        sie bleibt "Weiter" gesperrt und wird erst mit der Zustimmung frei,
-        nach dem Widerruf wieder gesperrt.
+        Die Header-Warnung ist bei nicht verfügbarer Plattform dauerhaft
+        sichtbar – vor der Zustimmung, danach und nach dem Widerruf – mit
+        dem Unavailable-Label (DE „Sandbox nicht verfügbar – Agenten ohne
+        Schreibgrenze“ / Kurzlabel „Sandbox nicht verfügbar“); der Widerruf
+        nimmt nur die Zustimmung zurück. Der Haken sendet ``acknowledge``
+        bzw. ``revoke`` und zeigt einen Zeitstempel. Die Zustimmung ist
+        Pflicht: ohne sie bleibt "Weiter" gesperrt und wird erst mit der
+        Zustimmung frei, nach dem Widerruf wieder gesperrt.
         """
         self.post_language("de")
         payload = security_payload(platform="windows", wsl=False, bwrap=False,
@@ -1289,9 +1511,8 @@ class SecurityStepUITest(_GH291SetupBase):
             lambda: "Sandbox" in (panel.inner_text() or ""),
             timeout=15, message="Der Sicherheitsschritt blieb leer")
         warning = self.page.locator("[data-nv-sandbox-warning]")
-        self.assertFalse(
-            warning.count() and warning.first.is_visible(),
-            "Die Header-Warnung ist ohne Zustimmung bereits sichtbar")
+        self.assert_header_warning(
+            HEADER_WARNING_UNAVAILABLE_DE, HEADER_LABEL_UNAVAILABLE_DE)
         continue_button = self.page.locator("[data-nv-security-continue]")
         self.assertTrue(continue_button.is_disabled(),
                         "Ohne Zustimmung muss 'Weiter' gesperrt sein")
@@ -1309,13 +1530,8 @@ class SecurityStepUITest(_GH291SetupBase):
             lambda: any(p.get("action") == "acknowledge" for p in posts),
             timeout=15, message="Das Haken sendete keinen acknowledge-POST: "
             + repr(posts))
-        self.wait_until(
-            lambda: warning.count() > 0 and warning.first.is_visible(),
-            timeout=15, message="Die Header-Warnung wurde nicht sichtbar")
-        self.assertEqual(
-            HEADER_WARNING_DE, warning.first.get_attribute("aria-label"),
-            "Das Header-Warnlabel heißt nicht "
-            "'Keine Sandbox aktiv – Agenten ohne Schreibgrenze'")
+        self.assert_header_warning(
+            HEADER_WARNING_UNAVAILABLE_DE, HEADER_LABEL_UNAVAILABLE_DE)
         self.assertIn("2026", panel.inner_text() or "",
                       "Der Zeitstempel der Zustimmung fehlt im Panel")
         self.wait_until(
@@ -1328,44 +1544,212 @@ class SecurityStepUITest(_GH291SetupBase):
             lambda: any(p.get("action") == "revoke" for p in posts),
             timeout=15, message="Das Abhaken sendete keinen revoke-POST: "
             + repr(posts))
-        self.wait_until(
-            lambda: warning.count() == 0 or not warning.first.is_visible(),
-            timeout=15, message="Die Header-Warnung blieb nach revoke sichtbar")
+        # Widerruf nimmt nur die Zustimmung zurück, nicht den Status:
+        # die Warnung bleibt bei nicht verfügbarer Plattform sichtbar.
+        self.assert_header_warning(
+            HEADER_WARNING_UNAVAILABLE_DE, HEADER_LABEL_UNAVAILABLE_DE)
         self.wait_until(
             lambda: continue_button.is_disabled(),
             timeout=15, message="Nach dem Widerruf muss 'Weiter' wieder gesperrt sein")
         self.assert_no_page_errors()
 
     def test_sandbox_header_warning_label_names_the_missing_boundary(self):
-        """Vorbedingung: gespeicherte Zustimmung ohne aktive Sandbox.
+        """Vorbedingung: verfügbare Plattform (Linux/bwrap), gespeicherte
+        Zustimmung ohne aktive Sandbox.
 
         Aktion: Sicherheitsschritt in DE und EN öffnen. Erwartung: die
-        Kopfzeilen-Warnung ist sichtbar und heißt
+        Kopfzeilen-Warnung ist sichtbar, behält die bisherige Beschriftung
+        und heißt
         "Keine Sandbox aktiv – Agenten ohne Schreibgrenze" bzw.
         "No sandbox active – agents without a write boundary" — nicht
         mehr nur "Sandbox-Warnung".
         """
-        for language, expected in (("de", HEADER_WARNING_DE),
-                                   ("en", HEADER_WARNING_EN)):
+        for language, expected, short in (
+                ("de", HEADER_WARNING_DE, HEADER_LABEL_DE),
+                ("en", HEADER_WARNING_EN, HEADER_LABEL_EN)):
             with self.subTest(language=language):
                 self.post_language(language)
                 payload = security_payload(
-                    platform="windows", wsl=False, bwrap=False,
-                    projects=[], acknowledged=ACK_TIME)
+                    projects=[{"name": "alpha", "sandbox": "off"}],
+                    acknowledged=ACK_TIME)
                 mock_security(self.page, payload)
                 mock_sandbox(self.page)
                 self.open_security()
-                warning = self.page.locator("[data-nv-sandbox-warning]")
+                self.assert_header_warning(expected, short)
+        self.assert_no_page_errors()
+
+    def test_sandbox_header_warning_unavailable_is_visible_without_consent(self):
+        """Vorbedingung: Plattform nicht verfügbar (Windows bzw. Linux ohne
+        bubblewrap), keine Zustimmung, DE und EN.
+
+        Aktion: Sicherheitsschritt öffnen. Erwartung: die Warnung ist
+        bereits ohne Zustimmung sichtbar, heißt exakt
+        "Sandbox nicht verfügbar – Agenten ohne Schreibgrenze" bzw.
+        "Sandbox not available – agents without a write boundary" und
+        trägt das Kurzlabel "Sandbox nicht verfügbar"/"Sandbox not
+        available"; "Weiter" bleibt ohne Zustimmung gesperrt.
+        Fehlerfall: die Warnung erscheint erst nach der Zustimmung oder
+        behält die allgemeine Keine-Sandbox-Beschriftung.
+        """
+        cases = (
+            ("de", "windows", security_payload(
+                platform="windows", wsl=False, bwrap=False, projects=[],
+                acknowledged=None),
+             HEADER_WARNING_UNAVAILABLE_DE, HEADER_LABEL_UNAVAILABLE_DE),
+            ("en", "windows", security_payload(
+                platform="windows", wsl=False, bwrap=False, projects=[],
+                acknowledged=None),
+             HEADER_WARNING_UNAVAILABLE_EN, HEADER_LABEL_UNAVAILABLE_EN),
+            ("de", "linux_no_bwrap", security_payload(
+                bwrap=False, distro="fedora", projects=[], acknowledged=None,
+                sudo=False),
+             HEADER_WARNING_UNAVAILABLE_DE, HEADER_LABEL_UNAVAILABLE_DE),
+        )
+        for language, label, payload, long_label, short_label in cases:
+            with self.subTest(language=language, platform=label):
+                self.post_language(language)
+                mock_security(self.page, payload)
+                mock_sandbox(self.page)
+                self.open_security()
+                panel = self.panel()
                 self.wait_until(
-                    lambda: warning.count() > 0 and warning.first.is_visible(),
+                    lambda: "Sandbox" in (panel.inner_text() or ""),
+                    timeout=15, message="Der Sicherheitsschritt blieb leer")
+                self.assert_header_warning(long_label, short_label)
+                continue_button = self.page.locator(
+                    "[data-nv-security-continue]")
+                self.assertTrue(
+                    continue_button.is_disabled(),
+                    "Ohne Zustimmung darf 'Weiter' nicht frei sein")
+        self.assert_no_page_errors()
+
+    def test_finish_shows_permanent_sandbox_unavailable_status(self):
+        """Vorbedingung: Security-Schritt in ``/api/setup`` meldet
+        ``params.available is False`` – einmal erledigt/bestätigt
+        (``security_unavailable_acknowledged``), einmal wartend ohne
+        Zustimmung (``security_no_sandbox``), DE und EN.
+
+        Aktion: Finish-Schritt öffnen und den Statusblock lesen; danach
+        seinen Sprung zum Sicherheitsschritt auslösen. Erwartung: ein
+        sichtbarer Block ``[data-nv-finish-sandbox-unavailable]`` mit
+        ausdrücklichem „Sandbox nicht verfügbar“ / „Sandbox not available“,
+        der Folge „Agenten laufen ohne Schreibgrenze“ und einem Sprung,
+        der genau den Sicherheitsschritt öffnet – unabhängig von der
+        Zustimmung und auch im erledigten Zustand. EN zeigt keine
+        deutschen Reste. Fehlerfall: der Status verschwindet mit done/
+        Zustimmung oder steht nur in der Fehlstellenliste.
+        """
+        unavailable_ack = {
+            "state": "done",
+            "code": "security_unavailable_acknowledged",
+            "params": {"state": "linux_no_bwrap", "available": False},
+            "message": (
+                "Sandbox nicht verfügbar: Agenten laufen ohne "
+                "Schreibgrenze; die Zustimmung ist gespeichert."),
+            "hint": "", "updated": ACK_TIME,
+        }
+        unavailable_waiting = {
+            "state": "waiting",
+            "code": "security_no_sandbox",
+            "params": {"state": "linux_no_bwrap", "available": False},
+            "message": "Auf diesem System ist keine Sandbox verfügbar.",
+            "hint": (
+                "Die Sandbox braucht das Paket bubblewrap und Adminrechte "
+                "(sudo). Lass bubblewrap von einer Administratorin, einem "
+                "Administrator oder eurer IT installieren oder bestätige "
+                "den Betrieb ohne Sandbox."),
+            "updated": None,
+        }
+        cases = (
+            ("de_done_ack", "de", unavailable_ack),
+            ("de_waiting", "de", unavailable_waiting),
+            ("en_done_ack", "en", unavailable_ack),
+        )
+        for label, language, security_step in cases:
+            with self.subTest(case=label):
+                self.post_language(language)
+                mock_setup_sync(self.page, finish_setup_payload(security_step))
+                mock_security(self.page, security_payload(
+                    bwrap=False, distro="fedora", projects=[], sudo=False))
+                mock_sandbox(self.page)
+                self.open_setup()
+                self.select_step("finish")
+                block = find_visible(
+                    self.page, "[data-nv-finish-sandbox-unavailable]",
+                    timeout=15)
+                self.assertEqual(
+                    1, self.page.locator(
+                        "[data-nv-finish-sandbox-unavailable]").count(),
+                    "Der Finish-Sandbox-Statusblock fehlt oder ist mehrfach")
+                text = block.inner_text() or ""
+                if language == "de":
+                    self.assertIn(HEADER_LABEL_UNAVAILABLE_DE, text,
+                                  "Der DE-Status ‚Sandbox nicht verfügbar‘ "
+                                  "fehlt: " + repr(text))
+                    self.assertRegex(
+                        text.lower(),
+                        r"agenten[^.\n]*ohne schreibgrenze|ohne schreibgrenze")
+                else:
+                    self.assertIn(HEADER_LABEL_UNAVAILABLE_EN, text,
+                                  "Der EN-Status ‚Sandbox not available‘ "
+                                  "fehlt: " + repr(text))
+                    self.assertRegex(
+                        text.lower(),
+                        r"agents?[^.\n]*without[^.\n]*write boundary"
+                        r"|without a write boundary")
+                    self.assertNotIn(HEADER_LABEL_UNAVAILABLE_DE, text,
+                                     "Der DE-Status blieb in EN stehen: "
+                                     + repr(text))
+                    self.assertNotIn("Schreibgrenze", text,
+                                     "Deutscher Text blieb in EN stehen: "
+                                     + repr(text))
+                controls = block.locator("button,a,[role='button']")
+                jump = None
+                for index in range(controls.count()):
+                    if controls.nth(index).is_visible():
+                        jump = controls.nth(index)
+                        break
+                self.assertIsNotNone(
+                    jump, "Der Statusblock hat keinen Sprung zum "
+                          "Sicherheitsschritt: " + repr(text))
+                jump.click()
+                self.wait_until(
+                    lambda: self.page.locator(
+                        "[role='tab'][data-nv-step='security']"
+                        "[aria-selected='true']").count() > 0,
                     timeout=15,
-                    message="Die Header-Warnung wurde nicht sichtbar")
-                self.assertEqual(
-                    expected, warning.first.get_attribute("aria-label"),
-                    "Das Header-Warnlabel stimmt nicht (%s)" % language)
-                self.assertEqual(
-                    expected, warning.first.get_attribute("title"),
-                    "Der Header-Warntitel stimmt nicht (%s)" % language)
+                    message="Der Sprung öffnete nicht den Sicherheitsschritt")
+        self.assert_no_page_errors()
+
+    def test_finish_without_unavailable_sandbox_shows_no_status_block(self):
+        """Vorbedingung: Security-Schritt verfügbar/erledigt
+        (``params.available is True``, ``security_ok``).
+
+        Aktion: Finish-Schritt öffnen. Erwartung: der Finish-Panel ist
+        gerendert, aber kein ``[data-nv-finish-sandbox-unavailable]``-Block
+        erscheint. Fehlerfall: der Unavailable-Block steht auch bei
+        verfügbarer Sandbox.
+        """
+        self.post_language("de")
+        security_step = {
+            "state": "done", "code": "security_ok",
+            "params": {"state": "linux_bwrap", "available": True,
+                       "projects": ["alpha"]},
+            "message": "Die Sandbox ist für mindestens ein Projekt eingeschaltet.",
+            "hint": "", "updated": ACK_TIME,
+        }
+        mock_setup_sync(self.page, finish_setup_payload(security_step))
+        mock_security(self.page, security_payload(
+            projects=[{"name": "alpha", "sandbox": "on"}]))
+        mock_sandbox(self.page)
+        self.open_setup()
+        self.select_step("finish")
+        finish = find_visible(self.page, "[data-nv-finish]", timeout=15)
+        self.assertIn("Fertig", finish.inner_text() or "")
+        self.assertEqual(
+            0, self.page.locator(
+                "[data-nv-finish-sandbox-unavailable]").count(),
+            "Bei verfügbarer Sandbox darf kein Unavailable-Block erscheinen")
         self.assert_no_page_errors()
 
     def test_security_shows_availability_and_an_expandable_help(self):

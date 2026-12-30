@@ -109,6 +109,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {'Agenten & Teams': 'Agents & Teams',
       'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'No sandbox active – agents without a write boundary',
+      'Sandbox nicht verfügbar – Agenten ohne Schreibgrenze': 'Sandbox not available – agents without a write boundary',
+      'Sandbox nicht verfügbar': 'Sandbox not available',
       'Kein zentraler Vibe-Agent definiert.': 'No central Vibe agent is defined.',
       'Agenten öffnen': 'Open agents',
       'Globale Einstellungen': 'Global settings',
@@ -122,6 +124,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Sandbox': 'No sandbox'},
     de: {'Agenten & Teams': 'Agenten & Teams',
       'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze',
+      'Sandbox nicht verfügbar – Agenten ohne Schreibgrenze': 'Sandbox nicht verfügbar – Agenten ohne Schreibgrenze',
+      'Sandbox nicht verfügbar': 'Sandbox nicht verfügbar',
       'Kein zentraler Vibe-Agent definiert.': 'Kein zentraler Vibe-Agent definiert.',
       'Agenten öffnen': 'Agenten öffnen',
       'Globale Einstellungen': 'Globale Einstellungen',
@@ -149,11 +153,16 @@ NV.views.evaluations = function (context, token) {
         tr('Auswertungen sind hier noch nicht verfügbar.'))));
 };
 
-/* GH-291: Gemeinsame Sandbox-Warnung. Sie erscheint nur, wenn eine
-   Zustimmung gespeichert ist und für kein Projekt eine Sandbox aktiv ist. */
+/* GH-291/GH-494: Gemeinsame Sandbox-Warnung. Sie erscheint, solange die
+   Plattform keine Sandbox anbietet, oder wenn eine Zustimmung gespeichert
+   ist und für kein Projekt eine Sandbox aktiv ist. Bei nicht verfügbarer
+   Plattform bleibt sie unabhängig von der Zustimmung sichtbar. */
 NV.applySandboxWarning = function (data) {
   var button = document.querySelector('[data-nv-sandbox-warning]');
   if (!button) return;
+  var platform = data && data.platform && typeof data.platform === 'object'
+    ? data.platform : {};
+  var unavailable = platform.available === false;
   var consent = !!(data && data.consent && data.consent.given);
   var projects = data && Array.isArray(data.projects) ? data.projects : [];
   var active = projects.some(function (project) {
@@ -163,7 +172,15 @@ NV.applySandboxWarning = function (data) {
     var state = String(sandbox.state || '');
     return state === 'on' || state === '1' || state === 'true' || state === 'yes';
   });
-  button.hidden = !(consent && !active);
+  var label = button.querySelector('[data-nv-sandbox-label]');
+  if (unavailable) {
+    setChromeLabel(button, 'Sandbox nicht verfügbar – Agenten ohne Schreibgrenze');
+    if (label) setTx(label, tr('Sandbox nicht verfügbar'));
+  } else {
+    setChromeLabel(button, 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze');
+    if (label) setTx(label, tr('Keine Sandbox'));
+  }
+  button.hidden = !(unavailable || (consent && !active));
 };
 
 NV.refreshSandboxWarning = function () {

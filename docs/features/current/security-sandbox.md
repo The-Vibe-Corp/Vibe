@@ -86,12 +86,38 @@ permissions and gates bound agent work, and a sandbox can limit writes.
   `data-nv-sandbox-no-admin` block with the practical consequences: agents
   run without a write boundary, the condition applies to this installation
   while bubblewrap is missing (not only in a test environment), and the ⚠
-  header warning remains until a sandbox is active. Windows and macOS show
-  that bubblewrap is the only sandbox, that Vibe can run in WSL with
-  bubblewrap, and that macOS currently has no sandbox. The header warning label
-  is "Keine Sandbox aktiv – Agenten ohne Schreibgrenze" / "No sandbox active –
-  agents without a write boundary". The step never labels an unavailable
-  platform as "off".
+  header warning remains until a sandbox is active. It additionally shows
+  `data-nv-sandbox-prerequisites` (bubblewrap plus admin/sudo, install command,
+  admin/IT contact path, and that the sandbox cannot be activated without
+  admin rights), `data-nv-sandbox-limits` (no write boundary, writing in home,
+  other projects and `.vibe` files, loss of `.vibe` protection and the write
+  boundary for runs/package verification, while reading and network stay
+  unrestricted even with a sandbox), and `data-nv-sandbox-fallback` (no
+  user-local or container-based fallback; Podman and Docker are not a
+  sandbox). Windows and macOS show that bubblewrap is the only sandbox, that
+  Vibe can run in WSL with bubblewrap, and that macOS currently has no
+  sandbox; they never show the Linux-only no-admin block. The step never labels
+  an unavailable platform as "off".
+- Setup probes report unavailable-without-consent as `security_no_sandbox`
+  (waiting, hint naming `bubblewrap` package, `sudo`/admin rights, and the
+  administrator/IT contact path or continuing without a sandbox), and
+  unavailable-with-consent as `security_unavailable_acknowledged` (done,
+  "Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung
+  ist gespeichert."), while available-with-consent keeps
+  `security_acknowledged`.
+- The header sandbox warning is permanently visible when the platform has no
+  available sandbox, independent of consent, and uses the label "Sandbox nicht
+  verfügbar – Agenten ohne Schreibgrenze" / "Sandbox not available – agents
+  without a write boundary" with the short label "Sandbox nicht verfügbar" /
+  "Sandbox not available". The old label "Keine Sandbox aktiv – Agenten ohne
+  Schreibgrenze" / "No sandbox active – agents without a write boundary"
+  remains for an available platform with consent and no active project sandbox.
+- When the security step reports `params.available === false`, the Finish step
+  permanently renders `data-nv-finish-sandbox-unavailable` ("Sandbox nicht
+  verfügbar" / "Sandbox not available", consequence "Agenten laufen ohne
+  Schreibgrenze" / "agents without a write boundary", with a button opening
+  the security step), independent of consent and even when the security step
+  is done. No such block appears when the sandbox is available.
 - `GET /api/setup/security` additionally returns `sandbox_all`
   (`enabled`/`total`/`on` over prepared non-demo projects) and
   `consent_required`; the UI uses the server values and falls back to deriving
@@ -134,6 +160,16 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 - The continue action stays disabled while `consent_required` is true and no
   consent is stored. Consent is not required when the platform is available and
   every prepared non-demo project is already sandboxed (or there are none).
+
+### Fresh Fedora Cloud test path
+
+For a clean system test on a fresh Fedora Cloud image, install bubblewrap with
+`sudo dnf install -y bubblewrap`, verify `bwrap --version` and
+`bwrap --ro-bind / / -- true`, then open the setup Security step and run
+`vibe sandbox <project> status` or `vibe sandbox <project> check`. Repeat
+without sudo to confirm the prerequisites/limits/no-fallback blocks, the
+permanent unavailable header warning, and the Finish status, including their
+display and persistence without consent.
 
 ### Assistant sandbox (GH-307)
 
@@ -248,7 +284,8 @@ gap, not current behavior.
 - Sandbox and write permissions: [AP1](../AP1.md), [F3](../F3.md),
   [F7](../F7.md), [B7-subagent-permissions](../B7-subagent-permissions.md),
   [GH-202](../GH-202.md), [GH-307](../GH-307.md), [GH-337](../GH-337.md),
-  [GH-370](../GH-370.md), [GH-471](../GH-471.md).
+  [GH-370](../GH-370.md), [GH-411](../GH-411.md), [GH-471](../GH-471.md),
+  [GH-494](../GH-494.md).
 - Data and process safety: [V-003](../V-003.md), [V-005](../V-005.md).
 - Keys and secrets: [AP23](../AP23.md),
   [GH-155](../GH-155.md),

@@ -26,6 +26,27 @@ Missing optional components must not silently break core functionality.
 | Ticket cannot be completed | Acceptance criteria or evidence are missing | Add acceptance criteria and verification evidence |
 | Update overwrites settings | Not expected; personal settings must be preserved | Review backups and report an issue |
 
+## Sandbox unavailable
+
+Vibe's sandbox uses bubblewrap only and requires administrator rights (`sudo`).
+Without admin help the sandbox cannot be activated; ask an administrator or IT
+to install the `bubblewrap` package. There is no user-local or container-based
+fallback: Podman and Docker are not used as a sandbox.
+
+Without a sandbox, agents run without a write boundary. They may write anywhere
+the account has access, including `home`, other projects, and `.vibe` files;
+the `.vibe` protection and the write boundary for runs and package
+verification no longer apply. Reading and network remain unrestricted even with
+a sandbox. The header warning and the Finish step permanently show "Sandbox
+not available", independent of a stored consent.
+
+Test path on a fresh Fedora Cloud image: install `bubblewrap` with
+`sudo dnf install -y bubblewrap`, verify `bwrap --version` and
+`bwrap --ro-bind / / -- true`, then open the setup Security step and run
+`vibe sandbox <project> status` or `vibe sandbox <project> check`. Without
+sudo, setup must explain that an administrator or IT is needed and keep the
+unavailable warning and Finish status visible.
+
 ## Logs
 
 Vibe provides live logs and separate verification logs. These help you trace agent runs, verification, and failures independently.

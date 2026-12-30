@@ -383,9 +383,9 @@ def _security_probe(paths):
         if given:
             return {
                 "state": "done",
-                "code": "security_acknowledged",
+                "code": "security_unavailable_acknowledged",
                 "params": params,
-                "message": "Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.",
+                "message": "Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.",
                 "hint": "",
             }
         return {
@@ -393,7 +393,7 @@ def _security_probe(paths):
             "code": "security_no_sandbox",
             "params": params,
             "message": "Auf diesem System ist keine Sandbox verfügbar.",
-            "hint": "Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.",
+            "hint": "Die Sandbox braucht das Paket bubblewrap und Adminrechte (sudo). Lass bubblewrap von einer Administratorin, einem Administrator oder eurer IT installieren oder bestätige den Betrieb ohne Sandbox.",
         }
     names = vibe_projects.projects()
     enabled = []

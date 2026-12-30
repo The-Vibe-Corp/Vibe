@@ -412,6 +412,29 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
             "No sandbox active – agents without a write boundary",
             entries.get("Keine Sandbox aktiv – Agenten ohne Schreibgrenze"))
 
+    def test_unavailable_sandbox_header_warning_label_has_contracted_english_entry(self):
+        """Precondition: the effective English dictionaries.
+        Action: look up the unavailable-platform header label and the
+        ``security_unavailable_acknowledged`` message.
+        Expected: the header label resolves exactly to "Sandbox not
+        available – agents without a write boundary" and the acknowledged
+        message resolves to a different, non-empty English text naming the
+        unavailable sandbox / missing write boundary. Failure: the
+        permanent header warning or the finish message stays German in
+        English mode, or collapses into the generic acknowledged text.
+        """
+        entries = _english_entries()
+        self.assertEqual(
+            "Sandbox not available – agents without a write boundary",
+            entries.get("Sandbox nicht verfügbar – Agenten ohne Schreibgrenze"))
+        english = entries.get(
+            "Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; "
+            "die Zustimmung ist gespeichert.")
+        self.assertTrue(english, "no English entry for the unavailable message")
+        low = english.lower()
+        self.assertIn("sandbox", low)
+        self.assertRegex(low, r"not available|unavailable|without a write boundary")
+
     def test_new_sandbox_without_bwrap_texts_have_english_entries(self):
         """Precondition: the effective English dictionaries.
         Action: look up each new German security-step text (the
@@ -433,7 +456,8 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
             "Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.",
             "Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet.",
             "Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap installieren; auf macOS gibt es derzeit keine Sandbox.",
-            "Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.",
+            "Die Sandbox braucht das Paket bubblewrap und Adminrechte (sudo). Lass bubblewrap von einer Administratorin, einem Administrator oder eurer IT installieren oder bestätige den Betrieb ohne Sandbox.",
+            "Sandbox nicht verfügbar: Agenten laufen ohne Schreibgrenze; die Zustimmung ist gespeichert.",
         )
         for german in german_texts:
             with self.subTest(german=german):
