@@ -1036,6 +1036,47 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
                     self.assert_language(
                         lang, "setup %s hint" % name, hint)
 
+    def test_opencode_access_missing_message_and_hint_render_in_ui_language(self):
+        """GH-492: Die Meldung zu ``opencode_access_missing`` ist DE/EN sauber.
+
+        Precondition: the frontend code tables ``NV_SETUP_CODE_MESSAGES``
+        and ``NV_SETUP_CODE_HINTS`` from ``nova-setup.js``.
+        Action: render a step carrying the new code through the frontend
+        code tables (``nvSetupMessage``/``nvSetupHint``) in both languages.
+        Expected: both the message and the hint exist, are non-empty, differ
+        between the languages, render without foreign-language markers, and
+        name the missing provider/access in each language. Failure: the
+        installed-but-not-connected OpenCode step stays German in English
+        mode, leaks English in German mode, or shows a raw code.
+        """
+        probe = {
+            "code": "opencode_access_missing",
+            "params": {"version": "2.7.0"},
+            "message": "",
+            "hint": "",
+        }
+        self.assertIn(
+            "opencode_access_missing", self.messages,
+            "NV_SETUP_CODE_MESSAGES ohne opencode_access_missing")
+        self.assertIn(
+            "opencode_access_missing", self.hints,
+            "NV_SETUP_CODE_HINTS ohne opencode_access_missing")
+
+        rendered = {lang: self._rendered(lang, probe) for lang in LANGS}
+        self.assertNotEqual(rendered["de"][0], rendered["en"][0], rendered)
+        self.assertNotEqual(rendered["de"][1], rendered["en"][1], rendered)
+        for lang in LANGS:
+            message, hint = rendered[lang]
+            self.assert_language(
+                lang, "opencode_access_missing message", message)
+            self.assert_language(
+                lang, "opencode_access_missing hint", hint)
+        self.assertRegex(
+            rendered["de"][0], r"(?i)anbieter|zugang|provider",
+            rendered["de"][0])
+        self.assertRegex(
+            rendered["en"][0], r"(?i)provider|access", rendered["en"][0])
+
     def test_security_no_sandbox_hint_asks_to_install_bubblewrap_or_consent(self):
         """Precondition: the ``security_no_sandbox`` probe and hint table.
         Action: read the frontend hint and the backend probe hint.

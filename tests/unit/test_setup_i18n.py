@@ -285,6 +285,64 @@ class SetupI18nCoverageTest(unittest.TestCase):
         self.assertNotEqual(de[hint], en[hint],
                             "Der Sperrhinweis ist nicht übersetzt")
 
+    def test_opencode_access_missing_code_texts_are_bilingual(self):
+        """GH-492: Der neue Code ``opencode_access_missing`` ist DE/EN da.
+
+        Vorbedingung: die Code-Tabellen ``NV_SETUP_CODE_MESSAGES`` und
+        ``NV_SETUP_CODE_HINTS`` in ``nova-setup.js`` sowie der
+        ``VIBE_I18N.extend``-Block derselben Datei.
+        Aktion: beide Tabelleneinträge zum Code lesen und ihre deutschen
+        Quelltexte in beiden Sprachen des Extend-Blocks nachschlagen.
+        Erwartung: Meldung und Hinweis sind vorhanden, nicht leer, auf
+        Deutsch der Quelltext selbst und auf Englisch übersetzt, mit
+        gleichen Platzhaltern; die Meldung nennt in beiden Sprachen den
+        fehlenden Provider-/Zugangszusammenhang. Fehlerfall: der Schritt
+        oder der Abschluss zeigt den deutschen Text im Englischen (oder
+        umgekehrt) oder einen rohen Code.
+        """
+        text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        tables = {}
+        for name in ("NV_SETUP_CODE_MESSAGES", "NV_SETUP_CODE_HINTS"):
+            marker = re.search(r"\b" + re.escape(name) + r"\s*=\s*\{", text)
+            self.assertIsNotNone(marker, "Tabelle %s fehlt" % name)
+            tables[name] = dict(_bare_pairs(
+                _object_after(text, marker.end() - 1)))
+
+        en_entries, de_entries = _setup_extend_entries()
+        for table_name, table in tables.items():
+            with self.subTest(table=table_name):
+                self.assertIn(
+                    "opencode_access_missing", table,
+                    "%s kennt opencode_access_missing nicht" % table_name)
+                german = table["opencode_access_missing"]
+                self.assertTrue(german.strip(), table_name)
+                self.assertEqual(german, de_entries.get(german),
+                                 "Deutsch ist nicht der Quelltext selbst")
+                english = en_entries.get(german, "")
+                self.assertTrue(english.strip(), table_name)
+                self.assertNotEqual(german, english, table_name)
+                self.assertEqual(
+                    _placeholders(german), _placeholders(english), table_name)
+
+        # Die Schleife oben hat den Code in beiden Tabellen belegt.
+        message_de = tables["NV_SETUP_CODE_MESSAGES"][
+            "opencode_access_missing"]
+        message_en = en_entries.get(message_de, "")
+        self.assertRegex(
+            message_de, r"(?i)anbieter|zugang|provider", message_de)
+        self.assertRegex(
+            message_de,
+            r"(?i)nicht verbunden|kein[^.]*?(verbunden|anbieter|zugang|provider)"
+            r"|noch nicht|fehlt|nicht eingerichtet",
+            message_de)
+        self.assertRegex(
+            message_en, r"(?i)provider|access", message_en)
+        self.assertRegex(
+            message_en,
+            r"(?i)not connected|no [^.]*connected|missing|not yet"
+            r"|no (provider|access)",
+            message_en)
+
     def test_vibe_agent_step_and_panel_labels_are_bilingual(self):
         """GH-339: Der neue Pflichtschritt und seine Formularfelder DE/EN.
 
