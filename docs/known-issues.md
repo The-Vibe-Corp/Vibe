@@ -72,6 +72,24 @@ an accepted signature only for the named environment.
 - **Next step:** Make the remaining case deterministic or isolate its
   temporary directory; do not add a baseline entry for a flaky unit test.
 
+## Load-dependent timeout in `tests.unit.test_setup`
+
+- **Observation:** In the GH-510 `full` run (parallel load),
+  `SetupApiTest.test_get_setup_returns_no_project_guide_by_default` failed
+  with `TimeoutError: timed out` in `http.client`, giving module signature
+  `sha256:0d74a32dd3fb24b0f60ccfd5d10ef12ab08819a158e7bf1984515785701f3fc8`.
+  The module is not in `tests/verify-baseline.json` for `head_of_vibe`, so
+  `full` exited 7 with it as a new regression.
+- **Impact:** The `full` gate can report this module as a new regression even
+  though no package change touches it; the GH-510 module
+  `tests.unit.test_setup_systemcheck` was green in the same run.
+- **Evidence:** The single test passes in isolation on both the GH-510
+  worktree (1 test OK, 2.954 s) and the unchanged scratch baseline copy
+  (1 test OK, 3.007 s); no package change touches that module, so this is
+  consistent with a pre-existing load-dependent flake.
+- **Next step:** Make the setup HTTP fixture wait robust under parallel load
+  or raise its timeout; do not add a baseline entry for a flaky unit test.
+
 ## Pre-existing failure in `tests.unit.test_settings`
 
 - **Observation:** `PrepareRuntimeOwnerTest.test_dead_owner_is_taken_over`

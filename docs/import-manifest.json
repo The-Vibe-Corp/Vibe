@@ -1,6 +1,19 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-510",
+   "dateien": [
+    "tests/unit/test_setup_systemcheck.py",
+    "docs/features/GH-510.md",
+    "docs/features/README.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-510-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-510 (instabiler Doctor-Sprachtest im parallelen full-Lauf): DoctorFixture.setUp fixiert vibe_cli.shutil.disk_usage auf einen konstanten Wert (free=100 GiB) wie im Praezedenzfall test_ui_language_consistency, damit params[\"bytes\"], GB-Label und ok-Flag der Eintraege disk_workspace und disk_home zwischen den Aufrufen fuer en, de und Default nicht mehr vom realen freien Speicher abhaengen. Die Sprachpruefung bleibt unveraendert streng (vollstaendiger Dict-Vergleich, Default-Englisch, deutsche Lokalisierung); keine Assertion gelockert, kein Baseline-Eintrag. Keine importierte Programmdatei geaendert; Manifestgroessen und SHA-256 unveraendert; Doku-Eintrag und Feature-Index ergaenzt. known-issues haelt den im full-Lauf beobachteten lastabhaengigen Timeout in tests.unit.test_setup fest (isoliert auf Worktree und Baseline gruen)."
+  },
+  {
    "arbeitspaket": "GH-499",
    "dateien": [
     "bin/web/nova-core-shell.js",
