@@ -394,7 +394,15 @@ def result_info(vibe, name, tid):
             # /api/subagents: ohne Sitzungsname nicht prüfbar (Registerzustand
             # bleibt), ohne lebende Sitzung nachweislich ``ended``.
             session = str(run_record.get("session") or "")
-            live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            live = (
+                vibe.tmux_session_state(
+                    session,
+                    own_socket=True,
+                    tmux_tmpdir=run_record.get("tmux_tmpdir") or None,
+                )
+                if session
+                else None
+            )
             run_state = vibe_runs.effective_run_state(run_state, live)
         run_view = {
             "state": run_state,

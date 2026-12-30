@@ -30,7 +30,10 @@ import importlib.util
 import io
 import json
 import os
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1124,6 +1127,43 @@ class RuntimeFixture(unittest.TestCase):
     def runs_path(self):
         return self.logs / "runs.json"
 
+    @property
+    def instances_path(self):
+        return self.logs / "instances.json"
+
+    def write_instances(self, entries, version=1):
+        self.logs.mkdir(parents=True, exist_ok=True)
+        self.instances_path.write_text(
+            json.dumps({"version": version, "instances": entries}, indent=1) + "\n",
+            encoding="utf-8",
+        )
+
+    def instance_entry(
+        self, instance_id, kind="ui", session=None, tmux_tmpdir=None, pid=None, **extra
+    ):
+        runtime = self.logs
+        entry = {
+            "id": instance_id,
+            "kind": kind,
+            "profile": "prod",
+            "session": session or ("vibe-ui" if kind == "ui" else "vibe-server"),
+            "tmux_server": "default",
+            "tmux_tmpdir": str(tmux_tmpdir or (runtime / "tmux")),
+            "socket": "",
+            "pid": pid,
+            "started": "2026-12-30T00:00:00+0000",
+            "runtime": str(runtime),
+            "install": str(self.root / "_toolchain"),
+            "workspace": str(self.root / "Vibe"),
+        }
+        if kind == "ui":
+            entry["ui_port"] = 18400
+            entry["ui_bind"] = "127.0.0.1"
+        else:
+            entry["opencode_port"] = 18401
+        entry.update(extra)
+        return entry
+
     def write_runs_text(self, text):
         self.runs_path.write_text(text, encoding="utf-8")
 
@@ -1217,6 +1257,380 @@ class EmptyRunStateDirectTest(RuntimeFixture):
         self.assertIn("running", reasons[0])
 
 
+class InstanceRegistryGuardTest(RuntimeFixture):
+    """Der Guard liest das Instanzregister und unterscheidet ``nicht prüfbar``."""
+
+    def default_which(self, name):
+        return "/fake/tmux" if name == "tmux" else None
+
+    def connection_error_runner(self, unreachable_sessions=()):
+        targets = set(unreachable_sessions)
+
+        def runner(command, **kwargs):
+            if "has-session" in command:
+                target = command[-1]
+                if target in targets:
+                    return subprocess.CompletedProcess(
+                        command, 1, "",
+                        "error connecting to /missing/tmux-1/default "
+                        "(No such file or directory)",
+                    )
+                return subprocess.CompletedProcess(command, 1, "", "can't find session")
+            if "show-environment" in command:
+                return subprocess.CompletedProcess(command, 1, "", "can't find session")
+            return subprocess.CompletedProcess(command, 1, "", "")
+
+        return runner
+
+    def test_live_registry_entries_with_unreachable_namespace_block_as_not_checkable(self):
+        for kind, session, instance_id in (
+            ("ui", "vibe-ui", "inst-ui-1"),
+            ("server", "vibe-server", "inst-server-1"),
+        ):
+            with self.subTest(kind=kind):
+                entry = self.instance_entry(
+                    instance_id,
+                    kind=kind,
+                    session=session,
+                    tmux_tmpdir=self.root / "missing-tmux",
+                    pid=None,
+                )
+                self.write_instances([entry])
+                runner = self.connection_error_runner({session})
+                reasons = setup.running_installation(
+                    self.logs, runner=runner, which=self.default_which
+                )
+                text = " ".join(reasons)
+                self.assertTrue(reasons, "Die nicht prüfbare Live-Instanz muss sperren")
+                self.assertTrue(
+                    instance_id in text or session in text, reasons
+                )
+                self.assertTrue(
+                    "nicht prüfbar" in text.lower() or "nicht erreichbar" in text.lower(),
+                    reasons,
+                )
+                self.assertNotIn("verwaist", text.lower(), reasons)
+
+    def test_live_run_record_with_unreachable_recorded_namespace_blocks(self):
+        session = self.write_live_run("lauf-unklar", state="running")
+        record = json.loads(self.runs_path.read_text(encoding="utf-8"))
+        record["runs"][0]["tmux_tmpdir"] = str(self.root / "missing-tmux")
+        self.write_runs_text(json.dumps(record))
+        runner = self.connection_error_runner({session})
+        reasons = setup.running_installation(
+            self.logs, runner=runner, which=self.default_which
+        )
+        text = " ".join(reasons)
+        self.assertTrue(reasons, "Ein nicht prüfbarer Live-Lauf muss sperren")
+        self.assertIn("lauf-unklar", text)
+        self.assertTrue(
+            "nicht prüfbar" in text.lower() or "nicht erreichbar" in text.lower(), reasons
+        )
+        self.assertNotIn("verwaist", text.lower(), reasons)
+
+    def test_stale_registry_entry_without_session_and_dead_pid_is_ignored(self):
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()
+        entry = self.instance_entry(
+            "inst-ui-alt",
+            kind="ui",
+            session="vibe-ui",
+            tmux_tmpdir=self.logs / "tmux",
+            pid=process.pid,
+        )
+        self.write_instances([entry])
+
+        def runner(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, "", "")
+
+        reasons = setup.running_installation(
+            self.logs, runner=runner, which=self.default_which
+        )
+        self.assertEqual([], reasons)
+
+    def test_live_registry_pid_with_absent_session_blocks_conservatively(self):
+        entry = self.instance_entry(
+            "inst-ui-race",
+            kind="ui",
+            session="vibe-ui",
+            tmux_tmpdir=self.logs / "tmux",
+            pid=os.getpid(),
+        )
+        self.write_instances([entry])
+
+        def runner(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, "", "can't find session")
+
+        reasons = setup.running_installation(
+            self.logs, runner=runner, which=self.default_which
+        )
+        self.assertTrue(reasons, "Lebende PID ohne nachweisbar fehlende Sitzung sperrt")
+        self.assertNotIn("verwaist", " ".join(reasons).lower())
+
+    def test_corrupt_registry_blocks_as_unreadable(self):
+        self.write_instances([])
+        self.instances_path.write_text("{kein json", encoding="utf-8")
+        reasons = setup.running_installation(self.logs, which=self.no_tmux)
+        self.assertTrue(reasons)
+        self.assertTrue(any("nicht lesbar" in reason for reason in reasons), reasons)
+        self.assertTrue(any(str(self.instances_path) in reason for reason in reasons), reasons)
+
+    def test_missing_empty_or_whitespace_registry_is_not_a_block_reason(self):
+        for content in (None, "", "\n \t \n"):
+            with self.subTest(content=content):
+                if content is None:
+                    if self.instances_path.exists():
+                        self.instances_path.unlink()
+                else:
+                    self.write_instances([])
+                    self.instances_path.write_text(content, encoding="utf-8")
+                self.assertEqual(
+                    [], setup.running_installation(self.logs, which=self.no_tmux)
+                )
+
+    def identity_runner(self, runtime_marker):
+        def runner(command, **kwargs):
+            target = None
+            if "-t" in command:
+                target = command[command.index("-t") + 1]
+            if "has-session" in command:
+                if target == "vibe-ui":
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                return subprocess.CompletedProcess(command, 1, "", "can't find session")
+            if "show-environment" in command:
+                if target != "vibe-ui":
+                    return subprocess.CompletedProcess(command, 1, "", "can't find session")
+                if "VIBE_RUNTIME" in command:
+                    if runtime_marker is None:
+                        return subprocess.CompletedProcess(
+                            command, 1, "unknown variable: VIBE_RUNTIME", ""
+                        )
+                    return subprocess.CompletedProcess(
+                        command, 0, "VIBE_RUNTIME=" + runtime_marker + "\n", ""
+                    )
+                if "VIBE_MANAGED" in command:
+                    return subprocess.CompletedProcess(command, 0, "VIBE_MANAGED=ui\n", "")
+                lines = ["VIBE_MANAGED=ui"]
+                if runtime_marker is not None:
+                    lines.append("VIBE_RUNTIME=" + runtime_marker)
+                return subprocess.CompletedProcess(command, 0, "\n".join(lines) + "\n", "")
+            return subprocess.CompletedProcess(command, 1, "", "")
+
+        return runner
+
+    def test_fixed_session_of_another_runtime_does_not_block(self):
+        runner = self.identity_runner(str(self.root / "other-runtime"))
+        reasons = setup.running_installation(
+            self.logs, runner=runner, which=self.default_which
+        )
+        self.assertEqual([], reasons)
+
+    def test_fixed_session_with_own_runtime_marker_blocks(self):
+        runner = self.identity_runner(str(self.logs))
+        reasons = setup.running_installation(
+            self.logs, runner=runner, which=self.default_which
+        )
+        self.assertTrue(any("vibe-ui" in reason for reason in reasons), reasons)
+
+    def test_fixed_session_without_runtime_marker_still_blocks(self):
+        runner = self.identity_runner(None)
+        reasons = setup.running_installation(
+            self.logs, runner=runner, which=self.default_which
+        )
+        self.assertTrue(any("vibe-ui" in reason for reason in reasons), reasons)
+
+
+class RuntimeNamespaceGuardTest(unittest.TestCase):
+    """Guard sieht echte Sitzungen in ``<runtime>/tmux`` und recorded namespaces.
+
+    Ein PATH-Waechter weist tmux-Aufrufe ohne effektives ``TMUX_TMPDIR`` ab,
+    damit weder der alte Stand noch ein Fehler den gemeinsamen Server unter
+    ``/tmp`` anfassen kann.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.logs = self.root / "logs"
+        self.logs.mkdir()
+        real_tmux = shutil.which("tmux")
+        self.assertIsNotNone(real_tmux)
+        self.guard_bin = self.root / "tmux-guard-bin"
+        self.guard_bin.mkdir()
+        script = self.guard_bin / "tmux"
+        script.write_text(
+            "#!/bin/bash\n"
+            'if [ -n "${TMUX:-}" ] || [ -n "${TMUX_PANE:-}" ]; then\n'
+            '  echo "test-tmux-guard: inherited TMUX/TMUX_PANE" >&2\n'
+            "  exit 97\n"
+            "fi\n"
+            'if [ -z "${TMUX_TMPDIR:-}" ]; then\n'
+            '  echo "test-tmux-guard: TMUX_TMPDIR unset" >&2\n'
+            "  exit 96\n"
+            "fi\n"
+            "exec " + shlex.quote(real_tmux) + ' "$@"\n',
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        self.tmux_dirs = []
+        self.saved_env = {}
+        for key in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR"):
+            self.saved_env[key] = os.environ.pop(key, None)
+
+    def tearDown(self):
+        for directory in self.tmux_dirs:
+            if directory.is_dir():
+                subprocess.run(
+                    ["tmux", "kill-server"],
+                    env=self.clean_env(directory),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+        for key, value in self.saved_env.items():
+            if value is not None:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    @staticmethod
+    def clean_env(directory):
+        env = dict(os.environ)
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = str(directory)
+        return env
+
+    def make_namespace(self, name):
+        directory = self.root / name
+        directory.mkdir()
+        directory.chmod(0o700)
+        self.tmux_dirs.append(directory)
+        return directory
+
+    def start_session(self, directory, session, kind, runtime, socket_name=None):
+        env = self.clean_env(directory)
+        prefix = ["-L", socket_name] if socket_name else []
+        result = subprocess.run(
+            [
+                "tmux", *prefix, "new-session", "-d", "-s", session,
+                "-e", "VIBE_MANAGED=" + kind,
+                "-e", "VIBE_RUNTIME=" + str(runtime),
+                "-e", "VIBE_PROFILE=prod",
+                "--", "bash", "-lc", "sleep 120",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def guard_which(self, name):
+        if name == "tmux":
+            return str(self.guard_bin / "tmux")
+        return "/fake/" + name
+
+    def write_instances(self, entries):
+        (self.logs / "instances.json").write_text(
+            json.dumps({"version": 1, "instances": entries}, indent=1) + "\n",
+            encoding="utf-8",
+        )
+
+    def entry(self, instance_id, kind, session, tmux_tmpdir, pid=None):
+        data = {
+            "id": instance_id,
+            "kind": kind,
+            "profile": "prod",
+            "session": session,
+            "tmux_server": "default",
+            "tmux_tmpdir": str(tmux_tmpdir),
+            "socket": "",
+            "pid": pid,
+            "started": "2026-12-30T00:00:00+0000",
+            "runtime": str(self.logs),
+            "install": str(self.root / "_toolchain"),
+            "workspace": str(self.root / "Vibe"),
+        }
+        if kind == "ui":
+            data["ui_port"] = 18400
+            data["ui_bind"] = "127.0.0.1"
+        else:
+            data["opencode_port"] = 18401
+        return data
+
+    def test_live_entries_in_runtime_tmux_are_detected_without_caller_env(self):
+        runtime_tmux = self.logs / "tmux"
+        runtime_tmux.mkdir()
+        runtime_tmux.chmod(0o700)
+        self.tmux_dirs.append(runtime_tmux)
+        self.start_session(runtime_tmux, "vibe-ui", "ui", self.logs)
+        self.start_session(runtime_tmux, "vibe-server", "server", self.logs)
+        self.write_instances(
+            [
+                self.entry("inst-ui-live", "ui", "vibe-ui", runtime_tmux),
+                self.entry("inst-server-live", "server", "vibe-server", runtime_tmux),
+            ]
+        )
+
+        reasons = setup.running_installation(self.logs, which=self.guard_which)
+
+        text = " ".join(reasons)
+        self.assertTrue(
+            "vibe-ui" in text or "inst-ui-live" in text,
+            "Die UI-Sitzung in <runtime>/tmux muss der Guard sehen:\n" + text,
+        )
+        self.assertTrue(
+            "vibe-server" in text or "inst-server-live" in text,
+            "Die Server-Sitzung in <runtime>/tmux muss der Guard sehen:\n" + text,
+        )
+
+    def test_live_entry_in_recorded_namespace_is_detected_without_caller_env(self):
+        recorded = self.make_namespace("recorded-tmux")
+        self.start_session(recorded, "vibe-ui-alt", "ui", self.logs)
+        self.write_instances(
+            [
+                self.entry("inst-ui-recorded", "ui", "vibe-ui-alt", recorded),
+            ]
+        )
+
+        reasons = setup.running_installation(self.logs, which=self.guard_which)
+
+        text = " ".join(reasons)
+        self.assertTrue(
+            "inst-ui-recorded" in text or "vibe-ui-alt" in text,
+            "Der Guard muss das aufgezeichnete Namensraum nutzen:\n" + text,
+        )
+
+    def test_live_run_record_in_recorded_namespace_is_detected(self):
+        recorded = self.make_namespace("run-recorded")
+        self.start_session(
+            recorded, "vibe-lauf", "run", self.logs, socket_name="vibe-lauf"
+        )
+        (self.logs / "runs.json").write_text(
+            json.dumps(
+                {
+                    "runs": [
+                        {
+                            "id": "lauf-recorded",
+                            "state": "running",
+                            "session": "vibe-lauf",
+                            "project": str(self.root / "proj"),
+                            "tmux_tmpdir": str(recorded),
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        reasons = setup.running_installation(self.logs, which=self.guard_which)
+
+        text = " ".join(reasons)
+        self.assertIn("lauf-recorded", text)
+        self.assertIn("running", text)
+        self.assertNotIn("nicht prüfbar", text.lower())
+
+
 class InstallerFixture(RuntimeFixture):
     """Echte temporäre Installation plus bereinigter CLI-Harness."""
 
@@ -1273,6 +1687,70 @@ class InstallerFixture(RuntimeFixture):
     @staticmethod
     def all_tools(name):
         return "/fake/" + name
+
+
+class InstanceRegistryUpdateGuardTest(InstallerFixture):
+    """Ein nicht prüfbarer Registereintrag sperrt das Update als solcher."""
+
+    def test_update_refuses_when_registry_namespace_is_unreachable(self):
+        self.prepare_update()
+        self.logs.mkdir(parents=True)
+        self.logs.joinpath("instances.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "instances": [
+                        {
+                            "id": "inst-ui-unklar",
+                            "kind": "ui",
+                            "profile": "prod",
+                            "session": "vibe-ui",
+                            "tmux_server": "default",
+                            "tmux_tmpdir": str(self.root / "missing-tmux"),
+                            "socket": "",
+                            "pid": None,
+                            "ui_port": 18400,
+                            "ui_bind": "127.0.0.1",
+                            "started": "2026-12-30T00:00:00+0000",
+                            "runtime": str(self.vibe / "_logs"),
+                            "install": str(self.toolchain),
+                            "workspace": str(self.vibe),
+                        }
+                    ],
+                },
+                indent=1,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        def which(name):
+            return "/fake/" + name
+
+        def runner(command, **kwargs):
+            if "has-session" in command:
+                return subprocess.CompletedProcess(
+                    command, 1, "",
+                    "error connecting to /missing/tmux-1/default "
+                    "(No such file or directory)",
+                )
+            return subprocess.CompletedProcess(command, 1, "", "")
+
+        code, output = self.run_main(
+            ["--yes", "--update", "--vibe", str(self.vibe)],
+            which=which,
+            runner=runner,
+        )
+
+        self.assertEqual(1, code, output)
+        self.assertIn("wird gerade verwendet", output)
+        self.assertTrue(
+            "nicht prüfbar" in output.lower() or "nicht erreichbar" in output.lower(),
+            output,
+        )
+        self.assertEqual(
+            "ALT\n", (self.toolchain / "bin" / "vibe").read_text(encoding="utf-8")
+        )
 
 
 class UpdateWithEmptyRunsTest(InstallerFixture):

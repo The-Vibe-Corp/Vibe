@@ -2042,51 +2042,119 @@ def uninstall(vibe_root, home=None, remove_launcher=False, timestamp=None):
     return report
 
 
+def _guard_pid_alive(pid):
+    """True, wenn die PID zu einem lebenden Prozess gehoert."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def running_installation(logs_dir, runner=None, which=None):
     """Nennt laufende Agentenläufe und Dashboard-/Server-Sitzungen dieser Installation.
 
     Ein Registereintrag in ``starting``/``running`` gilt nur dann als laufend,
-    wenn seine tmux-Sitzung tatsächlich existiert. Sonst ist der Lauf verwaist
-    und darf eine Aktualisierung nicht blockieren. Ohne prüfbare Sitzung
-    (tmux fehlt oder Eintrag ohne Sitzungsangabe) bleibt die Sperre konservativ.
+    wenn seine tmux-Sitzung tatsächlich existiert. Ein nicht erreichbarer
+    Socket oder eine unklare Abfrage wird aber nie als verwaist gewertet:
+    Live-Einträge aus ``instances.json``/``runs.json`` sperren dann
+    konservativ als ``nicht prüfbar``. Nur bestätigt fehlende Sitzungen mit
+    toter/fehlender PID gelten als veraltet.
 
     Eine vorhandene, aber leere (oder nur aus Leerraum bestehende) ``runs.json``
-    enthält nachweislich keine Läufe und sperrt wie eine fehlende Datei nicht.
-    Nur nicht-leerer Inhalt, der nicht lesbar/auswertbar ist, bleibt ein
-    Sperrgrund (``Laufzustand … ist nicht lesbar``).
+    oder ``instances.json`` enthält nachweislich keine Einträge und sperrt wie
+    eine fehlende Datei nicht. Nur nicht-leerer Inhalt, der nicht
+    lesbar/auswertbar ist, bleibt ein Sperrgrund (``… ist nicht lesbar``).
     """
     reasons = []
     which = which or shutil.which
     tmux = which("tmux")
     runner = runner or subprocess.run
+    logs_text = os.path.abspath(str(logs_dir))
+    own_runtime = os.path.realpath(logs_text)
+    explicit = str(os.environ.get("TMUX_TMPDIR") or "").strip()
+    shared_ns = os.path.abspath(explicit) if explicit else os.path.join(logs_text, "tmux")
 
-    def session_state(session, own_socket=False):
+    def guard_env(namespace=None, legacy=False):
+        env = dict(os.environ)
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        if namespace is not None:
+            env["TMUX_TMPDIR"] = os.path.abspath(str(namespace))
+        elif legacy:
+            pass
+        return env
+
+    def session_state(
+        session, own_socket=False, tmux_tmpdir=None, legacy=False, tmux_server=None
+    ):
         """True/False, wenn tmux die Sitzung prüfen kann; sonst None.
 
         Agentenläufe liegen seit V-026 auf einem eigenen tmux-Server; der
         Socket-Name ist dort der Sitzungsname. Dashboard und opencode-Server
-        bleiben auf dem Standard-Server.
+        bleiben auf dem Standard-Server. Exit 1 ist nur bei nachweisbarer
+        Abwesenheit (``can't find session``/``no server running``/leere
+        Alt-Attrappe) ``False``; Verbindungsfehler sind ``None``.
         """
         if not tmux or not session:
             return None
         command = [tmux]
         if own_socket:
             command += ["-L", session]
+        elif tmux_server and str(tmux_server) not in ("default", ""):
+            command += ["-L", str(tmux_server)]
         command += ["has-session", "-t", session]
+        kwargs = {"capture_output": True, "text": True, "timeout": 5}
+        if tmux_tmpdir is not None:
+            kwargs["env"] = guard_env(namespace=tmux_tmpdir)
+        elif legacy:
+            kwargs["env"] = guard_env(legacy=True)
         try:
-            completed = runner(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
+            completed = runner(command, **kwargs)
         except (OSError, subprocess.SubprocessError):
             return None
         code = getattr(completed, "returncode", None)
         if code == 0:
             return True
-        if code == 1:
+        if code != 1:
+            return None
+        output = (
+            str(getattr(completed, "stdout", "") or "")
+            + str(getattr(completed, "stderr", "") or "")
+        ).strip().lower()
+        if not output:
             return False
+        if "can't find session" in output or "cant find session" in output:
+            return False
+        if "no server running" in output:
+            return False
+        return None
+
+    def runtime_marker(session, env):
+        if not tmux or not session:
+            return None
+        command = [tmux, "show-environment", "-t", session, "VIBE_RUNTIME"]
+        try:
+            completed = runner(
+                command, capture_output=True, text=True, timeout=5, env=env
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if getattr(completed, "returncode", None) != 0:
+            return None
+        output = str(getattr(completed, "stdout", "") or "")
+        prefix = "VIBE_RUNTIME="
+        for line in reversed(output.strip().splitlines()):
+            text = line.strip()
+            if text.startswith(prefix):
+                value = text[len(prefix) :].strip()
+                return value or None
         return None
 
     runs_path = Path(logs_dir) / "runs.json"
@@ -2113,7 +2181,15 @@ def running_installation(logs_dir, runner=None, which=None):
                 continue
             run_id = record.get("id", "?")
             session = str(record.get("session") or "")
-            state = session_state(session, own_socket=True)
+            recorded = str(record.get("tmux_tmpdir") or "").strip()
+            if recorded:
+                state = session_state(
+                    session,
+                    own_socket=True,
+                    tmux_tmpdir=os.path.abspath(recorded),
+                )
+            else:
+                state = session_state(session, own_socket=True, legacy=True)
             if state is False:
                 continue
             if state is None:
@@ -2123,8 +2199,79 @@ def running_installation(logs_dir, runner=None, which=None):
                 )
             else:
                 reasons.append(f"Agentenlauf {run_id} ist {record.get('state')}")
+
+    instances_path = Path(logs_dir) / "instances.json"
+    instances = []
+    if instances_path.exists():
+        try:
+            text = instances_path.read_text(encoding="utf-8")
+        except OSError:
+            reasons.append(f"Instanzregister {instances_path} ist nicht lesbar")
+        else:
+            if text.strip():
+                try:
+                    registry = json.loads(text)
+                except ValueError:
+                    reasons.append(f"Instanzregister {instances_path} ist nicht lesbar")
+                else:
+                    if not isinstance(registry, dict) or not isinstance(
+                        registry.get("instances"), list
+                    ):
+                        reasons.append(
+                            f"Instanzregister {instances_path} ist nicht lesbar"
+                        )
+                    else:
+                        instances = registry.get("instances", [])
+    for entry in instances:
+        if not isinstance(entry, dict):
+            continue
+        instance_id = entry.get("id", "?")
+        kind = entry.get("kind", "?")
+        session = str(entry.get("session") or "").strip()
+        recorded = str(entry.get("tmux_tmpdir") or "").strip()
+        namespace = os.path.abspath(recorded) if recorded else os.path.join(logs_text, "tmux")
+        server = str(entry.get("tmux_server") or "default")
+        state = session_state(
+            session, own_socket=False, tmux_tmpdir=namespace, tmux_server=server
+        )
+        if state is True:
+            reasons.append(
+                f"Instanz {instance_id} ({kind}) läuft; tmux-Sitzung {session} vorhanden"
+            )
+        elif state is None:
+            reasons.append(
+                f"Instanz {instance_id} ({kind}): tmux-Sitzung "
+                f"{session or '(ohne Angabe)'} im Namensraum {namespace} "
+                "nicht prüfbar (nicht erreichbar)"
+            )
+        elif state is False and _guard_pid_alive(entry.get("pid")):
+            reasons.append(
+                f"Instanz {instance_id} ({kind}): tmux-Sitzung {session} fehlt, "
+                f"Prozess {entry.get('pid')} lebt noch; nicht prüfbar"
+            )
+
+    shared_env = guard_env(namespace=shared_ns)
+    legacy_env = guard_env(legacy=True)
+    contexts = [shared_env]
+    if legacy_env.get("TMUX_TMPDIR") != shared_env.get("TMUX_TMPDIR"):
+        contexts.append(legacy_env)
     for session in ("vibe-ui", "vibe-ui-dev", "vibe-server", "vibe-server-dev"):
-        if session_state(session):
+        blocking = False
+        for env in contexts:
+            namespace = env.get("TMUX_TMPDIR") or None
+            state = session_state(
+                session,
+                legacy=namespace is None,
+                **( {"tmux_tmpdir": namespace} if namespace else {} ),
+            )
+            if state is not True:
+                continue
+            marker = runtime_marker(session, env)
+            if marker and os.path.realpath(os.path.abspath(marker)) != own_runtime:
+                continue
+            blocking = True
+            break
+        if blocking:
             reasons.append(f"tmux-Sitzung {session} läuft")
     return reasons
 

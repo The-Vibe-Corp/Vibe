@@ -78,6 +78,43 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
   `--source` is supplied. Updates, rollbacks, and uninstalls are also refused
   while an agent run, dashboard, or opencode session is active; `--force`
   overrides this deliberately.
+- Dashboard, opencode server, and agent runs use one reachable tmux namespace
+  per runtime: an explicit non-empty `TMUX_TMPDIR` when provided, otherwise
+  `<runtime>/tmux` (created with private permissions for new sessions).
+  Managed tmux invocations remove inherited `TMUX`/`TMUX_PANE` so that an
+  unrelated caller session cannot redirect them. This keeps identical session
+  names in separate runtimes/namespaces from colliding (GH-478).
+- `<runtime>/instances.json` (`{"version": 1, "instances": [...]}`) records
+  managed dashboard and opencode-server instances with lock-protected atomic
+  writes. Entries carry id, kind (`ui`/`server`), profile, session,
+  `tmux_server`, recorded `tmux_tmpdir`, best-effort socket path, PID, UI
+  port/bind or opencode port, start time, runtime, installation, and
+  workspace. The dashboard instance id is passed as `VIBE_WEB_INSTANCE` and
+  also written to `web.instance`, matching `/api/health`. Starting a service
+  refuses a duplicate live or uncheckable instance for the current
+  runtime/profile (naming the recorded port) and ignores/prunes confirmed
+  stale entries.
+- `vibe ui stop` and `vibe server stop` inspect all registry entries of the
+  matching runtime/profile/kind, each in its recorded namespace and server,
+  plus the canonical legacy session in the effective namespace. They kill only
+  Vibe-managed sessions of that kind (legacy sessions with only
+  `VIBE_MANAGED` remain accepted; conflicting `VIBE_RUNTIME`/`VIBE_PROFILE`
+  markers are not adopted), verify the session is gone, prune stopped or
+  confirmed-absent entries, keep entries whose namespace is unreachable or
+  whose kill could not be verified, and report those failures with a non-zero
+  exit code.
+- The update/rollback/uninstall guard reads both `runs.json` and
+  `instances.json` (missing, empty, or whitespace-only files do not block;
+  non-empty unreadable or invalid content blocks as unreadable). A tmux probe
+  distinguishes a reachable absence from connection failures: live registry
+  entries or live run records whose session cannot be probed block as "not
+  checkable" instead of being called orphaned, and a live PID with an absent
+  session blocks conservatively. Confirmed absent sessions with a dead or
+  missing PID are treated as stale. Fixed service names are checked in the
+  shared runtime namespace and legacy context; a session whose explicit
+  `VIBE_RUNTIME` marker names another runtime is ignored, while a missing
+  marker keeps blocking as before. New sessions carry `VIBE_MANAGED`,
+  `VIBE_RUNTIME`, and `VIBE_PROFILE` markers.
 - The installed `version.json` records version, commit, and source of the
   release; `VERSION` is used when the repository is the source. The dashboard
   exposes the same release identity through `/api/health` and `vibe doctor`.
@@ -146,3 +183,4 @@ A version bump is a manual change:
 - [B3 (GH-366)](../B3.md) — user-local OpenCode install and harness-only warning
 - [GH-447](../GH-447.md) — launcher PATH check and copy-pasteable next steps
 - [GH-413](../GH-413.md) — clone names `dev`, headless/remote-VM access, token/password recovery
+- [GH-478](../GH-478.md) — instance/session registry, shared tmux namespace, robust guard and stop

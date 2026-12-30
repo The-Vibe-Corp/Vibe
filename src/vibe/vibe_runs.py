@@ -1213,6 +1213,7 @@ class RunRegistry:
         error_class="",
         error_detail="",
         model="",
+        tmux_tmpdir="",
     ):
         """Legt einen Lauf an oder aktualisiert ihn (gleiche ID = gleicher Lauf).
 
@@ -1242,6 +1243,9 @@ class RunRegistry:
         model = str(model or "").strip()
         if model:
             record["model"] = model
+        tmux_tmpdir = str(tmux_tmpdir or "").strip()
+        if tmux_tmpdir:
+            record["tmux_tmpdir"] = tmux_tmpdir
         with self._locked():
             runs = [item for item in self._read() if item.get("id") != record["id"]]
             runs.append(record)
@@ -1908,7 +1912,11 @@ def session_overview(runtime, project=None, limit=None, text=None):
         effective_source = source_state
         if record is not None and source_state in LIVE_STATES:
             session_name = str(record.get("session") or "")
-            session_live = tmux_session_state(session_name) if session_name else None
+            session_live = (
+                tmux_session_state(session_name, tmux_tmpdir=record.get("tmux_tmpdir") or None)
+                if session_name
+                else None
+            )
             effective_source = effective_run_state(source_state, session_live)
         effective_state, effective_label = SESSION_STATES.get(
             effective_source, ("unknown", "unbekannt")
@@ -1928,15 +1936,25 @@ def session_overview(runtime, project=None, limit=None, text=None):
     return overview
 
 
-def tmux_session_state(session):
+def tmux_session_state(session, tmux_tmpdir=None):
     """True, False oder None für eine Laufsitzung auf ihrem eigenen Server.
 
     Agentenläufe liegen seit V-026 auf einem eigenen tmux-Server; der
-    Socket-Name ist der Sitzungsname. ``False`` gilt nur bei Exitcode 1
-    ("keine solche Sitzung"); alles andere ist nicht prüfbar.
+    Socket-Name ist der Sitzungsname. Mit aufgezeichnetem ``tmux_tmpdir``
+    gilt ``False`` nur bei Exitcode 1 mit nachweisbarer Abwesenheit ("keine
+    solche Sitzung"/"kein Server"/leere Alt-Attrappe); Verbindungsfehler sind
+    dann nicht prüfbar. Ohne aufgezeichneten Namensraum gilt wie bisher:
+    Exitcode 1 bedeutet abwesend, alles andere ist nicht prüfbar.
     """
     if not session:
         return None
+    recorded = str(tmux_tmpdir or "").strip()
+    env = None
+    if recorded:
+        env = dict(os.environ)
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = os.path.abspath(recorded)
     try:
         completed = subprocess.run(
             ["tmux", "-L", session, "has-session", "-t", session],
@@ -1944,12 +1962,24 @@ def tmux_session_state(session):
             text=True,
             timeout=5,
             check=False,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if completed.returncode == 0:
         return True
-    if completed.returncode == 1:
+    if completed.returncode != 1:
+        return None
+    if not recorded:
+        # Alt-Eintraege ohne Namensraum behalten den bisherigen Vertrag:
+        # Exit 1 gilt als bestaetigte Abwesenheit (verwaist).
+        return False
+    output = (str(completed.stdout or "") + str(completed.stderr or "")).strip().lower()
+    if not output:
+        return False
+    if "can't find session" in output or "cant find session" in output:
+        return False
+    if "no server running" in output:
         return False
     return None
 
@@ -1974,7 +2004,7 @@ def prune_orphans(runtime, project=None, note="extern beendet (Sitzung fehlt)"):
         ):
             continue
         session = str(record.get("session") or "")
-        state = tmux_session_state(session)
+        state = tmux_session_state(session, tmux_tmpdir=record.get("tmux_tmpdir") or None)
         if state is None:
             unknown += 1
             continue

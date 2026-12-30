@@ -144,6 +144,7 @@ Living documentation: [Agent runs and output](current/runs-output.md)
 - [GH-139.md](GH-139.md) — state-dependent continue/stop buttons, equal compact size
 - [GH-374.md](GH-374.md) — auth error stops after one attempt, clear error card, consistent run status
 - [GH-450.md](GH-450.md) — confirm resume dialog with target package, session mode, and optional follow-up instruction
+- [GH-478.md](GH-478.md) — instance/session registry, shared tmux namespace, robust guard and stop
 
 ### Verification and checks
 

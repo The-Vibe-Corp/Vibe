@@ -4,8 +4,11 @@ Die Funktionen beziehen ihren Zustand direkt aus ``vibe_projects``,
 ``vibe_git``, ``vibe_github`` und ``vibe_services``.
 """
 
+import json
 import os
+import secrets
 import shlex
+import time
 
 from vibe import vibe_demo, vibe_github, vibe_packages, vibe_paths, vibe_runs
 from vibe.vibe_git import run
@@ -14,6 +17,112 @@ from vibe.vibe_projects import _real, _write_text_atomic, ppath, project_map, sa
 from vibe.vibe_services import profile_session
 
 MANAGED_VAR = "VIBE_MANAGED"
+RUNTIME_VAR = "VIBE_RUNTIME"
+PROFILE_VAR = "VIBE_PROFILE"
+WEB_INSTANCE_VAR = "VIBE_WEB_INSTANCE"
+INSTANCES_VERSION = 1
+
+
+class InstanceRegistryError(ValueError):
+    """Das Instanzregister ist nicht lesbar oder hat ein ungültiges Format."""
+
+
+def new_instance_id():
+    """Neue Instanzkennung für Dashboard/opencode-Server."""
+    return secrets.token_hex(8)
+
+
+def effective_tmux_tmpdir(runtime=None, create=False):
+    """Gemeinsamer tmux-Namensraum: explizites ``TMUX_TMPDIR`` oder ``<runtime>/tmux``.
+
+    ``create`` legt den Ordner fuer neue Sitzungen mit privaten Rechten an.
+    Abfragen duerfen das nicht tun: ein fehlender aufgezeichneter Namensraum
+    muss als nicht erreichbar erkennbar bleiben.
+    """
+    explicit = str(os.environ.get("TMUX_TMPDIR") or "").strip()
+    if explicit:
+        path = os.path.abspath(explicit)
+    else:
+        base = runtime or vibe_paths.current().runtime
+        path = os.path.abspath(os.path.join(str(base), "tmux"))
+    if create and not os.path.isdir(path):
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+    return path
+
+
+def tmux_env(tmux_tmpdir=None, runtime=None, create=False, base=None):
+    """Umgebung fuer tmux-Aufrufe: eigener Namensraum, keine Client-Variablen.
+
+    Geerbte ``TMUX``/``TMUX_PANE`` wuerden tmux an den Socket der aufrufenden
+    Sitzung binden statt an ``TMUX_TMPDIR``. Sie werden deshalb entfernt. Der
+    Standardnamensraum ``<runtime>/tmux`` wird fuer verwaltete Aufrufe
+    angelegt, damit tmux nicht still auf ``/tmp`` ausweicht; ein ausdruecklich
+    uebergebener (aufgezeichneter) Namensraum wird bei Abfragen nicht erzeugt.
+    """
+    env = dict(os.environ if base is None else base)
+    env.pop("TMUX", None)
+    env.pop("TMUX_PANE", None)
+    explicit_env = str(os.environ.get("TMUX_TMPDIR") or "").strip()
+    if tmux_tmpdir:
+        namespace = os.path.abspath(str(tmux_tmpdir))
+        if create and not os.path.isdir(namespace):
+            os.makedirs(namespace, mode=0o700, exist_ok=True)
+            try:
+                os.chmod(namespace, 0o700)
+            except OSError:
+                pass
+    else:
+        namespace = effective_tmux_tmpdir(
+            runtime=runtime,
+            create=create or not explicit_env,
+        )
+    env["TMUX_TMPDIR"] = namespace
+    return env
+
+
+def tmux_namespace_initialized(namespace):
+    """True, wenn in diesem Namensraum bereits ein tmux-Socket angelegt wurde."""
+    try:
+        for name in os.listdir(namespace):
+            if not name.startswith("tmux-"):
+                continue
+            directory = os.path.join(namespace, name)
+            if os.path.isdir(directory) and os.listdir(directory):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def tmux_results_state(code, output):
+    """Klassifiziert ``has-session``: True, False oder None (nicht pruefbar).
+
+    Exit 1 ist nur dann eine bestaetigte Abwesenheit, wenn tmux regulaer
+    antwortet (keine Sitzung / kein Server) oder eine alte Attrappe leer
+    antwortet. Verbindungs- und Socketfehler sind nicht pruefbar.
+    """
+    if code == 0:
+        return True
+    if code != 1:
+        return None
+    text = str(output or "").strip().lower()
+    if not text:
+        return False
+    if "can't find session" in text or "cant find session" in text:
+        return False
+    if "no server running" in text:
+        return False
+    return None
+
+
+def instance_socket(tmux_tmpdir, tmux_server="default"):
+    """Bester bekannter Socket-Pfad einer managed tmux-Sitzung."""
+    server = str(tmux_server or "default")
+    return os.path.join(str(tmux_tmpdir), "tmux-" + str(os.getuid()), server)
 
 
 def _worktree_branch_held(project, branch):
@@ -237,7 +346,7 @@ def run_state(name):
                 "error_detail": "",
                 "note": demo_run.get("note", ""),
             }
-    live = tmux_has_session(name)
+    live = tmux_has_session(name, tmux_tmpdir=(record or {}).get("tmux_tmpdir") or None)
     if record:
         state = record.get("state") or "running"
         if state in vibe_runs.LIVE_STATES and not live:
@@ -268,7 +377,34 @@ def sess(name):
     return profile_session("vibe-" + run_key(name))
 
 
-def session_marker(session, own_socket=False):
+def _tmux_server_argv(session, arguments, own_socket=False, tmux_server=None):
+    if own_socket and session:
+        return tmux_argv(session, *arguments, own_socket=True)
+    if tmux_server and str(tmux_server) not in ("default", ""):
+        return tmux_argv(session, "-L", str(tmux_server), *arguments)
+    return tmux_argv(session, *arguments)
+
+
+def session_environment(session, name, own_socket=False, tmux_tmpdir=None, tmux_server=None):
+    """Liest eine tmux-Umgebungsvariable der Sitzung; fehlt sie, kommt None."""
+    argv = _tmux_server_argv(
+        session,
+        ("show-environment", "-t", session, name),
+        own_socket=own_socket,
+        tmux_server=tmux_server,
+    )
+    rc, out = run(argv, env=tmux_env(tmux_tmpdir=tmux_tmpdir))
+    if rc != 0:
+        return None
+    prefix = name + "="
+    for line in reversed(str(out or "").strip().splitlines()):
+        text = line.strip()
+        if text.startswith(prefix):
+            return text[len(prefix) :].strip()
+    return None
+
+
+def session_marker(session, own_socket=False, tmux_tmpdir=None, tmux_server=None):
     """Markierung einer tmux-Sitzung: run, ui, server oder fremd.
 
     ``VIBE_MANAGED`` wird beim Anlegen der Sitzung gesetzt. Fehlt die
@@ -276,9 +412,13 @@ def session_marker(session, own_socket=False):
     ohne Umgebungsauskunft) bleibt ``unbekannt`` und wird nie als Nachweis
     für eine fremde Sitzung verwendet.
     """
-    rc, out = run(
-        tmux_argv(session, "show-environment", "-t", session, MANAGED_VAR, own_socket=own_socket)
+    argv = _tmux_server_argv(
+        session,
+        ("show-environment", "-t", session, MANAGED_VAR),
+        own_socket=own_socket,
+        tmux_server=tmux_server,
     )
+    rc, out = run(argv, env=tmux_env(tmux_tmpdir=tmux_tmpdir))
     if rc == 0:
         line = out.strip().splitlines()[-1] if out.strip() else ""
         prefix = MANAGED_VAR + "="
@@ -290,8 +430,59 @@ def session_marker(session, own_socket=False):
     return "unbekannt"
 
 
-def session_owned(session, kind, own_socket=False):
-    return session_marker(session, own_socket=own_socket) == kind
+def session_owned(session, kind, own_socket=False, tmux_tmpdir=None, tmux_server=None):
+    return (
+        session_marker(
+            session, own_socket=own_socket, tmux_tmpdir=tmux_tmpdir, tmux_server=tmux_server
+        )
+        == kind
+    )
+
+
+def session_owned_identity(
+    session,
+    kind,
+    runtime=None,
+    profile=None,
+    own_socket=False,
+    tmux_tmpdir=None,
+    tmux_server=None,
+):
+    """Prueft Art und (falls vorhanden) Runtime-/Profilmarken einer Sitzung.
+
+    Alt-Sitzungen mit nur ``VIBE_MANAGED`` bleiben gueltig. Gesetzte
+    Identitaetsmarken muessen aber zur aktuellen Installation passen.
+    """
+    if (
+        session_marker(
+            session, own_socket=own_socket, tmux_tmpdir=tmux_tmpdir, tmux_server=tmux_server
+        )
+        != kind
+    ):
+        return False
+    if runtime:
+        marker = session_environment(
+            session,
+            RUNTIME_VAR,
+            own_socket=own_socket,
+            tmux_tmpdir=tmux_tmpdir,
+            tmux_server=tmux_server,
+        )
+        if marker and os.path.realpath(os.path.abspath(marker)) != os.path.realpath(
+            os.path.abspath(str(runtime))
+        ):
+            return False
+    if profile:
+        marker = session_environment(
+            session,
+            PROFILE_VAR,
+            own_socket=own_socket,
+            tmux_tmpdir=tmux_tmpdir,
+            tmux_server=tmux_server,
+        )
+        if marker and marker != str(profile):
+            return False
+    return True
 
 
 def tmux_argv(session, *arguments, own_socket=False):
@@ -302,35 +493,163 @@ def tmux_argv(session, *arguments, own_socket=False):
     return argv + list(arguments)
 
 
-def tmux_has_session(name):
+def tmux_has_session(name, tmux_tmpdir=None):
     """Laufsitzung auf ihrem eigenen tmux-Server (V-026)."""
     session = sess(name)
-    return run(tmux_argv(session, "has-session", "-t", session, own_socket=True))[0] == 0
+    return tmux_session_state(session, own_socket=True, tmux_tmpdir=tmux_tmpdir) is True
 
 
-def tmux_session_exists(session):
+def tmux_session_exists(session, tmux_tmpdir=None, tmux_server=None):
     """Prüft eine bereits aufgelöste Sitzung (nicht den Projektnamen)."""
-    return tmux_session_state(session) is True
+    return (
+        tmux_session_state(
+            session,
+            tmux_tmpdir=tmux_tmpdir,
+            tmux_server=tmux_server,
+            exact=True,
+        )
+        is True
+    )
 
 
-def tmux_session_state(session, own_socket=False):
+def tmux_session_state(session, own_socket=False, tmux_tmpdir=None, tmux_server=None, exact=False):
     """Prüft eine bereits aufgelöste Sitzung: True, False oder None.
 
     ``True`` bedeutet vorhanden, ``False`` sicher nicht vorhanden (tmux
-    antwortet regulär mit Exit 1). Fehlt tmux oder endet die Abfrage anders
-    (nicht ausführbar, Zeitüberschreitung, unerwarteter Fehlercode), ist das
-    Ergebnis ``None``: nicht prüfbar. Aufrufer dürfen ``None`` nie als
-    "Sitzung fehlt" behandeln. ``own_socket`` prüft eine Laufsitzung auf
-    ihrem eigenen tmux-Server.
+    antwortet regulär mit Exit 1). Fehlt tmux, endet die Abfrage anders
+    (nicht ausführbar, Zeitüberschreitung, unerwarteter Fehlercode) oder
+    meldet tmux einen nicht erreichbaren Socket, ist das Ergebnis ``None``:
+    nicht prüfbar. Aufrufer dürfen ``None`` nie als "Sitzung fehlt"
+    behandeln. ``own_socket`` prüft eine Laufsitzung auf ihrem eigenen
+    tmux-Server.
     """
     if not session:
         return None
-    code = run(tmux_argv(session, "has-session", "-t", session, own_socket=own_socket))[0]
-    if code == 0:
-        return True
-    if code == 1:
+    target = ("=" + session) if exact else session
+    argv = _tmux_server_argv(
+        session,
+        ("has-session", "-t", target),
+        own_socket=own_socket,
+        tmux_server=tmux_server,
+    )
+    recorded = bool(str(tmux_tmpdir or "").strip())
+    code, output = run(argv, env=tmux_env(tmux_tmpdir=tmux_tmpdir))
+    if not recorded:
+        # Ohne aufgezeichneten Namensraum gilt der bisherige Vertrag: Exit 1
+        # bedeutet "Sitzung fehlt", auch wenn tmux in einer eingeschraenkten
+        # Umgebung einen Socketfehler meldet.
+        if code == 0:
+            return True
+        if code == 1:
+            return False
+        return None
+    return tmux_results_state(code, output)
+
+
+def pid_alive(value):
+    """True, wenn die uebergebene PID als Prozess existiert."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         return False
-    return None
+    try:
+        os.kill(value, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+class InstanceRegistry:
+    """Register der verwalteten Dashboard-/Server-Instanzen je Laufzeit.
+
+    Format: ``{"version": 1, "instances": [...]}`` unter
+    ``<runtime>/instances.json``. Schreibzugriffe sind atomar und ueber eine
+    eigene Sperrdatei serialisiert.
+    """
+
+    def __init__(self, runtime):
+        self.runtime = os.path.abspath(str(runtime))
+        self.path = os.path.join(self.runtime, "instances.json")
+        self.lock_path = os.path.join(self.runtime, "instances.lock")
+
+    def _locked(self):
+        return vibe_runs._registry_lock(self.runtime, self.lock_path)  # pylint: disable=protected-access
+
+    def _read_unlocked(self):
+        try:
+            with open(self.path, encoding="utf-8") as handle:
+                text = handle.read()
+        except FileNotFoundError:
+            return []
+        except OSError as error:
+            raise InstanceRegistryError(
+                f"Instanzregister {self.path} ist nicht lesbar: {error}"
+            ) from error
+        if not text.strip():
+            return []
+        try:
+            data = json.loads(text)
+        except ValueError as error:
+            raise InstanceRegistryError(
+                f"Instanzregister {self.path} ist nicht lesbar: {error}"
+            ) from error
+        if not isinstance(data, dict) or not isinstance(data.get("instances"), list):
+            raise InstanceRegistryError(
+                f"Instanzregister {self.path} ist nicht lesbar: ungültiges Format"
+            )
+        return [dict(item) for item in data["instances"] if isinstance(item, dict)]
+
+    def all(self):
+        if not os.path.exists(self.path):
+            return []
+        with self._locked():
+            return self._read_unlocked()
+
+    def _write_unlocked(self, instances):
+        text = (
+            json.dumps(
+                {"version": INSTANCES_VERSION, "instances": instances},
+                indent=1,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        vibe_runs._atomic_write(self.path, text)  # pylint: disable=protected-access
+
+    def update(self, mutate):
+        """Liest, veraendert und schreibt das Register unter Sperre."""
+        with self._locked():
+            instances = self._read_unlocked()
+            updated = mutate(list(instances))
+            if updated is None:
+                updated = instances
+            self._write_unlocked(list(updated))
+            return list(updated)
+
+    def add(self, entry):
+        def mutate(instances):
+            kept = [item for item in instances if item.get("id") != entry.get("id")]
+            kept.append(dict(entry))
+            return kept
+
+        return self.update(mutate)
+
+    def remove_ids(self, ids):
+        wanted = {str(item) for item in ids if item}
+        if not wanted:
+            return
+
+        def mutate(instances):
+            return [item for item in instances if str(item.get("id")) not in wanted]
+
+        self.update(mutate)
+
+
+def instance_registry(runtime=None):
+    vibe_paths.current()
+    return InstanceRegistry(runtime or vibe_paths.current().runtime)
 
 
 tmux_has = tmux_has_session

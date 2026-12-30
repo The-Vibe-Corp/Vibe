@@ -8,7 +8,15 @@ A run executes a work package through the selected harness in tmux and is record
 ## Registry and lifecycle
 
 - `vibe run <project> [agent]` starts a detached tmux session running the
-  package runner. The session ends when the runner exits (`F10`).
+  package runner. The session ends when the runner exits (`F10`). New runs
+  use the shared effective tmux namespace (explicit non-empty `TMUX_TMPDIR`,
+  otherwise `<runtime>/tmux`) and record it as `tmux_tmpdir` in the run
+  record; inherited `TMUX`/`TMUX_PANE` are removed from managed tmux calls
+  (GH-478). `vibe runs list`, `vibe runs prune`, `vibe stop`, attach, and
+  session overview probe a record in its recorded namespace when the caller
+  environment differs; records without the field keep the previous behavior.
+  Run sessions also carry `VIBE_RUNTIME` and `VIBE_PROFILE` alongside
+  `VIBE_MANAGED`.
 - A run ID is `<run-key>-YYYYMMDD-HHMMSS-<six hex characters>`. Colliding
   normalized project names receive a path fingerprint (`bin/vibe_runs.py`).
 - `<runtime>/runs.json` keeps the last 100 entries. States are `starting`,
@@ -224,7 +232,8 @@ stretch across the control row.
   `/api/subagents`, `/api/subagent-output`, `/api/steer`, `/api/questions`,
   `/api/sessions`, `/api/stream`.
 - Files: `<runtime>/runs.json`, `<runtime>/sessions.json`,
-  `<runtime>/worktrees.json`, `<runtime>/<run-key>.log`, `<log>.state.json`,
+  `<runtime>/worktrees.json`, `<runtime>/instances.json`,
+  `<runtime>/<run-key>.log`, `<log>.state.json`,
   `<runtime>/<run-key>.verify.json`.
 
 ## Records
@@ -235,7 +244,8 @@ stretch across the control row.
   [F30](../F30.md), [F32](../F32.md), [GH-88](../GH-88.md),
   [GH-100](../GH-100.md), [GH-104](../GH-104.md), [GH-139](../GH-139.md),
   [GH-176](../GH-176.md), [GH-305](../GH-305.md), [GH-374](../GH-374.md),
-  [GH-408](../GH-408.md), [GH-418](../GH-418.md).
+  [GH-408](../GH-408.md), [GH-418](../GH-418.md), [GH-478](../GH-478.md).
+- Session/guard registry: [GH-478](../GH-478.md).
 - Run registry, sessions, and questions: [V-015](../V-015.md),
   [V-016](../V-016.md), [V-024](../V-024.md), [V-026](../V-026.md),
   [F10](../F10.md), [AP19](../AP19.md), [F16](../F16.md),
