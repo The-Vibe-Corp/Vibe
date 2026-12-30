@@ -559,7 +559,7 @@ class PackageCommandTest(unittest.TestCase):
         internal_keys = (
             "harness", "opencode_version", "workspace_writable", "port",
             "harness_selection", "models_catalog", "models_findings",
-            "agent_alpha",
+            "vibe_agent",
         )
         doctor_entries = [
             {

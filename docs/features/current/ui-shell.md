@@ -288,7 +288,12 @@ without a static sidebar.
   `{entries, fresh, restart_required}`; when a fresh check is not possible and
   required checks are missing, the message names `vibe ui stop` and
   `vibe ui start` (step code `systemcheck_restart`). Re-checking also reloads
-  the setup state so the step counter updates immediately (`GH-369`).
+  the setup state so the step counter updates immediately (`GH-369`). The
+  entries cover only general Vibe requirements (no Android, KVM, container,
+  Java, per-agent or per-project sandbox checks) and are served in the active
+  UI language; the CLI defaults to English, and `--lang de` localizes only
+  the entry labels and hints (heading, status words, and usage line remain
+  English) (`GH-311`).
 - The packages transition card and doctor remediation boxes separate system
   packages with administrator rights from user-local tools without them:
   commands carry a stable `system`/`user` category, `pip` and `npm --prefix`

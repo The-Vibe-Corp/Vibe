@@ -111,7 +111,7 @@ Python-Standardbibliothek verwendet; es gibt keine `requirements.txt`, kein
 | curl | Health-Checks (`server_health`) | `command -v curl` | vorhanden |
 | opencode CLI | Modelllisting, Agentenläufe, Serverstart | `opencode --version` → 2.1.4 | vorhanden; Version nur zur Diagnose |
 | distrobox | Wiedereintritt in den Container (`main()`) | im Container nicht installiert | fehlt im Container; Start erfolgt derzeit direkt |
-| Android CLI, adb, emulator, Java | Android-Vorlage, `vibe emu` | `doctor` meldet OK | vorhanden |
+| Android CLI, adb, emulator, Java | Android-Vorlage, `vibe emu` | projektspezifisch; seit GH-311 nicht mehr Teil von `vibe doctor` | vorhanden |
 | npm/npx | Web-Vorlage, MCP-Server (z. B. Trilium) | nicht in V-001 ausgeführt | vorhanden, nicht geprüft |
 | Docker | Docker-Vorlage | nicht in V-001 ausgeführt | nicht geprüft |
 | Netzwerk Loopback | Dashboard 8787, opencode 4096, MCP-Tests | nicht in V-001 gestartet | nicht geprüft |

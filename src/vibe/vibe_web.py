@@ -2563,7 +2563,8 @@ class H(BaseHTTPRequestHandler):
         # GH-291: stabile Schlüssel und Gruppen für die Assistenten-Schritte.
         # GH-369: Die Prüfung läuft in einer frischen Login-Shell, damit
         # Nachinstallationen ohne Dashboard-Neustart sichtbar werden.
-        result = vibe_cli.doctor_fresh()
+        # GH-311: Die Oberfläche zeigt die Einträge in der aktiven UI-Sprache.
+        result = vibe_cli.doctor_fresh(lang=language_data()["language"])
         entries = result.get("entries") or []
         fresh = bool(result.get("fresh"))
         # Wie im Systemcheck-Schritt: Ein Neustart-Hinweis nur, wenn die
@@ -2757,7 +2758,7 @@ class H(BaseHTTPRequestHandler):
         doctor_entries = None
         if "packages" in ids:
             try:
-                doctor_entries = vibe_cli.doctor_entries()
+                doctor_entries = vibe_cli.doctor_entries(lang=lang)
             except Exception:  # pylint: disable=broad-exception-caught
                 doctor_entries = None
 

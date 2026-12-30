@@ -46,7 +46,7 @@ dynamic/concatenated frontend keys, or from fields rendered without
 * Output view (GH-412): the continue button's ``title`` and hint are marked
   for ``retranslateDOM`` so a live language switch retranslates them.
 * Diagnostics, git status and origin guard (GH-459): doctor rows/hints
-  (including ``opencode installiert`` and missing-opencode diagnostics), the
+  (including the opencode diagnostics), the
   missing-opencode model listing error, the git ``(noch kein Commit)``
   status shown in the project card, and the origin-guard error surface
   render without German fragments in English mode (backend-localized or via
@@ -116,6 +116,7 @@ from tests.unit.test_i18n_coverage import _call_arguments, _object_after  # noqa
 from tests.unit.test_setup_i18n import _bare_pairs, _translation_maps  # noqa: E402
 
 from vibe import (  # noqa: E402
+    vibe_agents,
     vibe_cli,
     vibe_git,
     vibe_guide,
@@ -763,12 +764,20 @@ class SetupSystemcheckLanguageTest(UiLanguageConsistencyBase):
             container="vibe-test",
             guides_data=str(REPO / "data" / "guides"),
             ui_port=None, ui_bind="127.0.0.1")
+        # ``test-agent`` carries the ``vibe`` role and its file exists
+        # under ``agents_dir`` (see setUpClass); ``code-reviewer`` proves
+        # other roles are not checked by doctor.
+        profiles = {
+            "rollen": {"test-agent": "vibe", "code-reviewer": "reviewer"}}
         patchers = [
             mock.patch.object(
                 vibe_cli.vibe_paths, "current", return_value=fake_paths),
             mock.patch.object(
-                vibe_cli, "profiles_load",
-                return_value={"rollen": {"alpha": "dev", "beta": "review"}}),
+                vibe_cli, "profiles_load", return_value=profiles),
+            mock.patch.object(
+                vibe_agents, "profiles_load", return_value=profiles),
+            # Hermetic legacy seams (see test_setup_systemcheck): doctor
+            # must not emit per-project rows from these inputs.
             mock.patch.object(
                 vibe_cli, "projects", return_value=["demo", "second"]),
             mock.patch.object(
@@ -815,6 +824,23 @@ class SetupSystemcheckLanguageTest(UiLanguageConsistencyBase):
         """
         self.assertIn("cryptography", self.labels_en)
         self.assertIn("cryptography", self.labels_de)
+
+    def test_doctor_label_tables_cover_exactly_the_final_doctor_keys(self):
+        """Both UI label tables cover exactly the general doctor keys:
+        the 14 required rows (including ``vibe_agent``) and the 2 optional
+        disk rows — no ``java``, no per-agent or per-project rows."""
+        final_keys = {
+            "workspace_writable", "python3", "git", "tmux", "curl", "flock",
+            "cryptography", "port", "harness_selection", "harness",
+            "opencode_version", "vibe_agent", "models_catalog",
+            "models_findings", "disk_workspace", "disk_home",
+        }
+        self.assertEqual(final_keys, set(self.labels_en))
+        self.assertEqual(final_keys, set(self.labels_de))
+        self.assertIn("vibe_agent", self.labels_en)
+        self.assertIn("vibe_agent", self.labels_de)
+        self.assertNotIn("java", self.labels_en)
+        self.assertNotIn("java", self.labels_de)
 
     def test_cryptography_label_and_hint_render_in_the_ui_language(self):
         """Precondition: doctor entry for a missing cryptography package.
@@ -2697,12 +2723,20 @@ class DoctorDiagnosticsLanguageTest(UiLanguageConsistencyBase):
         def fake_run_command(argv, timeout, **_kwargs):
             return config["run"]
 
+        # ``test-agent`` carries the ``vibe`` role and its file exists
+        # under ``agents_dir`` (see setUpClass); ``code-reviewer`` proves
+        # other roles are not checked by doctor.
+        profiles = {
+            "rollen": {"test-agent": "vibe", "code-reviewer": "reviewer"}}
         patchers = [
             mock.patch.object(
                 vibe_cli.vibe_paths, "current", return_value=fake_paths),
             mock.patch.object(
-                vibe_cli, "profiles_load",
-                return_value={"rollen": {"alpha": "dev", "beta": "review"}}),
+                vibe_cli, "profiles_load", return_value=profiles),
+            mock.patch.object(
+                vibe_agents, "profiles_load", return_value=profiles),
+            # Hermetic legacy seams (see test_setup_systemcheck): doctor
+            # must not emit per-project rows from these inputs.
             mock.patch.object(
                 vibe_cli, "projects", return_value=["demo", "second"]),
             mock.patch.object(
@@ -2768,7 +2802,7 @@ class DoctorDiagnosticsLanguageTest(UiLanguageConsistencyBase):
     GERMAN_REMAINDERS = (
         "opencode installiert", "installiert (", "Agentendatei fehlt",
         "Modellkatalog", "Datenpartition", "Benutzerordner",
-        "Arbeitsbereich fehlt", "freier Platz", "Sandbox-Zustand",
+        "Arbeitsbereich fehlt", "freier Platz",
         "wurde nicht gefunden", "unter 10 GB", "unter 5 GB",
         "Zeitüberschreitung", "endete mit Exit", "nicht erkannt",
         "Ordner beschreibbar",
@@ -2836,6 +2870,59 @@ class DoctorDiagnosticsLanguageTest(UiLanguageConsistencyBase):
                             self._assert_clean_german_remainders(
                                 lang, "diagnostics %s hint %s" % (case, key),
                                 hint)
+
+    def test_raw_doctor_entries_are_localized_by_the_backend(self):
+        """The backend entries themselves (``doctor_entries(lang=...)``)
+        are localized — no frontend ``bt()``/label-table fallback needed:
+        English labels/hints (including the real probe message) contain
+        no German fragments, German ones contain no English fragments,
+        and the textual labels differ between the languages. Doctor
+        carries exactly the final general keys (no java, no per-agent
+        rows for the ``reviewer`` role, no per-project sandbox rows)."""
+        final_keys = {
+            "workspace_writable", "python3", "git", "tmux", "curl", "flock",
+            "cryptography", "port", "harness_selection", "harness",
+            "opencode_version", "vibe_agent", "models_catalog",
+            "models_findings", "disk_workspace", "disk_home",
+        }
+        for case in ("opencode_missing", "opencode_unknown_installed"):
+            for lang in LANGS:
+                self.assertEqual(
+                    final_keys, set(self.entries[case][lang]),
+                    "%s/%s keys" % (case, lang))
+            for key in sorted(final_keys):
+                with self.subTest(case=case, key=key):
+                    en_row = self.entries[case]["en"][key]
+                    de_row = self.entries[case]["de"][key]
+                    self.assert_language(
+                        "en", "raw %s label %s" % (case, key),
+                        en_row.get("label") or "")
+                    self.assert_language(
+                        "de", "raw %s label %s" % (case, key),
+                        de_row.get("label") or "")
+                    if en_row.get("hint"):
+                        self.assert_language(
+                            "en", "raw %s hint %s" % (case, key),
+                            en_row["hint"])
+                    if de_row.get("hint"):
+                        self.assert_language(
+                            "de", "raw %s hint %s" % (case, key),
+                            de_row["hint"])
+                    self._assert_clean_german_remainders(
+                        "en", "raw %s label %s" % (case, key),
+                        en_row.get("label") or "")
+        for key in ("harness", "workspace_writable", "vibe_agent",
+                    "models_catalog", "disk_workspace"):
+            with self.subTest(differ=key):
+                self.assertNotEqual(
+                    self.entries["opencode_missing"]["en"][key]["label"],
+                    self.entries["opencode_missing"]["de"][key]["label"],
+                    key)
+        en_harness = self.entries["opencode_missing"]["en"]["harness"]
+        de_harness = self.entries["opencode_missing"]["de"]["harness"]
+        self.assertIn("not found", en_harness["hint"].lower(), en_harness)
+        self.assertIn(
+            "nicht gefunden", de_harness["hint"].lower(), de_harness)
 
     def test_unknown_installed_opencode_label_is_localized_in_diagnostics(self):
         """The diagnostics list (``nvEvalBackend`` = ``bt``) must not show
