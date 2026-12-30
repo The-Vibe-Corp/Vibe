@@ -163,6 +163,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-416.md](GH-416.md) — clearer missing-template hint with adjacent jump button for projects without a check template
 - [GH-422.md](GH-422.md) — reject TODO placeholders as check commands with a direct link to the field
 - [GH-448.md](GH-448.md) — manual check result card in the Output tab (state, exit code, timestamps, log)
+- [GH-491.md](GH-491.md) — automatic final check writes the shared check state and is shown as a passed or failed result in the Output tab
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched

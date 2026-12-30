@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -493,14 +494,14 @@ class RunnerV015Test(unittest.TestCase):
         support.write_ticket_store(self.project, [support.ticket_record(
             "F1", "Testpaket", type="feedback", description="Test")])
 
-    def run_runner(
+    def runner_env(
         self, verify="true", retries=2, opencode_rc=0, packages=1
     ):
         self.write_project(verify, retries)
         if not (self.project / ".git").exists():
             support.init_repo(self.project)
         support.commit_all(self.project, "Teststand")
-        env = clean_env(
+        return clean_env(
             self.root,
             self.home,
             VIBE_INSTALL=str(self.install),
@@ -513,15 +514,95 @@ class RunnerV015Test(unittest.TestCase):
             FAKE_MODE="fail" if opencode_rc else "complete",
             PATH=str(self.fakebin) + os.pathsep + os.environ.get("PATH", ""),
         )
+
+    def run_runner(
+        self, verify="true", retries=2, opencode_rc=0, packages=1
+    ):
         return subprocess.run(
             ["bash", str(RUNNER), str(self.project)],
             cwd=str(self.project),
-            env=env,
+            env=self.runner_env(verify, retries, opencode_rc, packages),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=90,
         )
+
+    def start_runner(
+        self, verify="true", retries=2, opencode_rc=0, packages=1
+    ):
+        """Startet den echten Läufer im Hintergrund (Pollen des Zustands)."""
+        return subprocess.Popen(
+            ["bash", str(RUNNER), str(self.project)],
+            cwd=str(self.project),
+            env=self.runner_env(verify, retries, opencode_rc, packages),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+    # ---------- Gemeinsamer Verify-Zustand (automatische Prüfung) ----------
+
+    def verify_json_path(self):
+        return self.runtime / "proj.verify.json"
+
+    def read_verify_json(self):
+        path = self.verify_json_path()
+        self.assertTrue(
+            path.is_file(),
+            "Die automatische Abschlussprüfung hat kein "
+            "proj.verify.json neben proj.verify.log geschrieben")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def services_verify_state(self):
+        """Liest dieselbe Datei über die gemeinsame Anzeigequelle."""
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
+        from vibe import vibe_services
+
+        runtime = self.runtime
+
+        class _VerifyVibe:
+            def logpath(self, name, kind="run"):
+                suffix = ".verify.log" if kind == "verify" else ".log"
+                return os.path.join(str(runtime), name + suffix)
+
+        return vibe_services.verify_state(_VerifyVibe(), "proj")
+
+    def assert_iso_utc(self, value, field):
+        self.assertIsInstance(value, str, f"{field} fehlt: {value!r}")
+        self.assertRegex(
+            value,
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|\+00:00)$",
+            f"{field} ist kein ISO-UTC-Zeitstempel: {value!r}")
+
+    def assert_auto_verify_state(self, expected_state, expected_exit,
+                                 expected_command=None):
+        """Prüft Datei und Anzeigequelle auf identische Auto-Werte."""
+        persisted = self.read_verify_json()
+        self.assertEqual(expected_state, persisted.get("state"), persisted)
+        self.assertEqual("full", persisted.get("mode"), persisted)
+        self.assertEqual("auto", persisted.get("source"), persisted)
+        self.assertEqual(expected_exit, persisted.get("exit_code"), persisted)
+        if expected_command is not None:
+            self.assertEqual(
+                expected_command, persisted.get("command"), persisted)
+        else:
+            self.assertIsInstance(persisted.get("command"), str, persisted)
+        self.assert_iso_utc(persisted.get("started_at"), "started_at")
+        self.assert_iso_utc(persisted.get("finished_at"), "finished_at")
+        self.assertGreaterEqual(
+            persisted["finished_at"], persisted["started_at"], persisted)
+
+        shown = self.services_verify_state()
+        for key in ("state", "mode", "source", "exit_code",
+                    "started_at", "finished_at", "command"):
+            self.assertEqual(
+                persisted.get(key), shown.get(key),
+                f"verify_state weicht für {key!r} von der Läuferdatei ab: "
+                f"Datei={persisted!r} Anzeige={shown!r}")
+        return persisted, shown
 
     def log(self, name="proj.log"):
         path = self.runtime / name
@@ -563,6 +644,151 @@ class RunnerV015Test(unittest.TestCase):
         result = self.run_runner(verify="exit 9")
 
         self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
+
+    def test_passed_final_verification_writes_shared_auto_verify_state(self):
+        """Vorbedingung: erfolgreicher Lauf, ``VERIFY_FULL`` meldet
+        ``# pass 7``/``# fail 0``; ein altes Prüfprotokoll liegt vor.
+
+        Aktion: echten Läufer ausführen.
+        Erwartung: Unmittelbar nach dem Lauf existiert
+        ``proj.verify.json`` mit ``passed``/``full``/``auto``/Exit 0,
+        ausgeführtem Befehl und ISO-UTC-Zeitstempeln; das Verify-Log
+        enthält nur diesen Abschlusslauf (kein Altmarker) und den
+        Prüfausgang. ``vibe_services.verify_state`` liest dieselbe
+        Datei mit identischen Werten (gemeinsame Anzeigequelle).
+        Fehlerfall: Ohne manuellen Klick meldet die Ausgabe weiterhin
+        „Keine Prüfung“, oder Altlogreste verdecken den Lauf.
+        """
+        stale_marker = "auto-verify-stale-marker"
+        pass_marker = "auto-verify-pass-marker"
+        self.runtime.mkdir(parents=True, exist_ok=True)
+        (self.runtime / "proj.verify.log").write_text(
+            stale_marker + "\n", encoding="utf-8")
+        verify = (
+            "printf '" + pass_marker + "\\n# pass 7\\n# fail 0\\n'")
+
+        result = self.run_runner(verify=verify)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Arbeitspaket F1", self.log())
+        self.assertIn("=== Abschlussprüfung ===", self.log())
+        _persisted, shown = self.assert_auto_verify_state(
+            "passed", 0, expected_command=verify)
+        log_text = self.log("proj.verify.log")
+        self.assertIn(pass_marker, log_text, log_text)
+        self.assertIn("# pass 7", log_text, log_text)
+        self.assertIn("# fail 0", log_text, log_text)
+        self.assertNotIn(
+            stale_marker, log_text,
+            "Das Verify-Log enthält Reste eines früheren Laufs:\n" + log_text)
+        self.assertIn(pass_marker, shown["log"], shown)
+        self.assertIn("# pass 7", shown["log"], shown)
+        self.assertNotIn(stale_marker, shown["log"], shown)
+        self.assertFalse(shown["log_truncated"], shown)
+
+    def test_failed_final_verification_writes_auto_state_with_exact_exit(
+            self):
+        """Vorbedingung: erfolgreicher Paketlauf, ``VERIFY_FULL`` endet
+        mit reserviertem Exit-Code 7.
+
+        Aktion: echten Läufer ausführen.
+        Erwartung: Der Lauf endet mit 7; ``proj.verify.json`` und
+        ``verify_state`` melden übereinstimmend ``failed``/``full``/
+        ``auto`` mit exakt Exit-Code 7, Befehl, Zeitstempeln und dem
+        Fehlschlag-Marker im Log.
+        Fehlerfall: Die fehlgeschlagene Abschlussprüfung erscheint als
+        bestanden, ohne Exit-Code oder nur nach manuellem Prüfen.
+        """
+        fail_marker = "auto-verify-fail-marker"
+        verify = f"echo {fail_marker}; exit 7"
+
+        result = self.run_runner(verify=verify)
+
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        _persisted, shown = self.assert_auto_verify_state(
+            "failed", 7, expected_command=verify)
+        self.assertIn(fail_marker, self.log("proj.verify.log"))
+        self.assertIn(fail_marker, shown["log"], shown)
+
+    def test_missing_final_verification_writes_failed_auto_state_exit_3(
+            self):
+        """Vorbedingung: ``VERIFY_FULL`` ist leer/nicht definiert.
+
+        Aktion: echten Läufer ausführen.
+        Erwartung: Der Lauf endet mit Konfigurations-Exit 3; trotzdem
+        steht ein Verify-Zustand ``failed``/``full``/``auto`` mit
+        Exit-Code 3 in Datei und Anzeigequelle (Befehl darf leer
+        sein), und das Log nennt die fehlende Prüfung.
+        Fehlerfall: Fehlende Konfiguration bleibt unsichtbar oder
+        meldet „Keine Prüfung“ statt eines Fehlschlags.
+        """
+        result = self.run_runner(verify="")
+
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        _persisted, shown = self.assert_auto_verify_state("failed", 3)
+        self.assertIn("VERIFY_FULL", self.log("proj.verify.log"))
+        self.assertIn("VERIFY_FULL", shown["log"], shown)
+
+
+    def test_running_final_verification_is_visible_as_auto_running(self):
+        """Vorbedingung: ``VERIFY_FULL`` schläft einige Sekunden.
+
+        Aktion: echten Läufer im Hintergrund starten und
+        ``proj.verify.json`` pollen, bis die Abschlussprüfung läuft.
+        Erwartung: Währenddessen steht dort ``running``/``full``/
+        ``auto`` mit Exit-Code null, gesetztem Start- und leerem
+        Endzeitstempel sowie dem Befehl. Nach dem Lauf schließt
+        derselbe Zustand als ``passed``/``auto`` mit beiden Markern
+        im Log ab.
+        Fehlerfall: Laufende Abschlussprüfung ist in der gemeinsamen
+        Zustanddatei nicht beobachtbar.
+        """
+        start_marker = "auto-running-start-marker"
+        end_marker = "auto-running-end-marker"
+        verify = f"echo {start_marker}; sleep 5; echo {end_marker}"
+        proc = self.start_runner(verify=verify)
+        try:
+            running = None
+            deadline = time.time() + 90
+            while time.time() < deadline:
+                if self.verify_json_path().is_file():
+                    try:
+                        candidate = json.loads(
+                            self.verify_json_path().read_text(
+                                encoding="utf-8"))
+                    except (OSError, ValueError):
+                        candidate = {}
+                    if candidate.get("state") == "running":
+                        running = candidate
+                        break
+                    if candidate.get("state") in ("passed", "failed"):
+                        self.fail(
+                            "Die schlafende Abschlussprüfung wurde nie "
+                            "als running beobachtet: " + repr(candidate))
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(
+                running,
+                "Während der Abschlussprüfung war nie state='running' "
+                "in proj.verify.json sichtbar")
+            self.assertEqual("full", running.get("mode"), running)
+            self.assertEqual("auto", running.get("source"), running)
+            self.assertIsNone(running.get("exit_code"), running)
+            self.assertEqual(verify, running.get("command"), running)
+            self.assert_iso_utc(running.get("started_at"), "started_at")
+            self.assertIsNone(running.get("finished_at"), running)
+            output, _ = proc.communicate(timeout=90)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+
+        self.assertEqual(0, proc.returncode, output or "")
+        _persisted, shown = self.assert_auto_verify_state(
+            "passed", 0, expected_command=verify)
+        self.assertIn(start_marker, shown["log"], shown)
+        self.assertIn(end_marker, shown["log"], shown)
 
 
 class RunsCommandTest(CliFixture):

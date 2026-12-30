@@ -10,10 +10,15 @@ soll sein Ergebnis (Status, Exit-Code, Zeitstempel, Log) im Register
   gestartet“) und enthält zusätzlich das ``verify``-Objekt.
 - ``GET /api/verify?name=<projekt>`` liefert ``{"ok": true, "verify": {...}}``
   mit ``state`` (``idle``/``running``/``passed``/``failed``), ``mode``,
+  ``source`` (``manual``/``auto``, im Zustand ``idle`` leer; alte
+  Zustandsdateien ohne ``source`` gelten als ``manual``),
   ``exit_code`` (während ``running``/``idle`` null), ISO-8601-Zeitstempeln,
   ``command`` und ``log`` (inkl. Kommandozeile, max. 200000 Zeichen).
 - Der Zustand wird neben dem Prüfprotokoll als ``<projekt>.verify.json``
   persistiert; der Exit-Code des Prüfprozesses wird exakt übernommen.
+  Dieselbe Datei schreibt auch die automatische Abschlussprüfung des
+  Läufers (mit ``source="auto"``); manuelle und automatische Prüfung
+  teilen sich also eine Anzeigequelle.
 
 Alle Laufzeitpfade (VIBE, HOME, Runtime, Port) liegen in einem temporären
 Verzeichnis; es werden keine echten Modell-, Router- oder Netzaufrufe
@@ -44,10 +49,12 @@ FULL_FAIL_MARKER = "verify-result-full-fail-marker"
 SLEEP_START_MARKER = "verify-result-sleep-start-marker"
 SLEEP_END_MARKER = "verify-result-sleep-end-marker"
 TRUNCATED_TAIL_MARKER = "verify-result-truncated-tail-marker"
+LEGACY_MARKER = "verify-result-legacy-marker"
+AUTO_MARKER = "verify-result-auto-marker"
 FAILED_EXIT_CODE = 7
 
 VERIFY_KEYS = (
-    "state", "mode", "exit_code", "started_at", "finished_at",
+    "state", "mode", "source", "exit_code", "started_at", "finished_at",
     "command", "log", "log_truncated",
 )
 ISO_UTC = re.compile(
@@ -228,6 +235,12 @@ class VerifyResultApiTest(unittest.TestCase):
             ("idle", "running", "passed", "failed"), repr(verify))
         self.assertIn(
             verify["mode"], ("quick", "package", "full", ""), repr(verify))
+        self.assertIn(
+            verify.get("source"), ("", "manual", "auto"), repr(verify))
+        if verify["state"] == "idle":
+            self.assertEqual(
+                "", verify.get("source"),
+                f"Im Zustand idle muss source leer sein: {verify!r}")
         if mode is not None:
             self.assertEqual(mode, verify["mode"], repr(verify))
         exit_code = verify["exit_code"]
@@ -266,6 +279,14 @@ class VerifyResultApiTest(unittest.TestCase):
             "persistiert")
         persisted = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertIsInstance(persisted, dict, repr(persisted))
+        return persisted
+
+    def write_state_file(self, record, log_text):
+        """Schreibt Verify-Zustand und -Log direkt (Läufer-/Altstand)."""
+        (self.runtime / "proj.verify.json").write_text(
+            json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+        (self.runtime / "proj.verify.log").write_text(
+            log_text, encoding="utf-8")
 
     # ---------- Fälle ----------
 
@@ -282,6 +303,7 @@ class VerifyResultApiTest(unittest.TestCase):
         self.assert_verify_shape(verify)
         self.assertEqual("idle", verify["state"], repr(verify))
         self.assertEqual("", verify["mode"], repr(verify))
+        self.assertEqual("", verify["source"], repr(verify))
         self.assertIsNone(verify["exit_code"], repr(verify))
         self.assertIsNone(verify["started_at"], repr(verify))
         self.assertIsNone(verify["finished_at"], repr(verify))
@@ -303,11 +325,13 @@ class VerifyResultApiTest(unittest.TestCase):
         data = self.post_verify("quick")
         self.assertIn("verify", data, repr(data))
         self.assert_verify_shape(data["verify"], mode="quick")
+        self.assertEqual("manual", data["verify"]["source"], repr(data))
         self.assertIn(
             data["verify"]["state"], ("running", "passed"), repr(data))
 
         verify = self.wait_for_state("passed")
         self.assert_verify_shape(verify, mode="quick")
+        self.assertEqual("manual", verify["source"], repr(verify))
         self.assertEqual(0, verify["exit_code"], repr(verify))
         self.assert_terminal_timestamps(verify)
         self.assertIn(QUICK_SUCCESS_MARKER, verify["command"], repr(verify))
@@ -315,7 +339,8 @@ class VerifyResultApiTest(unittest.TestCase):
         self.assertIn(
             "echo " + QUICK_SUCCESS_MARKER, verify["log"], repr(verify))
         self.assertFalse(verify["log_truncated"], repr(verify))
-        self.assert_state_persisted()
+        persisted = self.assert_state_persisted()
+        self.assertEqual("manual", persisted.get("source"), repr(persisted))
         self.assertIn(
             QUICK_SUCCESS_MARKER,
             (self.runtime / "proj.verify.log").read_text(
@@ -335,11 +360,13 @@ class VerifyResultApiTest(unittest.TestCase):
         data = self.post_verify("full")
         self.assertIn("verify", data, repr(data))
         self.assert_verify_shape(data["verify"], mode="full")
+        self.assertEqual("manual", data["verify"]["source"], repr(data))
         self.assertIn(
             data["verify"]["state"], ("running", "failed"), repr(data))
 
         verify = self.wait_for_state("failed")
         self.assert_verify_shape(verify, mode="full")
+        self.assertEqual("manual", verify["source"], repr(verify))
         self.assertEqual(
             FAILED_EXIT_CODE, verify["exit_code"], repr(verify))
         self.assertNotEqual(0, verify["exit_code"], repr(verify))
@@ -348,7 +375,8 @@ class VerifyResultApiTest(unittest.TestCase):
         self.assertIn(FULL_FAIL_MARKER, verify["log"], repr(verify))
         self.assertIn(
             "echo " + FULL_FAIL_MARKER, verify["log"], repr(verify))
-        self.assert_state_persisted()
+        persisted = self.assert_state_persisted()
+        self.assertEqual("manual", persisted.get("source"), repr(persisted))
 
     def test_running_run_is_observable_with_null_exit_code(self):
         """Vorbedingung: ``VERIFY_QUICK`` schläft einige Sekunden.
@@ -385,17 +413,98 @@ class VerifyResultApiTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertIsNotNone(
             running, "Während des Laufs war nie state='running' sichtbar")
+        self.assertEqual("manual", running["source"], repr(running))
         self.assertIsNone(running["exit_code"], repr(running))
         self.assertIsNotNone(running["started_at"], repr(running))
         self.assertIsNone(running["finished_at"], repr(running))
 
         verify = self.wait_for_state("passed")
         self.assert_verify_shape(verify, mode="quick")
+        self.assertEqual("manual", verify["source"], repr(verify))
         self.assertEqual(0, verify["exit_code"], repr(verify))
         self.assert_terminal_timestamps(verify)
         self.assertIn(SLEEP_START_MARKER, verify["log"], repr(verify))
         self.assertIn(SLEEP_END_MARKER, verify["log"], repr(verify))
-        self.assert_state_persisted()
+        persisted = self.assert_state_persisted()
+        self.assertEqual("manual", persisted.get("source"), repr(persisted))
+
+    def test_legacy_state_file_without_source_is_reported_as_manual(self):
+        """Vorbedingung: ``proj.verify.json`` eines alten Laufs ohne
+        ``source``-Feld (Zustand ``passed``) samt Prüfprotokoll.
+
+        Aktion: ``GET /api/verify?name=proj``.
+        Erwartung: Der Altzustand wird als ``manual`` gemeldet; alle
+        übrigen Felder (Zustand, Modus, Exit-Code, Zeitstempel, Befehl
+        und Log) bleiben unverändert erhalten.
+        Fehlerfall: Alte Zustandsdateien werden als ``auto``/leer
+        gemeldet oder gar als ``idle`` verworfen.
+        """
+        record = {
+            "run_id": "legacy-run",
+            "state": "passed",
+            "mode": "full",
+            "command": f"echo {LEGACY_MARKER}",
+            "started_at": "2026-12-29T10:00:00Z",
+            "finished_at": "2026-12-29T10:00:02Z",
+            "exit_code": 0,
+        }
+        self.assertNotIn("source", record)
+        self.write_state_file(
+            record, f"$ echo {LEGACY_MARKER}\n{LEGACY_MARKER}\n")
+
+        verify = self.get_verify()
+
+        self.assert_verify_shape(verify, mode="full")
+        self.assertEqual("manual", verify["source"], repr(verify))
+        self.assertEqual("passed", verify["state"], repr(verify))
+        self.assertEqual(0, verify["exit_code"], repr(verify))
+        self.assertEqual(
+            "2026-12-29T10:00:00Z", verify["started_at"], repr(verify))
+        self.assertEqual(
+            "2026-12-29T10:00:02Z", verify["finished_at"], repr(verify))
+        self.assertEqual(
+            f"echo {LEGACY_MARKER}", verify["command"], repr(verify))
+        self.assertIn(LEGACY_MARKER, verify["log"], repr(verify))
+
+    def test_auto_state_written_by_the_runner_is_reported_unchanged(self):
+        """Vorbedingung: ``proj.verify.json`` mit ``source="auto"`` und
+        ``mode="full"``, wie sie die automatische Abschlussprüfung des
+        Läufers am Laufende schreibt, samt Prüfprotokoll.
+
+        Aktion: ``GET /api/verify?name=proj``.
+        Erwartung: Die API meldet denselben Zustand mit ``source="auto"``
+        und identischen Werten (Exit-Code 0, Zeitstempel, Befehl, Log) –
+        die gemeinsame Anzeigequelle ohne manuellen Zusatzlauf.
+        Fehlerfall: Der vom Läufer geschriebene Zustand wird als
+        ``manual``/``idle`` gemeldet oder Felder gehen verloren.
+        """
+        record = {
+            "state": "passed",
+            "mode": "full",
+            "source": "auto",
+            "command": f"echo {AUTO_MARKER}",
+            "started_at": "2026-12-29T11:00:00Z",
+            "finished_at": "2026-12-29T11:00:03Z",
+            "exit_code": 0,
+        }
+        self.write_state_file(
+            record,
+            f"=== Abschlussprüfung ===\n{AUTO_MARKER}\n# pass 7\n# fail 0\n")
+
+        verify = self.get_verify()
+
+        self.assert_verify_shape(verify, mode="full")
+        self.assertEqual("auto", verify["source"], repr(verify))
+        self.assertEqual("passed", verify["state"], repr(verify))
+        self.assertEqual(0, verify["exit_code"], repr(verify))
+        self.assertEqual(
+            "2026-12-29T11:00:00Z", verify["started_at"], repr(verify))
+        self.assertEqual(
+            "2026-12-29T11:00:03Z", verify["finished_at"], repr(verify))
+        self.assertEqual(
+            f"echo {AUTO_MARKER}", verify["command"], repr(verify))
+        self.assertIn(AUTO_MARKER, verify["log"], repr(verify))
+        self.assertIn("# pass 7", verify["log"], repr(verify))
 
     def test_oversized_log_is_truncated_to_its_last_200000_characters(self):
         """Vorbedingung: ``VERIFY_QUICK`` erzeugt mehr als 200000 Zeichen.

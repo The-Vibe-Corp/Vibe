@@ -122,31 +122,44 @@ remain valid commands.
   placeholder level (order quick, package, full), instead of
   `verify_not_configured`.
 
-## Manual checks in the dashboard
+## Checks in the dashboard
 
 The project view starts manual checks from **More actions**: **Check**
 (`POST /api/verify` with `mode=quick`) and **Full check** (`mode=full`). A
 successful start keeps the start toast, switches to the **Output** tab, and
 shows the check result card above the agent log and its phases. The card
-displays the check state (`idle`, `running`, `passed`, `failed`), the mode,
-the exact exit code, start and finish timestamps, and the check log. A failed
-check (non-zero exit code) is highlighted with the danger styling; the log is
+displays the check state (`idle`, `running`, `passed`, `failed`), the origin
+(`Automatic run check` / `Manual check`), the mode, the command, the exact
+exit code, start and finish timestamps, and the check log. A failed check
+(non-zero exit code) is highlighted with the danger styling; the log is
 collapsed to the last 12 lines by default and can be expanded or shortened.
 The card polls `GET /api/verify?name=<project>` every two seconds, including
 after a terminal state, so a subsequent run (for example a full check after a
 quick check) becomes visible without reloading.
 
+The runner's automatic final check (`VERIFY_FULL` at the end of a run) writes
+the same state file as the manual check, with `source="auto"` and
+`mode="full"`. It marks the state `running` before starting, replaces the
+check log with the current final check, and records `passed` or `failed` with
+the exact exit code and finish timestamp afterwards. A run whose final check
+passed therefore shows **Passed** with exit code 0, timestamps and the check
+log in **Output** immediately, without a manual click; a failed final check
+(including a missing `VERIFY_FULL`, exit code 3) shows **Failed** immediately.
+The card labels the origin so automatic and manual results are not confused.
+
 The API returns `{"ok": true, "verify": {...}}` with `state`, `mode`,
-`exit_code` (null while idle or running), ISO-8601 UTC timestamps `started_at`
-and `finished_at`, `command`, `log` (including the command line, at most
-200,000 characters), and `log_truncated`. A successful `POST /api/verify`
-includes the same `verify` object alongside the unchanged `ok` and
-`message` fields; an invalid mode or failed start keeps the existing error
-response and launches nothing. Missing or corrupt state files return the
-empty `idle` shape. The state is persisted next to the check log as
-`<runtime>/<run-key>.verify.json`; a background watcher records the process
-exit code and checks a run identifier before updating, so a new run is never
-overwritten by an older one. The demo project remains rejected for `POST`.
+`source` (`manual`, `auto`, or empty while idle), `exit_code` (null while
+idle or running), ISO-8601 UTC timestamps `started_at` and `finished_at`,
+`command`, `log` (including the command line, at most 200,000 characters),
+and `log_truncated`. A successful `POST /api/verify` includes the same
+`verify` object alongside the unchanged `ok` and `message` fields; an invalid
+mode or failed start keeps the existing error response and launches nothing.
+Missing or corrupt state files return the empty `idle` shape; a legacy state
+file without `source` outside `idle` is reported as `manual`. The state is
+persisted next to the check log as `<runtime>/<run-key>.verify.json`; a
+background watcher records the process exit code and checks a run identifier
+before updating, so a new run is never overwritten by an older one. The demo
+project remains rejected for `POST`.
 
 ## Browser tests
 

@@ -60,6 +60,14 @@ try:
 except ImportError:  # pragma: no cover - Installation ohne vibe_runs
     vibe_runs = None
 
+# GH-491: Die automatische Abschlussprüfung schreibt denselben Verify-Zustand
+# wie die manuelle Prüfung. Ältere Werkzeugketten ohne das Dienstmodul laufen
+# unverändert weiter; dann bleibt nur die Zustandsdatei aus.
+try:
+    from vibe import vibe_services
+except ImportError:  # pragma: no cover - Installation ohne vibe_services
+    vibe_services = None
+
 # B17: Produktivpfade gehören ausschließlich in den UI-/Service-Prozess.
 # Agenten und Prüfungen erhalten eine bereinigte Umgebung; Laufsteuerung wie
 # VIBE_LOGNAME bleibt erhalten. Der Laufzeitordner wird dereferenziert, damit
@@ -1232,6 +1240,44 @@ def verify_run(config, directory, command, capture=False, baseline=""):
     return _shell_code(result.returncode), ""
 
 
+def final_verify_command(config):
+    """Befehl, den ``final_verify`` tatsächlich ausführt; leer, wenn keiner läuft."""
+    command = os.environ.get("VERIFY_FULL", "")
+    if command:
+        if "TODO" in command:
+            return ""
+        return command
+    if os.environ.get("TYPE", "") == "android" and os.path.isfile(
+        os.path.join(config.verify_dir, "verify.sh")
+    ):
+        return 'bash "%s/verify.sh" "%s" full' % (config.verify_dir, config.project)
+    return ""
+
+
+def _verify_now_iso():
+    """UTC-Zeitstempel im Format ``YYYY-MM-DDTHH:MM:SSZ``."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _write_auto_verify_state(config, state, *, command, started_at, finished_at=None, exit_code=None):
+    """Schreibt den gemeinsamen Verify-Zustand der automatischen Abschlussprüfung."""
+    if vibe_services is None or not config.verify_log:
+        return
+    try:
+        vibe_services.write_verify_state(
+            config.verify_log,
+            state=state,
+            mode="full",
+            source="auto",
+            command=command,
+            started_at=started_at,
+            finished_at=finished_at,
+            exit_code=exit_code,
+        )
+    except OSError:
+        pass
+
+
 def final_verify(config, capture=True, baseline=""):
     command = os.environ.get("VERIFY_FULL", "")
     if command and "TODO" in command:
@@ -1244,10 +1290,8 @@ def final_verify(config, capture=True, baseline=""):
         return 3, message
     if command:
         return verify_run(config, config.project, command, capture=capture, baseline=baseline)
-    if os.environ.get("TYPE", "") == "android" and os.path.isfile(
-        os.path.join(config.verify_dir, "verify.sh")
-    ):
-        android = 'bash "%s/verify.sh" "%s" full' % (config.verify_dir, config.project)
+    android = final_verify_command(config)
+    if android:
         return verify_run(config, config.project, android, capture=capture, baseline=baseline)
     message = (
         "FEHLT: keine VERIFY_FULL-Prüfung in .vibe/project.env definiert "
@@ -5063,11 +5107,33 @@ def _main(argv):
                 )
                 tee(config, "ABBRUCH: %s" % block_reason_value)
                 return 1
+        verify_command = final_verify_command(config)
+        verify_started_at = _verify_now_iso()
+        try:
+            if config.verify_log:
+                with open(config.verify_log, "w", encoding="utf-8"):
+                    pass
+        except OSError:
+            pass
+        _write_auto_verify_state(
+            config,
+            "running",
+            command=verify_command,
+            started_at=verify_started_at,
+        )
         tee(config, "=== Abschlussprüfung ===", config.verify_log)
         summary.verify_rc, summary.verify_output = final_verify(
             config, capture=True, baseline=summary.baseline
         )
         tee(config, summary.verify_output, config.verify_log)
+        _write_auto_verify_state(
+            config,
+            "passed" if summary.verify_rc == 0 else "failed",
+            command=verify_command,
+            started_at=verify_started_at,
+            finished_at=_verify_now_iso(),
+            exit_code=summary.verify_rc,
+        )
         if summary.verify_rc == 0:
             if not finalize_verified_packages(config, summary):
                 report(config, summary)
