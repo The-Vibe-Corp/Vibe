@@ -1139,6 +1139,113 @@ class RunSessionSocketTest(CliModuleFixture):
         )
 
 
+class RunStartNamespaceTest(CliModuleFixture):
+    """Ein neuer Lauf nutzt den gemeinsamen Namensraum und zeichnet ihn auf."""
+
+    def invoke_run_start(self, tmux_tmpdir=None, inherit_tmux=False, module_name=None):
+        saved = {
+            key: os.environ.get(key)
+            for key in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR")
+        }
+        try:
+            for key in saved:
+                os.environ.pop(key, None)
+            if tmux_tmpdir is not None:
+                os.environ["TMUX_TMPDIR"] = str(tmux_tmpdir)
+            if inherit_tmux:
+                os.environ["TMUX"] = "/tmp/kein-tmux,1,0"
+                os.environ["TMUX_PANE"] = "%7"
+            module = self.load_cli(
+                name=module_name or "vibe_v026_run_namespace_under_test"
+            )
+            calls = []
+
+            def fake_run(argv, **kwargs):
+                calls.append((list(argv), dict(kwargs)))
+                return 0, ""
+
+            values = {
+                "run": fake_run,
+                "tmux_has": lambda name: False,
+                "tmux_has_session": lambda name: False,
+                "project_map": lambda: {"proj": str(self.project)},
+                "ppath": lambda name: str(self.project),
+                "is_init": lambda name: True,
+                "pending_changes": lambda path: "",
+                "sandbox_status": lambda name: {"enabled": False},
+                "pause_after_active": lambda name: False,
+                "penv": lambda name: {},
+                "vibe_agent_status": lambda: {
+                    "name": "",
+                    "model": "",
+                    "configured": False,
+                },
+                "require_agent": lambda agent: agent,
+                "ensure_opencode_password": lambda: str(
+                    self.runtime / "opencode.password"
+                ),
+                "run_agent_selection": lambda name, agent: "",
+            }
+            with mock.patch.multiple(module.vibe_cli, **values), mock.patch.object(
+                module.vibe_runs, "rotate_log", lambda *args, **kwargs: None
+            ):
+                module.cmd_run("proj", "tester", out=io.StringIO())
+            data = json.loads(
+                (self.runtime / "runs.json").read_text(encoding="utf-8")
+            )
+            return calls, data["runs"][-1]
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def new_session_call(self, calls):
+        sessions = [call for call in calls if "new-session" in call[0]]
+        self.assertEqual(len(sessions), 1, calls)
+        return sessions[0]
+
+    def test_run_start_uses_shared_runtime_namespace_and_records_it(self):
+        calls, record = self.invoke_run_start(inherit_tmux=True)
+        expected = (self.runtime / "tmux").resolve()
+
+        argv, kwargs = self.new_session_call(calls)
+        self.assertEqual(argv[0], "tmux", argv)
+        self.assertEqual(argv[1:3], ["-L", "vibe-proj"], argv)
+        self.assertNotIn("TMUX", argv)
+        env = kwargs.get("env")
+        self.assertIsNotNone(env, "tmux new-session braucht den gemeinsamen Namensraum")
+        self.assertEqual(Path(env.get("TMUX_TMPDIR", "")).resolve(), expected)
+        self.assertNotIn("TMUX", env)
+        self.assertNotIn("TMUX_PANE", env)
+        self.assertTrue((self.runtime / "tmux").is_dir())
+        self.assertEqual(
+            Path(str(record.get("tmux_tmpdir", ""))).resolve(),
+            expected,
+            record,
+        )
+
+    def test_run_start_honors_explicit_tmux_tmpdir_and_records_it(self):
+        explicit = self.root / "x"
+        explicit.mkdir()
+        explicit.chmod(0o700)
+        calls, record = self.invoke_run_start(
+            tmux_tmpdir=explicit, module_name="vibe_v026_run_namespace_explicit"
+        )
+
+        argv, kwargs = self.new_session_call(calls)
+        self.assertEqual(argv[1:3], ["-L", "vibe-proj"], argv)
+        env = kwargs.get("env")
+        self.assertIsNotNone(env)
+        self.assertEqual(Path(env.get("TMUX_TMPDIR", "")).resolve(), explicit.resolve())
+        self.assertNotIn("TMUX", env)
+        self.assertNotIn("TMUX_PANE", env)
+        self.assertEqual(
+            Path(str(record.get("tmux_tmpdir", ""))).resolve(), explicit.resolve(), record
+        )
+
+
 class RunStopIsolationRealTmuxTest(CliModuleFixture):
     """Ein echter ``vibe stop`` beendet nur den eigenen Lauf.
 
@@ -1374,6 +1481,139 @@ class RunsSocketTest(CliModuleFixture):
             self.tmux_calls(),
             self.tmux_calls(),
         )
+
+
+class RecordedNamespaceRunsTest(CliModuleFixture):
+    """``runs list``/``prune`` und ``stop`` nutzen den aufgezeichneten Namensraum."""
+
+    def setUp(self):
+        super().setUp()
+        self.recorded = self.root / "r"
+        self.caller = self.root / "c"
+        for directory in (self.recorded, self.caller):
+            directory.mkdir()
+            directory.chmod(0o700)
+
+    def tearDown(self):
+        for directory in (self.recorded, self.caller):
+            self.tmux_in(directory, "-L", "vibe-proj", "kill-server")
+            self.tmux_in(directory, "kill-server")
+        super().tearDown()
+
+    def tmux_env(self, directory):
+        env = self.cli_env()
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = str(directory)
+        return env
+
+    def tmux_in(self, directory, *args):
+        return subprocess.run(
+            ["tmux", *args],
+            env=self.tmux_env(directory),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def start_recorded_run_session(self):
+        result = self.tmux_in(
+            self.recorded, "-L", "vibe-proj", "new-session", "-d", "-s",
+            "vibe-proj", "--", "bash", "-lc", "sleep 120",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.tmux_in(
+            self.recorded, "-L", "vibe-proj", "set-environment", "-t",
+            "vibe-proj", "VIBE_MANAGED", "run",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def recorded_alive(self):
+        return (
+            self.tmux_in(
+                self.recorded, "-L", "vibe-proj", "has-session", "-t", "vibe-proj"
+            ).returncode
+            == 0
+        )
+
+    def write_run(self, run_id="run-1", session="vibe-proj"):
+        record = {
+            "id": run_id,
+            "project": os.path.realpath(str(self.project)),
+            "name": "proj",
+            "key": "proj",
+            "agent": "tester",
+            "session": session,
+            "log": "",
+            "verify_log": "",
+            "state": "running",
+            "exit_code": None,
+            "tmux_tmpdir": str(self.recorded),
+        }
+        self.runtime.mkdir(parents=True, exist_ok=True)
+        (self.runtime / "runs.json").write_text(
+            json.dumps({"runs": [record]}, indent=1) + "\n", encoding="utf-8"
+        )
+        return record
+
+    def read_run(self, run_id="run-1"):
+        data = json.loads((self.runtime / "runs.json").read_text(encoding="utf-8"))
+        for record in data.get("runs", []):
+            if record.get("id") == run_id:
+                return record
+        return None
+
+    def cli_with_caller_namespace(self, *args):
+        env = self.cli_env()
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = str(self.caller)
+        return subprocess.run(
+            [sys.executable, str(CLI), *args],
+            cwd=str(self.root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def line_for(self, output, run_id):
+        for line in output.splitlines():
+            if run_id in line:
+                return line
+        self.fail(f"Registereintrag {run_id} fehlt in der Ausgabe:\n{output}")
+
+    def test_runs_list_uses_recorded_namespace_when_caller_differs(self):
+        self.write_run()
+        self.start_recorded_run_session()
+
+        result = self.cli_with_caller_namespace("runs", "list")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        line = self.line_for(result.stdout, "run-1")
+        self.assertIn("running", line)
+        self.assertNotIn("verwaist", line.lower())
+
+    def test_runs_prune_uses_recorded_namespace_when_caller_differs(self):
+        self.write_run()
+        self.start_recorded_run_session()
+
+        result = self.cli_with_caller_namespace("runs", "prune")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.read_run()["state"], "running")
+        self.assertNotIn("Verwaist beendet", result.stdout)
+
+    def test_stop_uses_recorded_namespace_when_caller_differs(self):
+        self.write_run()
+        self.start_recorded_run_session()
+
+        result = self.cli_with_caller_namespace("stop", "proj", "run-1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.recorded_alive(), "Die Laufsitzung im aufgezeichneten Namensraum lebt noch")
+        self.assertEqual(self.read_run()["state"], "stopped")
+        self.assertNotIn("war bereits beendet", result.stdout)
 
 
 class SetupLockTest(unittest.TestCase):

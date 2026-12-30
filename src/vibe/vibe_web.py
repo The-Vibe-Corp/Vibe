@@ -202,7 +202,12 @@ def prepare_runtime(paths=None):
     if not token:
         token = secrets.token_urlsafe(24)
         write_private(paths.web_token, token)
-    instance = secrets.token_hex(8)
+    # GH-478: Ein vom Start uebergebenes VIBE_WEB_INSTANCE gewinnt, damit
+    # Register, web.instance und /api/health dieselbe Kennung tragen. Ohne
+    # Vorgabe bleibt die bisherige Zufallskennung.
+    instance = str(os.environ.get("VIBE_WEB_INSTANCE") or "").strip()
+    if not instance:
+        instance = secrets.token_hex(8)
     write_private(paths.web_instance, instance)
     return token, instance
 
@@ -1583,7 +1588,15 @@ def _runs_view():
         state = item.get("state")
         if state in vibe_runs.LIVE_STATES:
             session = str(item.get("session") or "")
-            live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            live = (
+                vibe.tmux_session_state(
+                    session,
+                    own_socket=True,
+                    tmux_tmpdir=item.get("tmux_tmpdir") or None,
+                )
+                if session
+                else None
+            )
             item["state"] = vibe_runs.effective_run_state(state, live)
         records.append(item)
     return {"ok": True, "records": records}
@@ -1620,7 +1633,9 @@ def _runs_prune():
             lines.append(f"Unverändert: {run_id} (keine Sitzungsangabe, nicht prüfbar)")
             unknown += 1
             continue
-        live = vibe.tmux_session_state(session, own_socket=True)
+        live = vibe.tmux_session_state(
+            session, own_socket=True, tmux_tmpdir=record.get("tmux_tmpdir") or None
+        )
         if live is None:
             lines.append(f"Unverändert: {run_id} (Sitzung {session} nicht prüfbar)")
             unknown += 1
@@ -2217,7 +2232,15 @@ class H(BaseHTTPRequestHandler):
             # Wie in /api/runs und /api/subagents: Ein fehlender Sitzungsname
             # ist nicht prüfbar und lässt den Registerzustand stehen.
             session = str(record.get("session") or "")
-            live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            live = (
+                vibe.tmux_session_state(
+                    session,
+                    own_socket=True,
+                    tmux_tmpdir=record.get("tmux_tmpdir") or None,
+                )
+                if session
+                else None
+            )
             state = dict(state)
             state["state"] = vibe_runs.effective_run_state(record.get("state"), live)
         # Das Anzeige-Flag folgt demselben Effektivzustand wie CLI und
@@ -2332,7 +2355,15 @@ class H(BaseHTTPRequestHandler):
         effective = ""
         if record:
             session = str(record.get("session") or "")
-            session_live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            session_live = (
+                vibe.tmux_session_state(
+                    session,
+                    own_socket=True,
+                    tmux_tmpdir=record.get("tmux_tmpdir") or None,
+                )
+                if session
+                else None
+            )
             effective = vibe_runs.effective_run_state(record.get("state"), session_live)
             live = effective in vibe_runs.LIVE_STATES
         else:

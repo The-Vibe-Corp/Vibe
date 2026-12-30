@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-478",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_runs.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_install_lifecycle.py",
+    "tests/unit/test_lifecycle.py",
+    "tests/unit/test_run_control.py",
+    "docs/features/current/install-release.md",
+    "docs/features/current/runs-output.md",
+    "docs/features/GH-478.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-478 (shared tmux namespace, instance registry, honest guard and stop): vibe_tmux adds effective TMUX_TMPDIR namespace selection (<runtime>/tmux with 0700 when unset), tmux_env stripping inherited TMUX/TMUX_PANE, exact UI/server session probing and probe classification distinguishing confirmed absence from unreachable sockets, identity-aware VIBE_RUNTIME/VIBE_PROFILE markers, and the locked atomic InstanceRegistry for <runtime>/instances.json. vibe_cli/vibe_web align UI instance ids with VIBE_WEB_INSTANCE and web.instance, register/prune UI and server starts, refuse live or uncheckable duplicates, stop all matching registry entries in their recorded namespaces plus legacy canonical sessions with verification and honest failure reporting, and mark run starts with runtime/profile while recording tmux_tmpdir. vibe_runs and web/service run views probe recorded namespaces for run state/list/prune/stop/session_overview/attach. setup-vibe.py running_installation reads instances.json, treats live entries/runs with uncheckable namespaces as blocking instead of orphaned, honors recorded run namespaces, handles live PID races conservatively, ignores stale dead-PID entries, and checks fixed sessions in shared and legacy contexts with foreign-runtime marker filtering. Tests by tester cover registry, namespace isolation, guard and run namespace contracts; living docs install-release, runs-output, GH-478 and README updated; manifest sizes and SHA-256 refreshed. Legacy-Läufe ohne tmux_tmpdir behalten bei Exitcode 1 die bisherige Abwesenheitswertung; nur aufgezeichnete Namensräume und der Guard unterscheiden Socketfehler als nicht prüfbar, und der Standardnamensraum <runtime>/tmux wird für verwaltete tmux-Aufrufe angelegt."
+  },
+  {
    "arbeitspaket": "GH-461",
    "dateien": [
     "bin/web/nova-project.js",
@@ -4674,9 +4695,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 130496,
+   "bytes": 136466,
    "path": "scripts/setup-vibe.py",
-   "sha256": "bf6252008747577769ba277a8ad4354ac0d49823452929d2f6f63eee1f51a322"
+   "sha256": "f44cae02075fc4153074b358872c11c88469e3ef7b1d76eb336f3247acef24fe"
   },
   {
    "bytes": 377,
@@ -4729,9 +4750,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 120861,
+   "bytes": 134413,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "65f1a2ec1943117ed8282a0f29088b75d534337872ae04371b629582417581dd"
+   "sha256": "8b09c303eb5f42ce37a37b28e697209e4c69f4e19069757f2bc7fa298eb792aa"
   },
   {
    "bytes": 9915,
@@ -4884,9 +4905,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 91763,
+   "bytes": 93029,
    "path": "src/vibe/vibe_runs.py",
-   "sha256": "c93d0ea6c93346ce29172aba64ce02b467a3bd1122732629e06e99fef4bb707d"
+   "sha256": "182f8d6d8734c4efd812eea6ce5d5ed63f55a05cfb1de1f41160df0760c0a70a"
   },
   {
    "bytes": 60012,
@@ -4894,9 +4915,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 39897,
+   "bytes": 40091,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "1b0227b42e58b8db989b2f93359a309a3a8a956e7b742fc7f8d829325828218e"
+   "sha256": "f4af50a7facdaa5c4db7efea95f19224f9acef580f9c95ca29ba44c61a45ec11"
   },
   {
    "bytes": 12117,
@@ -4934,9 +4955,9 @@
    "sha256": "db97210be12c7d0bc6d50827c4a66d67c533e1c812a8a4c7fa6765d7e1b13f3d"
   },
   {
-   "bytes": 12996,
+   "bytes": 23671,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "914ab9e4df1aa0b02c646dbf51d5c695c6cebd2638c5829260dedec414d2d8b4"
+   "sha256": "4530fcf1150da62c8e205fbb585255ff73088b9fab52bec5319609b725a8c2a6"
   },
   {
    "bytes": 13285,
@@ -4959,9 +4980,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 216440,
+   "bytes": 217372,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "de580cd86092be763ac07bdee9bc78f401b12e3c835f11b4cc25652a44110e26"
+   "sha256": "09718ffac31f28bf077dabe9c724d3f7c3def3e88807bca1df2c04164ae12ade"
   },
   {
    "bytes": 359,

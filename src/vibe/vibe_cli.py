@@ -140,21 +140,33 @@ from vibe.vibe_services import (
 )
 from vibe.vibe_tmux import (
     MANAGED_VAR,
+    PROFILE_VAR,
+    RUNTIME_VAR,
+    WEB_INSTANCE_VAR,
+    InstanceRegistryError,
     child_exports,
+    effective_tmux_tmpdir,
+    instance_registry,
+    instance_socket,
     logpath,
+    new_instance_id,
     package_close,
     pause_after_active,
     pause_after_cancel,
     pause_after_request,
+    pid_alive,
     run_key,
     run_registry,
     run_state,
     sess,
     session_marker,
     session_owned,
+    session_owned_identity,
     tmux_argv,
+    tmux_env,
     tmux_has,
     tmux_has_session,
+    tmux_namespace_initialized,
     tmux_session_exists,
     tmux_session_state,
 )
@@ -745,7 +757,7 @@ def cmd_run(
     resume_branch=None,
     instruction=None,
 ):
-    vibe_paths.current()
+    paths = vibe_paths.current()
     out = out or sys.stdout
     p = ppath(name)
     # AP14: Fortsetzung in derselben Modell-Session. Die Kennung reist als
@@ -775,6 +787,7 @@ def cmd_run(
     key = run_key(name)
     run_id = vibe_runs.new_run_id(key)
     session = sess(name)
+    namespace = effective_tmux_tmpdir(paths.runtime, create=True)
     registry = run_registry()
     registry.start(
         project=_real(p),
@@ -787,6 +800,7 @@ def cmd_run(
         run_id=run_id,
         state="starting",
         model=model,
+        tmux_tmpdir=namespace,
     )
     # Alte, zu große Protokolle werden vor dem Start rotiert; der neue Lauf
     # beginnt immer in einer frischen Datei.
@@ -823,6 +837,10 @@ def cmd_run(
             session,
             "-e",
             MANAGED_VAR + "=run",
+            "-e",
+            RUNTIME_VAR + "=" + paths.runtime,
+            "-e",
+            PROFILE_VAR + "=" + paths.profile,
             "-c",
             p,
             "bash",
@@ -832,12 +850,13 @@ def cmd_run(
             key,
             run_id,
             session,
-            os.path.join(vibe_paths.current().code_bin, "vibe-run.sh"),
+            os.path.join(paths.code_bin, "vibe-run.sh"),
             p,
             agent,
             model,
             own_socket=True,
-        )
+        ),
+        env=tmux_env(tmux_tmpdir=namespace),
     )
     if rc != 0:
         registry.finish(run_id, exit_code=None, state="failed")
@@ -871,7 +890,16 @@ def cmd_attach(name):
     if not tmux_has(name):
         sys.exit("Keine laufende Sitzung für " + name)
     session = sess(name)
-    subprocess.run(tmux_argv(session, "attach", "-t", session, own_socket=True))
+    namespace = None
+    path = project_map().get(name)
+    if path:
+        record = run_registry().latest(project=_real(path))
+        if record:
+            namespace = str(record.get("tmux_tmpdir") or "").strip() or None
+    subprocess.run(
+        tmux_argv(session, "attach", "-t", session, own_socket=True),
+        env=tmux_env(tmux_tmpdir=namespace),
+    )
 
 
 def cmd_logs(name):
@@ -918,21 +946,35 @@ def cmd_stop(name, run_id=None, out=None):
         if record and record.get("state") not in vibe_runs.LIVE_STATES:
             record = None
     session = (record or {}).get("session") or sess(name)
-    if record is None and not tmux_has_session(name):
+    namespace = (record or {}).get("tmux_tmpdir") or None
+    if namespace:
+        namespace = os.path.abspath(str(namespace))
+    def has_session():
+        if namespace:
+            return tmux_has_session(name, tmux_tmpdir=namespace)
+        return tmux_has_session(name)
+
+    if record is None and not has_session():
         print("Kein laufender Lauf für", name, file=out)
         return
     # Nur eine von vibe markierte Sitzung ist ein verwalteter Lauf. Ein
     # Registereintrag allein genügt nicht, weil eine fremde Sitzung denselben
     # Namen tragen kann; "unbekannt" toleriert nur Attrappen ohne Auskunft.
-    marker = session_marker(session, own_socket=True)
+    if namespace:
+        marker = session_marker(session, own_socket=True, tmux_tmpdir=namespace)
+    else:
+        marker = session_marker(session, own_socket=True)
     if record is not None:
         if marker not in ("run", "unbekannt"):
             sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts beendet.")
     elif marker != "run":
         sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts beendet.")
-    rc, output = run(tmux_argv(session, "kill-session", "-t", session, own_socket=True))
+    rc, output = run(
+        tmux_argv(session, "kill-session", "-t", session, own_socket=True),
+        env=tmux_env(tmux_tmpdir=namespace),
+    )
     if rc != 0:
-        if record is not None and not tmux_has_session(name):
+        if record is not None and not has_session():
             # V-026: Hat der Läufer das Ende bereits festgehalten (z. B. mit
             # Signalnotiz), bleibt dieser Eintrag unverändert.
             registry.finish(record["id"], exit_code=None, state="ended", only_live=True)
@@ -970,7 +1012,11 @@ def cmd_runs(action="list"):
             session = str(record.get("session") or "")
             live = None
             if register_state in vibe_runs.LIVE_STATES and session:
-                live = tmux_session_state(session, own_socket=True)
+                live = tmux_session_state(
+                    session,
+                    own_socket=True,
+                    tmux_tmpdir=record.get("tmux_tmpdir") or None,
+                )
             state = vibe_runs.effective_run_state(register_state, live)
             line = f"{record.get('id', '?')}  {state}"
             if register_state in vibe_runs.LIVE_STATES:
@@ -994,7 +1040,9 @@ def cmd_runs(action="list"):
             print(f"Unverändert: {run_id} (keine Sitzungsangabe, nicht prüfbar)")
             unknown += 1
             continue
-        live = tmux_session_state(session, own_socket=True)
+        live = tmux_session_state(
+            session, own_socket=True, tmux_tmpdir=record.get("tmux_tmpdir") or None
+        )
         if live is None:
             print(f"Unverändert: {run_id} (Sitzung {session} nicht prüfbar)")
             unknown += 1
@@ -1666,17 +1714,325 @@ def cmd_emu(action):
         print(out)
 
 
+def _path_identity(value):
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return os.path.realpath(os.path.abspath(text))
+
+
+def _instance_matches(entry, runtime, profile, kind):
+    if not isinstance(entry, dict):
+        return False
+    if str(entry.get("kind") or "") != kind:
+        return False
+    if str(entry.get("profile") or "prod") != str(profile):
+        return False
+    raw_runtime = str(entry.get("runtime") or "").strip()
+    if raw_runtime and _path_identity(raw_runtime) != _path_identity(runtime):
+        return False
+    return True
+
+
+def _entry_tmux_tmpdir(entry, runtime=None):
+    raw = str(entry.get("tmux_tmpdir") or "").strip()
+    if raw:
+        return os.path.abspath(raw)
+    return effective_tmux_tmpdir(runtime)
+
+
+def _entry_tmux_server(entry):
+    value = str(entry.get("tmux_server") or "").strip()
+    return value or "default"
+
+
+def _entry_probe_state(entry):
+    session = str(entry.get("session") or "").strip()
+    if not session:
+        return None
+    namespace = _entry_tmux_tmpdir(entry)
+    server = _entry_tmux_server(entry)
+    state = tmux_session_state(
+        session, tmux_tmpdir=namespace, tmux_server=server, exact=True
+    )
+    if (
+        state is None
+        and namespace
+        and os.path.isdir(namespace)
+        and not tmux_namespace_initialized(namespace)
+        and not pid_alive(entry.get("pid"))
+    ):
+        # Ein vorhandener, aber nie initialisierter Namensraum mit toter PID
+        # ist ein veralteter Registereintrag, kein unerreichbarer Socket.
+        return False
+    return state
+
+
+def _registry_entries(registry):
+    try:
+        return registry.all()
+    except InstanceRegistryError as error:
+        sys.exit(str(error))
+
+
+def _registry_stale_ids(registry, runtime, profile, kind, duplicate_message):
+    entries = _registry_entries(registry)
+    stale_ids = []
+    for entry in entries:
+        if not _instance_matches(entry, runtime, profile, kind):
+            continue
+        entry_id = str(entry.get("id") or "").strip()
+        session = str(entry.get("session") or "").strip()
+        state = _entry_probe_state(entry)
+        if state is True:
+            if kind == "ui":
+                detail = "Port " + str(entry.get("ui_port"))
+            else:
+                detail = "Port " + str(entry.get("opencode_port"))
+            sys.exit(
+                duplicate_message.format(
+                    id=entry_id or "?",
+                    session=session or "?",
+                    detail=detail,
+                )
+            )
+        if state is None or (state is False and pid_alive(entry.get("pid"))):
+            sys.exit(
+                f"Instanz {entry_id or '?'} ({kind}) im Namensraum "
+                f"{_entry_tmux_tmpdir(entry)} ist nicht prüfbar; Sitzung "
+                f"{session or '(ohne Angabe)'} nicht erreichbar. Nichts gestartet."
+            )
+        if entry_id:
+            stale_ids.append(entry_id)
+    return stale_ids
+
+
+def _register_instance(registry, stale_ids, entry):
+    stale = {str(item) for item in stale_ids if item}
+    entry_id = str(entry.get("id") or "")
+
+    def mutate(instances):
+        kept = [
+            item
+            for item in instances
+            if str(item.get("id")) not in stale
+            and (not entry_id or str(item.get("id")) != entry_id)
+        ]
+        kept.append(dict(entry))
+        return kept
+
+    try:
+        registry.update(mutate)
+    except (InstanceRegistryError, OSError, ValueError) as error:
+        sys.exit("Instanz nicht registriert: " + str(error))
+
+
+def _tmux_command(session, arguments, own_socket=False, tmux_server=None):
+    if not own_socket and tmux_server and str(tmux_server) not in ("default", ""):
+        return tmux_argv(session, "-L", str(tmux_server), *arguments)
+    return tmux_argv(session, *arguments, own_socket=own_socket)
+
+
+def _kill_managed_session(session, namespace, server="default", own_socket=False):
+    target = session if own_socket else "=" + session
+    rc, output = run(
+        _tmux_command(
+            session,
+            ("kill-session", "-t", target),
+            own_socket=own_socket,
+            tmux_server=server,
+        ),
+        env=tmux_env(tmux_tmpdir=namespace),
+    )
+    if rc == 0:
+        return True, ""
+    return False, output or ("kill-session Exit " + str(rc))
+
+
+def _stop_instances(kind, out=None):
+    """Beendet alle verwalteten UI-/Server-Instanzen dieser Runtime/Profil.
+
+    Grundlage sind die Registereintraege samt aufgezeichnetem Namensraum sowie
+    die alte kanonische Sitzung im effektiven Namensraum. Nicht erreichbare
+    oder nach dem Stopp weiterlebende Sitzungen werden ehrlich als Fehler
+    gemeldet; ihre Registereintraege bleiben erhalten.
+    """
+    out = out or sys.stdout
+    paths = vibe_paths.current()
+    session_name = ui_session() if kind == "ui" else server_session()
+    registry = instance_registry(paths.runtime)
+    entries = _registry_entries(registry)
+    matching = [
+        entry
+        for entry in entries
+        if _instance_matches(entry, paths.runtime, paths.profile, kind)
+    ]
+    effective_ns = effective_tmux_tmpdir(paths.runtime)
+
+    def key(namespace, server, session):
+        return (_path_identity(namespace), str(server or "default"), str(session or ""))
+
+    covered = {
+        key(
+            _entry_tmux_tmpdir(entry, paths.runtime),
+            _entry_tmux_server(entry),
+            entry.get("session"),
+        )
+        for entry in matching
+    }
+    legacy_key = key(effective_ns, "default", session_name)
+    legacy_state = False
+    if legacy_key not in covered:
+        legacy_state = tmux_session_state(
+            session_name, tmux_tmpdir=effective_ns, exact=True
+        )
+        if legacy_state is True and not session_owned_identity(
+            session_name,
+            kind,
+            runtime=paths.runtime,
+            profile=paths.profile,
+            tmux_tmpdir=effective_ns,
+        ):
+            sys.exit(f"tmux-Sitzung {session_name} gehört nicht zu vibe; nichts beendet.")
+        if legacy_state is None:
+            # Ein frischer/fehlender Namensraum ohne Registereintrag ist kein
+            # Fehler; nicht pruefbare Registereintraege melden sich unten.
+            legacy_state = False
+
+    processed = set()
+    remove_ids = []
+    failures = []
+    killed = 0
+
+    for entry in matching:
+        entry_id = str(entry.get("id") or "?").strip() or "?"
+        session = str(entry.get("session") or "").strip()
+        namespace = _entry_tmux_tmpdir(entry, paths.runtime)
+        server = _entry_tmux_server(entry)
+        entry_key = key(namespace, server, session)
+        if entry_key in processed:
+            continue
+        processed.add(entry_key)
+        if not session:
+            failures.append(
+                f"Instanz {entry_id} ({kind}): Sitzung nicht prüfbar (keine Sitzungsangabe)"
+            )
+            continue
+        state = _entry_probe_state(entry)
+        if state is None:
+            failures.append(
+                f"Instanz {entry_id} ({kind}): Namensraum {namespace} ist nicht erreichbar; "
+                f"Sitzung {session} nicht prüfbar"
+            )
+            continue
+        if state is False:
+            if pid_alive(entry.get("pid")):
+                failures.append(
+                    f"Instanz {entry_id} ({kind}): Sitzung {session} fehlt, Prozess "
+                    f"{entry.get('pid')} lebt noch; nicht prüfbar"
+                )
+                continue
+            if entry_id != "?":
+                remove_ids.append(entry_id)
+            continue
+        if not session_owned_identity(
+            session,
+            kind,
+            runtime=paths.runtime,
+            profile=paths.profile,
+            tmux_tmpdir=namespace,
+            tmux_server=server,
+        ):
+            failures.append(
+                f"tmux-Sitzung {session} gehört nicht zu vibe; nichts beendet ({entry_id})."
+            )
+            continue
+        ok, message = _kill_managed_session(session, namespace, server=server)
+        if not ok:
+            failures.append(f"Instanz {entry_id} ({kind}): {message}")
+            continue
+        after = tmux_session_state(
+            session, tmux_tmpdir=namespace, tmux_server=server, exact=True
+        )
+        if after is True:
+            failures.append(
+                f"Instanz {entry_id} ({kind}): Sitzung {session} ist nach dem Beenden "
+                "noch vorhanden (nicht beendet)"
+            )
+            continue
+        if after is None:
+            failures.append(
+                f"Instanz {entry_id} ({kind}): Sitzung {session} nach dem Beenden nicht prüfbar"
+            )
+            continue
+        killed += 1
+        if entry_id != "?":
+            remove_ids.append(entry_id)
+
+    if legacy_state is True and legacy_key not in processed:
+        processed.add(legacy_key)
+        ok, message = _kill_managed_session(session_name, effective_ns)
+        if not ok:
+            failures.append("Legacy-Sitzung " + session_name + ": " + message)
+        else:
+            after = tmux_session_state(
+                session_name, tmux_tmpdir=effective_ns, exact=True
+            )
+            if after is True:
+                failures.append(
+                    f"Sitzung {session_name} ist nach dem Beenden noch vorhanden (nicht beendet)"
+                )
+            elif after is None:
+                failures.append(
+                    f"Sitzung {session_name} nach dem Beenden nicht prüfbar"
+                )
+            else:
+                killed += 1
+
+    if remove_ids:
+        try:
+            registry.remove_ids(remove_ids)
+        except (InstanceRegistryError, OSError, ValueError) as error:
+            failures.append("Instanzregister nicht aktualisierbar: " + str(error))
+
+    if failures:
+        for failure in failures:
+            print(failure, file=out)
+        sys.exit(1)
+    if killed:
+        print(
+            "Dashboard beendet." if kind == "ui" else "opencode-Server beendet.",
+            file=out,
+        )
+    else:
+        print(
+            "Dashboard läuft nicht."
+            if kind == "ui"
+            else "opencode-Server läuft nicht (keine vibe-Sitzung).",
+            file=out,
+        )
+
+
 def cmd_server(action="status", out=None):
-    vibe_paths.current()
+    paths = vibe_paths.current()
     out = out or sys.stdout
     session = server_session()
     if action == "start":
+        namespace = effective_tmux_tmpdir(paths.runtime, create=True)
+        registry = instance_registry(paths.runtime)
+        stale_ids = _registry_stale_ids(
+            registry,
+            paths.runtime,
+            paths.profile,
+            "server",
+            "opencode-Server läuft bereits (Instanz {id}, {detail}, Sitzung {session}); nichts gestartet.",
+        )
         if server_health():
-            print("opencode-Server läuft:", vibe_paths.current().opencode_url, file=out)
+            print("opencode-Server läuft:", paths.opencode_url, file=out)
             return
-        if port_in_use("127.0.0.1", vibe_paths.current().opencode_port):
+        if port_in_use("127.0.0.1", paths.opencode_port):
             sys.exit(
-                f"Port {vibe_paths.current().opencode_port} ist belegt, aber kein gesunder "
+                f"Port {paths.opencode_port} ist belegt, aber kein gesunder "
                 "opencode-Server erkannt; nichts gestartet."
             )
         if tmux_session_exists(session):
@@ -1685,7 +2041,7 @@ def cmd_server(action="status", out=None):
             print("opencode-Server startet bereits (tmux attach -t " + session + ").", file=out)
             return
         # Keine Versionsprüfung: der installierte opencode wird verwendet.
-        command = vibe_opencode.server_command(vibe_paths.current().opencode_port)
+        command = vibe_opencode.server_command(paths.opencode_port)
         # F19: Der Server erhält ein eigenes Kennwort für angemeldete
         # Zusatzanweisungen. Das Kennwort selbst steht nie in der Befehlszeile;
         # der Kindprozess liest es beim Start aus der Laufzeitdatei.
@@ -1702,15 +2058,40 @@ def cmd_server(action="status", out=None):
                 "-e",
                 MANAGED_VAR + "=server",
                 "-e",
+                RUNTIME_VAR + "=" + paths.runtime,
+                "-e",
+                PROFILE_VAR + "=" + paths.profile,
+                "-e",
                 "OPENCODE_SERVER_PASSWORD_FILE=" + password_file,
                 "bash",
                 "-lc",
                 'source ~/.bashrc; unset OPENCODE_PASSWORD; export OPENCODE_SERVER_PASSWORD="$(cat "$OPENCODE_SERVER_PASSWORD_FILE")"; exec '
                 + shlex.join(command),
-            ]
+            ],
+            env=tmux_env(tmux_tmpdir=namespace),
         )
         if rc != 0:
             sys.exit("opencode-Server nicht gestartet: " + output)
+        instance_id = new_instance_id()
+        _register_instance(
+            registry,
+            stale_ids,
+            {
+                "id": instance_id,
+                "kind": "server",
+                "profile": paths.profile,
+                "session": session,
+                "tmux_server": "default",
+                "tmux_tmpdir": namespace,
+                "socket": instance_socket(namespace, "default"),
+                "pid": None,
+                "opencode_port": paths.opencode_port,
+                "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "runtime": paths.runtime,
+                "install": paths.install,
+                "workspace": paths.workspace,
+            },
+        )
         time.sleep(4)
         print(
             (
@@ -1720,17 +2101,11 @@ def cmd_server(action="status", out=None):
                 + session
                 + "):"
             ),
-            vibe_paths.current().opencode_url,
+            paths.opencode_url,
             file=out,
         )
     elif action == "stop":
-        if not tmux_session_exists(session):
-            print("opencode-Server läuft nicht (keine vibe-Sitzung).", file=out)
-            return
-        if not session_owned(session, "server"):
-            sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts beendet.")
-        run(["tmux", "kill-session", "-t", session])
-        print("opencode-Server beendet.", file=out)
+        _stop_instances("server", out=out)
     else:
         h = server_health()
         print(
@@ -2045,13 +2420,7 @@ def cmd_ui(arguments=None):
     except vibe_paths.ConfigError as error:
         sys.exit(str(error))
     if action == "stop":
-        if not tmux_session_exists(session):
-            print("Dashboard läuft nicht.")
-            return
-        if not session_owned(session, "ui"):
-            sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts beendet.")
-        run(["tmux", "kill-session", "-t", session])
-        print("Dashboard beendet.")
+        _stop_instances("ui")
         return
     extra_config = {}
     try:
@@ -2070,6 +2439,15 @@ def cmd_ui(arguments=None):
         vibe_paths.ensure(vibe_paths.current(), "runtime")
     except vibe_paths.ConfigError as error:
         sys.exit("Pfadkonfiguration: " + str(error))
+    namespace = effective_tmux_tmpdir(paths.runtime, create=True)
+    registry = instance_registry(paths.runtime)
+    stale_ids = _registry_stale_ids(
+        registry,
+        paths.runtime,
+        paths.profile,
+        "ui",
+        "Dashboard läuft bereits (Instanz {id}, {detail}, Sitzung {session}); nichts gestartet.",
+    )
     if dashboard_health(paths.ui_bind, paths.ui_port):
         print("Dashboard läuft bereits:", f"http://{paths.ui_bind}:{paths.ui_port}/")
         return
@@ -2088,6 +2466,7 @@ def cmd_ui(arguments=None):
     # Aufgelöste Pfade und Ports ausdrücklich übergeben, damit der
     # Kindprozess dieselbe Konfiguration verwendet; shlex.quote schützt
     # Pfade mit Leerzeichen und Sonderzeichen.
+    instance_id = new_instance_id()
     inner = "source ~/.bashrc; " + child_exports(paths) + ' exec python3 "$1"'
     rc, out = run(
         [
@@ -2098,15 +2477,42 @@ def cmd_ui(arguments=None):
             session,
             "-e",
             MANAGED_VAR + "=ui",
+            "-e",
+            RUNTIME_VAR + "=" + paths.runtime,
+            "-e",
+            PROFILE_VAR + "=" + paths.profile,
+            "-e",
+            WEB_INSTANCE_VAR + "=" + instance_id,
             "bash",
             "-lc",
             inner,
             "vibe-ui",
             os.path.join(vibe_paths.current().code_bin, "vibe-web.py"),
-        ]
+        ],
+        env=tmux_env(tmux_tmpdir=namespace),
     )
     if rc != 0:
         sys.exit("Dashboard nicht gestartet: " + out)
+    _register_instance(
+        registry,
+        stale_ids,
+        {
+            "id": instance_id,
+            "kind": "ui",
+            "profile": paths.profile,
+            "session": session,
+            "tmux_server": "default",
+            "tmux_tmpdir": namespace,
+            "socket": instance_socket(namespace, "default"),
+            "pid": None,
+            "ui_port": paths.ui_port,
+            "ui_bind": paths.ui_bind,
+            "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "runtime": paths.runtime,
+            "install": paths.install,
+            "workspace": paths.workspace,
+        },
+    )
     time.sleep(2)
     tokf = os.path.join(vibe_paths.current().runtime, "web.token")
     tok = open(tokf).read().strip() if os.path.exists(tokf) else "?"

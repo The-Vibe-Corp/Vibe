@@ -20,6 +20,8 @@ import importlib.util
 import itertools
 import json
 import os
+import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -139,11 +141,14 @@ class LifecycleFixture(unittest.TestCase):
             }
         )
         self.fake_servers = []
+        self._extra_tmux_dirs = []
 
     def tearDown(self):
         self.tmux("kill-server")
         # V-026: Die Laufsitzung liegt auf einem eigenen Server.
         self.tmux("-L", "vibe-proj", "kill-server")
+        for directory in self._extra_tmux_dirs:
+            self.kill_tmux_dir(directory)
         for server in self.fake_servers:
             server.shutdown()
             server.server_close()
@@ -156,8 +161,11 @@ class LifecycleFixture(unittest.TestCase):
         for flag in ("-t", "-s"):
             if flag in args:
                 name = args[args.index(flag) + 1]
-                if name not in DASHBOARD_SESSIONS:
-                    prefix = ["-L", name]
+                # Exakte Ziele tragen ein fuehrendes "="; fuer die Socket-Wahl
+                # zaehlt der Sitzungsname ohne dieses Praefix.
+                lookup = name[1:] if name.startswith("=") else name
+                if lookup not in DASHBOARD_SESSIONS:
+                    prefix = ["-L", lookup]
                 break
         return subprocess.run(
             ["tmux", *prefix, *args],
@@ -176,8 +184,203 @@ class LifecycleFixture(unittest.TestCase):
             timeout=timeout,
         )
 
+    def cli_with(self, overrides, *args, timeout=60):
+        """CLI-Aufruf mit abweichender Umgebung (``None`` entfernt Schlüssel)."""
+        env = self.cli_env(**overrides)
+        return subprocess.run(
+            [sys.executable, str(CLI), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    def cli_env(self, **overrides):
+        env = dict(self.env)
+        for key, value in overrides.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = str(value)
+        return env
+
     def session_exists(self, name):
-        return self.tmux("has-session", "-t", name).returncode == 0
+        # Exakter Sitzungsname: tmux wuerde sonst "vibe-ui" als Praefix von
+        # "vibe-ui-dev" treffen.
+        return self.tmux("has-session", "-t", "=" + name).returncode == 0
+
+    def tmux_in(self, directory, *args):
+        """tmux-Aufruf in einem ausdrücklichen Namensraum."""
+        env = dict(self.env)
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = str(directory)
+        return subprocess.run(
+            ["tmux", *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def session_exists_in(self, directory, name, socket_name=None):
+        args = (["-L", socket_name] if socket_name else []) + [
+            "has-session", "-t", "=" + name,
+        ]
+        return self.tmux_in(directory, *args).returncode == 0
+
+    def managed_session_in(self, directory, name, kind, runtime=None, profile=None,
+                           socket_name=None):
+        args = (["-L", socket_name] if socket_name else []) + [
+            "new-session", "-d", "-s", name, "-e", "VIBE_MANAGED=" + kind,
+        ]
+        if runtime is not None:
+            args += ["-e", "VIBE_RUNTIME=" + str(runtime)]
+        if profile is not None:
+            args += ["-e", "VIBE_PROFILE=" + str(profile)]
+        args += ["--", "bash", "-lc", "sleep 120"]
+        result = self.tmux_in(directory, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.session_exists_in(directory, name, socket_name))
+
+    def kill_tmux_dir(self, directory):
+        if Path(directory).is_dir():
+            self.tmux_in(directory, "kill-server")
+
+    def track_tmux_dir(self, directory):
+        if Path(directory) not in self._extra_tmux_dirs:
+            self._extra_tmux_dirs.append(Path(directory))
+
+    def make_tmux_namespace(self, name):
+        directory = self.root / name
+        directory.mkdir()
+        directory.chmod(0o700)
+        self.track_tmux_dir(directory)
+        return directory
+
+    def fake_tmux_bin(self, has_rc=1, has_error="", marker_kind="", runtime_marker=""):
+        """Kleines tmux-Skript, das Aufrufe samt Umgebung protokolliert."""
+        directory = self.root / "fake-tmux-bin"
+        directory.mkdir()
+        log = self.root / "fake-tmux-log.txt"
+        script = directory / "tmux"
+        script.write_text(
+            "#!/bin/sh\n"
+            "printf 'TMUX=%s|PANE=%s|TMP=%s|ARGS=%s\\n' "
+            '"${TMUX-}" "${TMUX_PANE-}" "${TMUX_TMPDIR-}" "$*" >> '
+            + shlex.quote(str(log)) + "\n"
+            'if [ "$1" = "-L" ]; then shift 2; fi\n'
+            'if [ "$1" = "has-session" ]; then\n'
+            + (
+                "  printf '%s\\n' " + shlex.quote(has_error) + " >&2\n"
+                if has_error else ""
+            )
+            + "  exit " + str(has_rc) + "\n"
+            "fi\n"
+            'if [ "$1" = "show-environment" ]; then\n'
+            "  case \"$*\" in\n"
+            "    *VIBE_RUNTIME*) printf 'VIBE_RUNTIME=%s\\n' "
+            + shlex.quote(runtime_marker) + " ;;\n"
+            "    *VIBE_PROFILE*) printf 'VIBE_PROFILE=prod\\n' ;;\n"
+            "    *VIBE_MANAGED*) printf 'VIBE_MANAGED=%s\\n' "
+            + shlex.quote(marker_kind) + " ;;\n"
+            "    *) printf 'VIBE_MANAGED=%s\\nVIBE_RUNTIME=%s\\n' "
+            + shlex.quote(marker_kind) + " " + shlex.quote(runtime_marker) + " ;;\n"
+            "  esac\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "new-session" ] || [ "$1" = "kill-session" ]; then exit 0; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        return directory, log
+
+    def install_strict_tmux_wrapper(self):
+        """PATH-Attrappe, die jeden tmux-Aufruf ohne eigenen Namensraum abweist.
+
+        Die neue Abmachung verlangt fuer jeden tmux-Aufruf ein effektives
+        ``TMUX_TMPDIR`` und das Entfernen geerbter Client-Variablen. Die
+        Attrappe verhindert zugleich, dass ein alter Stand versehentlich den
+        gemeinsamen Standard-Server unter ``/tmp`` anfasst.
+        """
+        real_tmux = shutil.which("tmux")
+        self.assertIsNotNone(real_tmux)
+        guard_bin = self.root / "tmux-guard-bin"
+        guard_bin.mkdir()
+        script = guard_bin / "tmux"
+        script.write_text(
+            "#!/bin/bash\n"
+            'if [ -n "${TMUX:-}" ] || [ -n "${TMUX_PANE:-}" ]; then\n'
+            '  echo "test-tmux-guard: inherited TMUX/TMUX_PANE" >&2\n'
+            "  exit 97\n"
+            "fi\n"
+            'if [ -z "${TMUX_TMPDIR:-}" ]; then\n'
+            '  echo "test-tmux-guard: TMUX_TMPDIR unset" >&2\n'
+            "  exit 96\n"
+            "fi\n"
+            "exec " + shlex.quote(real_tmux) + ' "$@"\n',
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        self.env["PATH"] = str(guard_bin) + os.pathsep + self.env.get("PATH", "")
+        return guard_bin
+
+    def instances_path(self, runtime=None):
+        return Path(runtime or self.runtime) / "instances.json"
+
+    def write_instances(self, entries, runtime=None):
+        path = self.instances_path(runtime)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"version": 1, "instances": entries}, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def read_instances(self, runtime=None):
+        path = self.instances_path(runtime)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("instances", [])
+
+    def instance_entry(
+        self, instance_id, kind="ui", session=None, tmux_tmpdir=None, pid=None,
+        profile="prod", runtime=None, tmux_server="default", **extra
+    ):
+        runtime = runtime or self.runtime
+        entry = {
+            "id": instance_id,
+            "kind": kind,
+            "profile": profile,
+            "session": session or (
+                "vibe-ui" if kind == "ui" else "vibe-server"
+            ),
+            "tmux_server": tmux_server,
+            "tmux_tmpdir": str(tmux_tmpdir or (Path(runtime) / "tmux")),
+            "socket": "",
+            "pid": pid,
+            "started": "2026-12-30T00:00:00+0000",
+            "runtime": str(runtime),
+            "install": str(self.install),
+            "workspace": str(self.root),
+        }
+        if kind == "ui":
+            entry["ui_port"] = self.ui_port
+            entry["ui_bind"] = "127.0.0.1"
+        else:
+            entry["opencode_port"] = self.oc_port
+        entry.update(extra)
+        return entry
+
+    def dead_pid(self):
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()
+        return process.pid
+
+    def started_dashboard_health(self, port=None, timeout=20):
+        target = self.ui_port if port is None else port
+        self.assertTrue(wait_for(lambda: self.health_at(target), timeout))
+        return self.health_at(target)
 
     def managed_session(self, name, kind):
         result = self.tmux(
@@ -246,9 +449,12 @@ class LifecycleFixture(unittest.TestCase):
         self.assertTrue(wait_for(self.health, 20), result.stdout + result.stderr)
 
     def health(self):
+        return self.health_at(self.ui_port)
+
+    def health_at(self, port):
         try:
             connection = http.client.HTTPConnection(
-                "127.0.0.1", self.ui_port, timeout=2
+                "127.0.0.1", port, timeout=2
             )
             connection.request("GET", "/api/health")
             response = connection.getresponse()
@@ -481,6 +687,8 @@ class SessionMarkerUnitTest(LifecycleFixture):
         self.assertEqual(len(new_sessions), 1, calls)
         self.assertIn("-e", new_sessions[0])
         self.assertIn("VIBE_MANAGED=run", new_sessions[0])
+        self.assertIn("VIBE_RUNTIME=" + str(self.runtime), new_sessions[0])
+        self.assertIn("VIBE_PROFILE=prod", new_sessions[0])
 
     def test_ui_start_marks_the_session(self):
         module = self.load_cli_module()
@@ -498,6 +706,8 @@ class SessionMarkerUnitTest(LifecycleFixture):
         self.assertEqual(len(new_sessions), 1, calls)
         self.assertIn("-e", new_sessions[0])
         self.assertIn("VIBE_MANAGED=ui", new_sessions[0])
+        self.assertIn("VIBE_RUNTIME=" + str(self.runtime), new_sessions[0])
+        self.assertIn("VIBE_PROFILE=prod", new_sessions[0])
 
     def test_server_start_marks_the_session(self):
         module = self.load_cli_module()
@@ -520,6 +730,521 @@ class SessionMarkerUnitTest(LifecycleFixture):
         self.assertEqual(len(new_sessions), 1, calls)
         self.assertIn("-e", new_sessions[0])
         self.assertIn("VIBE_MANAGED=server", new_sessions[0])
+        self.assertIn("VIBE_RUNTIME=" + str(self.runtime), new_sessions[0])
+        self.assertIn("VIBE_PROFILE=prod", new_sessions[0])
+
+
+class InstanceRegistryStartTest(LifecycleFixture):
+    """Das Instanzregister beschreibt Dashboard und opencode-Server."""
+
+    def read_registry(self, runtime=None):
+        return json.loads(
+            (Path(runtime or self.runtime) / "instances.json").read_text(encoding="utf-8")
+        )
+
+    def test_ui_start_records_instance_and_uses_runtime_tmux_namespace(self):
+        self.install_strict_tmux_wrapper()
+        runtime_tmux = self.runtime / "tmux"
+        self.track_tmux_dir(runtime_tmux)
+
+        result = self.cli_with(
+            {
+                "TMUX_TMPDIR": None,
+                "TMUX": "/tmp/kein-tmux-socket,1,0",
+                "TMUX_PANE": "%9",
+            },
+            "ui", "start",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        health = self.started_dashboard_health()
+        self.assertIsNotNone(health)
+        self.assertTrue(self.session_exists_in(runtime_tmux, "vibe-ui"))
+        self.assertFalse(self.session_exists("vibe-ui"))
+
+        data = self.read_registry()
+        self.assertEqual(data.get("version"), 1, data)
+        instances = data.get("instances", [])
+        self.assertEqual(len(instances), 1, instances)
+        entry = instances[0]
+        self.assertEqual(entry.get("kind"), "ui", entry)
+        self.assertEqual(entry.get("profile"), "prod", entry)
+        self.assertEqual(entry.get("session"), "vibe-ui", entry)
+        self.assertEqual(entry.get("tmux_server"), "default", entry)
+        self.assertEqual(
+            Path(entry.get("tmux_tmpdir", "")).resolve(), runtime_tmux.resolve(), entry
+        )
+        self.assertIsInstance(entry.get("socket"), str, entry)
+        pid = entry.get("pid")
+        self.assertTrue(
+            pid is None or (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0),
+            entry,
+        )
+        self.assertEqual(entry.get("ui_port"), self.ui_port, entry)
+        self.assertEqual(entry.get("ui_bind"), "127.0.0.1", entry)
+        self.assertTrue(str(entry.get("started") or "").strip(), entry)
+        self.assertEqual(Path(entry.get("runtime", "")).resolve(), self.runtime.resolve())
+        self.assertEqual(Path(entry.get("install", "")).resolve(), self.install.resolve())
+        self.assertEqual(Path(entry.get("workspace", "")).resolve(), self.root.resolve())
+
+        instance_id = entry.get("id")
+        self.assertIsInstance(instance_id, str)
+        self.assertTrue(instance_id)
+        web_instance = (self.runtime / "web.instance").read_text(encoding="utf-8").strip()
+        self.assertEqual(web_instance, instance_id)
+        self.assertEqual(health.get("instance"), instance_id)
+
+        for name, expected in (
+            ("VIBE_MANAGED", "ui"),
+            ("VIBE_PROFILE", "prod"),
+            ("VIBE_WEB_INSTANCE", instance_id),
+        ):
+            shown = self.tmux_in(
+                runtime_tmux, "show-environment", "-t", "vibe-ui", name
+            )
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertEqual(shown.stdout.strip(), name + "=" + expected)
+        runtime_marker = self.tmux_in(
+            runtime_tmux, "show-environment", "-t", "vibe-ui", "VIBE_RUNTIME"
+        )
+        self.assertEqual(runtime_marker.returncode, 0, runtime_marker.stderr)
+        self.assertEqual(
+            Path(runtime_marker.stdout.strip().split("=", 1)[-1]).resolve(),
+            self.runtime.resolve(),
+        )
+
+    def test_server_start_records_server_instance_in_explicit_namespace(self):
+        fake_dir, log = self.fake_tmux_bin(has_error="can't find session")
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": "/tmp/kein-tmux-socket,1,0",
+                "TMUX_PANE": "%4",
+            },
+            "server",
+            "start",
+            timeout=60,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = self.read_registry()
+        self.assertEqual(data.get("version"), 1, data)
+        instances = data.get("instances", [])
+        self.assertEqual(len(instances), 1, instances)
+        entry = instances[0]
+        self.assertEqual(entry.get("kind"), "server", entry)
+        self.assertEqual(entry.get("profile"), "prod", entry)
+        self.assertEqual(entry.get("session"), "vibe-server", entry)
+        self.assertEqual(entry.get("tmux_server"), "default", entry)
+        self.assertEqual(entry.get("tmux_tmpdir"), str(self.tmux_dir), entry)
+        self.assertEqual(entry.get("opencode_port"), self.oc_port, entry)
+        self.assertTrue(str(entry.get("id") or "").strip(), entry)
+        self.assertTrue(str(entry.get("started") or "").strip(), entry)
+        self.assertIsInstance(entry.get("socket"), str, entry)
+        pid = entry.get("pid")
+        self.assertTrue(
+            pid is None or (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0),
+            entry,
+        )
+        self.assertEqual(Path(entry.get("runtime", "")).resolve(), self.runtime.resolve())
+
+        calls = log.read_text(encoding="utf-8").splitlines()
+        new_sessions = [line for line in calls if "new-session" in line]
+        self.assertEqual(len(new_sessions), 1, calls)
+        self.assertIn("VIBE_MANAGED=server", new_sessions[0])
+        self.assertIn("VIBE_RUNTIME=" + str(self.runtime), new_sessions[0])
+        self.assertIn("VIBE_PROFILE=prod", new_sessions[0])
+        self.assertIn("TMUX=|PANE=|TMP=" + str(self.tmux_dir), new_sessions[0])
+
+    def test_ui_start_ignores_a_stale_registry_entry(self):
+        fake_dir, log = self.fake_tmux_bin(has_error="can't find session")
+        stale = self.instance_entry(
+            "veraltet-ui",
+            kind="ui",
+            session="vibe-ui",
+            tmux_tmpdir=self.tmux_dir,
+            pid=self.dead_pid(),
+        )
+        self.write_instances([stale])
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": "/tmp/kein-tmux-socket,1,0",
+                "TMUX_PANE": "%4",
+            },
+            "ui",
+            "start",
+            timeout=60,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        instances = self.read_instances()
+        self.assertEqual(len(instances), 1, instances)
+        self.assertNotEqual(instances[0].get("id"), "veraltet-ui", instances)
+        self.assertEqual(instances[0].get("kind"), "ui", instances)
+        self.assertEqual(instances[0].get("ui_port"), self.ui_port, instances)
+        calls = log.read_text(encoding="utf-8").splitlines()
+        new_sessions = [line for line in calls if "new-session" in line]
+        self.assertEqual(len(new_sessions), 1, calls)
+        self.assertIn("TMUX=|PANE=|TMP=" + str(self.tmux_dir), new_sessions[0])
+
+    def test_ui_start_refuses_an_uncheckable_existing_instance(self):
+        fake_dir, log = self.fake_tmux_bin(
+            has_error="error connecting to tmux socket (No such file or directory)"
+        )
+        existing = self.instance_entry(
+            "unklar-ui",
+            kind="ui",
+            session="vibe-ui",
+            tmux_tmpdir=self.tmux_dir,
+            pid=os.getpid(),
+        )
+        self.write_instances([existing])
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": None,
+                "TMUX_PANE": None,
+            },
+            "ui",
+            "start",
+            timeout=60,
+        )
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        fingerprint = (self.runtime / "instances.json").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(fingerprint)["instances"], [existing])
+        calls = log.read_text(encoding="utf-8").splitlines()
+        self.assertFalse(
+            [line for line in calls if "new-session" in line],
+            "Eine vorhandene, nicht prüfbare Instanz darf keinen zweiten Start auslösen",
+        )
+
+
+class InstanceRegistryStopTest(LifecycleFixture):
+    """Stopp/Start finden verwaltete Sitzungen über Namensraum und Register."""
+
+    def test_ui_start_refuses_a_duplicate_instance_and_reports_actual_port(self):
+        first = self.cli("ui", "start")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.started_dashboard_health()
+        entries = self.read_instances()
+        self.assertEqual(len(entries), 1, entries)
+        other_port = free_port()
+
+        second = self.cli_with(
+            {"VIBE_UI_PORT": str(other_port), "TMUX_TMPDIR": str(self.tmux_dir)},
+            "ui", "start",
+        )
+
+        self.assertNotEqual(
+            second.returncode, 0, second.stdout + second.stderr
+        )
+        self.assertIn(
+            str(self.ui_port), second.stdout + second.stderr,
+            "Die Meldung muss den tatsächlichen Port der vorhandenen Instanz nennen",
+        )
+        self.assertEqual(len(self.read_instances()), 1, self.read_instances())
+        self.assertTrue(self.session_exists("vibe-ui"))
+        self.assertIsNotNone(self.health())
+
+    def test_ui_stop_uses_recorded_explicit_namespace_when_caller_differs(self):
+        recorded = self.make_tmux_namespace("r")
+        caller = self.make_tmux_namespace("c")
+        self.managed_session_in(
+            recorded, "vibe-ui", "ui", runtime=self.runtime, profile="prod"
+        )
+        self.write_instances(
+            [
+                self.instance_entry(
+                    "inst-ui-1",
+                    kind="ui",
+                    session="vibe-ui",
+                    tmux_tmpdir=recorded,
+                    pid=None,
+                )
+            ]
+        )
+
+        result = self.cli_with(
+            {"TMUX_TMPDIR": str(caller), "TMUX": None, "TMUX_PANE": None},
+            "ui", "stop",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.session_exists_in(recorded, "vibe-ui"))
+        self.assertFalse(self.session_exists_in(caller, "vibe-ui"))
+        self.assertEqual(self.read_instances(), [])
+
+    def test_ui_stop_reports_unreachable_namespace_as_error_and_preserves_entry(self):
+        unreachable = self.root / "u"
+        self.assertFalse(unreachable.exists())
+        caller = self.make_tmux_namespace("c")
+        entry = self.instance_entry(
+            "inst-ui-weg",
+            kind="ui",
+            session="vibe-ui",
+            tmux_tmpdir=unreachable,
+            pid=os.getpid(),
+        )
+        self.write_instances([entry])
+
+        result = self.cli_with(
+            {"TMUX_TMPDIR": str(caller), "TMUX": None, "TMUX_PANE": None},
+            "ui", "stop",
+        )
+
+        text = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, text)
+        self.assertNotIn("Dashboard beendet", text)
+        self.assertNotIn("Dashboard läuft nicht", text)
+        self.assertTrue(
+            "nicht erreichbar" in text.lower() or "nicht prüfbar" in text.lower(),
+            "Ein nicht erreichbarer Namensraum muss als Fehler gemeldet werden:\n" + text,
+        )
+        self.assertEqual(self.read_instances(), [entry])
+
+    def test_ui_stop_kills_all_ui_entries_and_keeps_other_kinds(self):
+        first_ns = self.make_tmux_namespace("a")
+        second_ns = self.make_tmux_namespace("b")
+        stale_ns = self.make_tmux_namespace("s")
+        caller = self.make_tmux_namespace("c")
+        self.managed_session_in(
+            first_ns, "vibe-ui", "ui", runtime=self.runtime, profile="prod"
+        )
+        self.managed_session_in(
+            second_ns, "vibe-ui-alt", "ui", runtime=self.runtime, profile="prod"
+        )
+        self.managed_session_in(
+            first_ns, "vibe-server", "server", runtime=self.runtime, profile="prod"
+        )
+        self.managed_session_in(
+            first_ns, "vibe-proj", "run", runtime=self.runtime, profile="prod",
+            socket_name="vibe-proj",
+        )
+        other_runtime = self.root / "_logs-other"
+        self.managed_session_in(
+            first_ns, "vibe-ui-dev", "ui", runtime=self.runtime, profile="dev"
+        )
+        self.managed_session_in(
+            second_ns, "vibe-ui-other", "ui", runtime=other_runtime, profile="prod"
+        )
+        foreign = self.tmux_in(
+            first_ns, "new-session", "-d", "-s", "fremd", "--",
+            "bash", "-lc", "sleep 120",
+        )
+        self.assertEqual(foreign.returncode, 0, foreign.stderr)
+        entries = [
+            self.instance_entry(
+                "ui-first", kind="ui", session="vibe-ui", tmux_tmpdir=first_ns
+            ),
+            self.instance_entry(
+                "ui-second", kind="ui", session="vibe-ui-alt", tmux_tmpdir=second_ns
+            ),
+            self.instance_entry(
+                "ui-stale", kind="ui", session="vibe-ui-stale", tmux_tmpdir=stale_ns,
+                pid=self.dead_pid(),
+            ),
+            self.instance_entry(
+                "server-first", kind="server", session="vibe-server",
+                tmux_tmpdir=first_ns,
+            ),
+            self.instance_entry(
+                "ui-dev", kind="ui", session="vibe-ui-dev", tmux_tmpdir=first_ns,
+                profile="dev",
+            ),
+            self.instance_entry(
+                "ui-other", kind="ui", session="vibe-ui-other", tmux_tmpdir=second_ns,
+                runtime=other_runtime,
+            ),
+        ]
+        self.write_instances(entries)
+
+        result = self.cli_with(
+            {"TMUX_TMPDIR": str(caller), "TMUX": None, "TMUX_PANE": None},
+            "ui", "stop",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.session_exists_in(first_ns, "vibe-ui"))
+        self.assertFalse(self.session_exists_in(second_ns, "vibe-ui-alt"))
+        self.assertTrue(self.session_exists_in(first_ns, "vibe-server"))
+        self.assertTrue(
+            self.session_exists_in(first_ns, "vibe-proj", "vibe-proj")
+        )
+        self.assertTrue(self.session_exists_in(first_ns, "fremd"))
+        self.assertTrue(self.session_exists_in(first_ns, "vibe-ui-dev"))
+        self.assertTrue(self.session_exists_in(second_ns, "vibe-ui-other"))
+        remaining = self.read_instances()
+        self.assertEqual(
+            {entry.get("id") for entry in remaining},
+            {"server-first", "ui-dev", "ui-other"},
+            remaining,
+        )
+
+    def test_ui_stop_reports_a_session_that_survives_the_kill(self):
+        fake_dir, _log = self.fake_tmux_bin(
+            has_rc=0, marker_kind="ui", runtime_marker=str(self.runtime)
+        )
+        survivor = self.instance_entry(
+            "ui-widerstand",
+            kind="ui",
+            session="vibe-ui",
+            tmux_tmpdir=self.tmux_dir,
+        )
+        self.write_instances([survivor])
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": None,
+                "TMUX_PANE": None,
+            },
+            "ui", "stop",
+        )
+
+        text = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, text)
+        self.assertNotIn("Dashboard beendet", text)
+        self.assertTrue(
+            "nicht" in text.lower() or "fehl" in text.lower() or "noch" in text.lower(),
+            "Das Überleben der Sitzung muss ehrlich gemeldet werden:\n" + text,
+        )
+        self.assertEqual(self.read_instances(), [survivor])
+
+    def test_server_stop_uses_registry_and_keeps_ui_and_run(self):
+        first_ns = self.make_tmux_namespace("a")
+        caller = self.make_tmux_namespace("c")
+        self.managed_session_in(
+            first_ns, "vibe-server", "server", runtime=self.runtime, profile="prod"
+        )
+        self.managed_session_in(
+            first_ns, "vibe-ui", "ui", runtime=self.runtime, profile="prod"
+        )
+        self.managed_session_in(
+            first_ns, "vibe-proj", "run", runtime=self.runtime, profile="prod",
+            socket_name="vibe-proj",
+        )
+        entries = [
+            self.instance_entry(
+                "server-1", kind="server", session="vibe-server",
+                tmux_tmpdir=first_ns,
+            ),
+            self.instance_entry(
+                "ui-1", kind="ui", session="vibe-ui", tmux_tmpdir=first_ns
+            ),
+        ]
+        self.write_instances(entries)
+
+        result = self.cli_with(
+            {"TMUX_TMPDIR": str(caller), "TMUX": None, "TMUX_PANE": None},
+            "server", "stop",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.session_exists_in(first_ns, "vibe-server"))
+        self.assertTrue(self.session_exists_in(first_ns, "vibe-ui"))
+        self.assertTrue(
+            self.session_exists_in(first_ns, "vibe-proj", "vibe-proj")
+        )
+        remaining = self.read_instances()
+        self.assertEqual([entry.get("id") for entry in remaining], ["ui-1"], remaining)
+
+    def test_ui_stop_partial_failure_kills_reachable_and_reports_unreachable(self):
+        reachable = self.make_tmux_namespace("a")
+        unreachable = self.root / "u"
+        caller = self.make_tmux_namespace("c")
+        self.managed_session_in(
+            reachable, "vibe-ui", "ui", runtime=self.runtime, profile="prod"
+        )
+        gone_entry = self.instance_entry(
+            "ui-weg", kind="ui", session="vibe-ui-weg",
+            tmux_tmpdir=unreachable, pid=os.getpid(),
+        )
+        ok_entry = self.instance_entry(
+            "ui-ok", kind="ui", session="vibe-ui", tmux_tmpdir=reachable
+        )
+        self.write_instances([ok_entry, gone_entry])
+
+        result = self.cli_with(
+            {"TMUX_TMPDIR": str(caller), "TMUX": None, "TMUX_PANE": None},
+            "ui", "stop",
+        )
+
+        text = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, text)
+        self.assertFalse(self.session_exists_in(reachable, "vibe-ui"))
+        remaining = self.read_instances()
+        self.assertEqual(
+            [entry.get("id") for entry in remaining], ["ui-weg"], remaining
+        )
+        self.assertTrue(
+            "nicht erreichbar" in text.lower() or "nicht prüfbar" in text.lower(),
+            text,
+        )
+
+
+class TwoRuntimeIsolationTest(LifecycleFixture):
+    """Gleicher Sitzungsname in getrennten Laufzeiten kollidiert nicht."""
+
+    def test_two_runtimes_with_same_ui_session_name_are_independent(self):
+        self.install_strict_tmux_wrapper()
+        other_runtime = self.root / "r2"
+        other_runtime.mkdir()
+        other_port = free_port()
+        other_oc_port = free_port()
+        self.track_tmux_dir(self.runtime / "tmux")
+        self.track_tmux_dir(other_runtime / "tmux")
+        base = {"TMUX_TMPDIR": None, "TMUX": None, "TMUX_PANE": None}
+
+        first = self.cli_with(base, "ui", "start")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.started_dashboard_health(self.ui_port)
+        second = self.cli_with(
+            {
+                **base,
+                "VIBE_RUNTIME": str(other_runtime),
+                "VIBE_UI_PORT": str(other_port),
+                "VIBE_OPENCODE_PORT": str(other_oc_port),
+            },
+            "ui", "start",
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.started_dashboard_health(other_port)
+
+        self.assertTrue(self.session_exists_in(self.runtime / "tmux", "vibe-ui"))
+        self.assertTrue(self.session_exists_in(other_runtime / "tmux", "vibe-ui"))
+        self.assertEqual(len(self.read_instances(self.runtime)), 1)
+        self.assertEqual(len(self.read_instances(other_runtime)), 1)
+
+        stopped = self.cli_with(
+            {
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": None,
+                "TMUX_PANE": None,
+            },
+            "ui", "stop",
+        )
+
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertFalse(self.session_exists_in(self.runtime / "tmux", "vibe-ui"))
+        self.assertTrue(self.session_exists_in(other_runtime / "tmux", "vibe-ui"))
+        self.assertIsNotNone(self.health_at(other_port))
+        self.assertEqual(self.read_instances(self.runtime), [])
+        entries = self.read_instances(other_runtime)
+        self.assertEqual(len(entries), 1, entries)
+        self.assertEqual(entries[0].get("ui_port"), other_port, entries)
 
 
 class PortTest(LifecycleFixture):
