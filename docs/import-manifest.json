@@ -1,6 +1,26 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-479",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_usage.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_lifecycle.py",
+    "tests/unit/test_dashboard_health.py",
+    "tests/unit/test_settings.py",
+    "tests/unit/test_cli_help.py",
+    "tests/unit/test_web_api_security.py",
+    "docs/features/current/install-release.md",
+    "docs/features/GH-479.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-479 (klare Doppelstart-/Portkonflikte, Laufzeitbindung, vibe ui status): vibe_services dashboard_health akzeptiert eine optionale explizite erwartete Instanz-ID und ergaenzt Laufzeit-Owner-Helfer fuer <runtime>/web.owner (lesen, aktiver PID, Freigabe). vibe_web prepare_runtime serialisiert Token-/Instanz-/Owner-Schreibzugriffe unter web.lock, verweigert bei lebendem fremdem Owner vor jeder Aenderung an web.token/web.instance mit Instanz-ID, URL und vibe ui stop und schreibt web.owner mit PID/Instanz/Bind/Port; gleicher Prozess und VIBE_WEB_KEEP_TOKEN bleiben unveraendert, tote oder geordnet freigegebene Owner werden uebernommen. vibe_cli/vibe_cli_usage ergaenzen vibe ui status ohne Nebenwirkungen (Registry-Eintraege mit aufgezeichneter URL/Port und Instanz-ID, direkter Owner-Fallback, sonst \"laeuft nicht\"), nennen bei UI-Duplikaten bestehende URL und vibe ui stop und serialisieren Startentscheidung, Spawn und Registrierung je Laufzeit; ein lebender nicht registrierter Direktstart wird ebenfalls als Konflikt gemeldet. Parallele prod/dev-Pfade bleiben getrennt. Die Allowlist-Extra-Server-Fixture in test_web_api_security nutzt je Zusatzserver eine eigene Laufzeit, passend zum Ein-Dashboard-pro-Laufzeit-Vertrag. Tests decken Doppelstart auf anderem Port, Direktstart-Konflikt, tote Owner-Uebernahme, prepare_runtime-Bindung, explizite Health-Instanzzuordnung, ui status, Hilfe und Profiltrennung ab; lebende Doku install-release, GH-479 und README aktualisiert; Manifestgroessen und SHA-256 erneuert."
+  },
+  {
    "arbeitspaket": "GH-478",
    "dateien": [
     "scripts/setup-vibe.py",
@@ -4750,9 +4770,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 134413,
+   "bytes": 137618,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "8b09c303eb5f42ce37a37b28e697209e4c69f4e19069757f2bc7fa298eb792aa"
+   "sha256": "f4a093d1f6ce1355b4aed59a3e5037641570c48ba20d1018cd75a24d6677854c"
   },
   {
    "bytes": 9915,
@@ -4770,9 +4790,9 @@
    "sha256": "cd90f146529d0999163fa5e54063dfdc065cf2ab1360fb14137b13729fb38e50"
   },
   {
-   "bytes": 5981,
+   "bytes": 6004,
    "path": "src/vibe/vibe_cli_usage.py",
-   "sha256": "d93035aad1d0743a0364cd7364f5112164d500d0abd7d4c5e1b60f1bf579e922"
+   "sha256": "509cbabfe1eae262bba78bb1a1b9651e04844379dfdbb25436c23870905e1d75"
   },
   {
    "bytes": 19504,
@@ -4915,9 +4935,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 40091,
+   "bytes": 42119,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "f4af50a7facdaa5c4db7efea95f19224f9acef580f9c95ca29ba44c61a45ec11"
+   "sha256": "395fb719a3e9d49c2f07b35e12d2d71e46f1d94b83ab16ac97b2e6ad76151ab3"
   },
   {
    "bytes": 12117,
@@ -4980,9 +5000,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 217372,
+   "bytes": 219132,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "09718ffac31f28bf077dabe9c724d3f7c3def3e88807bca1df2c04164ae12ade"
+   "sha256": "0798d2361cf5628cacf083ce23524c31ebc57acc3be9b09caf2352d0980bd662"
   },
   {
    "bytes": 359,

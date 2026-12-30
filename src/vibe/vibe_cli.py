@@ -130,6 +130,7 @@ from vibe.vibe_projects import (
     write_dirs,
 )
 from vibe.vibe_services import (
+    active_web_owner,
     dashboard_health,
     ensure_opencode_password,
     in_container,
@@ -1787,13 +1788,22 @@ def _registry_stale_ids(registry, runtime, profile, kind, duplicate_message):
         if state is True:
             if kind == "ui":
                 detail = "Port " + str(entry.get("ui_port"))
+                url = (
+                    "http://"
+                    + str(entry.get("ui_bind") or "127.0.0.1")
+                    + ":"
+                    + str(entry.get("ui_port"))
+                    + "/"
+                )
             else:
                 detail = "Port " + str(entry.get("opencode_port"))
+                url = "http://127.0.0.1:" + str(entry.get("opencode_port"))
             sys.exit(
                 duplicate_message.format(
                     id=entry_id or "?",
                     session=session or "?",
                     detail=detail,
+                    url=url,
                 )
             )
         if state is None or (state is False and pid_alive(entry.get("pid"))):
@@ -2351,15 +2361,15 @@ def _ui_password(sub, use_stdin=False):
 def _ui_arguments(arguments):
     """Zerlegt ``vibe ui``-Argumente in Aktion und Port-/Bind-Übergaben.
 
-    ``start``/``stop``/``password`` werden nur an Position 0 als Aktion
-    gelesen, damit sie nicht mit Werten verwechselt werden;
+    ``start``/``stop``/``status``/``password`` werden nur an Position 0 als
+    Aktion gelesen, damit sie nicht mit Werten verwechselt werden;
     ``--port``/``--bind`` sind anywhere erlaubt. Rückgabe (aktion,
     overrides-dict); bei ``password`` liegt die Unteraktion in
     ``password_sub`` und die ``--stdin``-Marke in ``password_stdin``.
     """
     args = list(arguments or [])
     action = None
-    if args and args[0] in ("start", "stop", "password"):
+    if args and args[0] in ("start", "stop", "status", "password"):
         action = args.pop(0)
     if action == "password":
         sub = None
@@ -2386,14 +2396,51 @@ def _ui_arguments(arguments):
         elif flag == "--bind" and len(args) >= 2:
             overrides["ui_bind"] = args[1]
         else:
-            sys.exit("Aufruf: vibe ui [start|stop] [--port <n>] [--bind <ip>]")
+            sys.exit("Aufruf: vibe ui [start|stop|status] [--port <n>] [--bind <ip>]")
         args = args[2:]
     return action or "start", overrides
 
 
+def _ui_status(paths):
+    """Zeigt aktive Dashboard-Instanzen dieser Laufzeit ohne Nebenwirkungen."""
+    registry = instance_registry(paths.runtime)
+    entries = [
+        entry
+        for entry in _registry_entries(registry)
+        if _instance_matches(entry, paths.runtime, paths.profile, "ui")
+    ]
+    shown = 0
+    for entry in entries:
+        entry_id = str(entry.get("id") or "?").strip() or "?"
+        bind = str(entry.get("ui_bind") or paths.ui_bind)
+        port = entry.get("ui_port")
+        if port in (None, ""):
+            port = paths.ui_port
+        health = dashboard_health(bind, port, instance=entry_id)
+        state = _entry_probe_state(entry)
+        if health is None and state is not True:
+            continue
+        label = "läuft" if health is not None else "antwortet nicht"
+        print(f"Dashboard läuft: http://{bind}:{port}/ (Instanz {entry_id}, {label})")
+        shown += 1
+    if not shown:
+        owner = active_web_owner(paths)
+        if owner:
+            owner_id = str(owner.get("instance") or "?").strip() or "?"
+            bind = str(owner.get("bind") or paths.ui_bind)
+            port = owner.get("port", paths.ui_port)
+            health = dashboard_health(bind, port, instance=owner_id)
+            label = "läuft" if health is not None else "antwortet nicht"
+            print(f"Dashboard läuft: http://{bind}:{port}/ (Instanz {owner_id}, {label})")
+            shown += 1
+    if not shown:
+        print("Dashboard läuft nicht.")
+
+
 def cmd_ui(arguments=None):
-    """Startet oder beendet das Dashboard (AP13: Port/Bind je Aufruf) oder
-    verwaltet das Anmeldekennwort (AP18: ``vibe ui password …``).
+    """Startet, beendet oder zeigt den Status des Dashboards (AP13:
+    Port/Bind je Aufruf) oder verwaltet das Anmeldekennwort
+    (AP18: ``vibe ui password …``).
 
     Priorität: Defaults < ui.json (Zustandsordner) < Umgebung < CLI-Übergabe
     — „CLI überschreibt immer Konfiguration". CLI-Werte werden vorab
@@ -2435,84 +2482,108 @@ def cmd_ui(arguments=None):
         )
     except vibe_paths.ConfigError as error:
         sys.exit("Pfadkonfiguration: " + str(error))
+    if action == "status":
+        _ui_status(paths)
+        return
     try:
         vibe_paths.ensure(vibe_paths.current(), "runtime")
     except vibe_paths.ConfigError as error:
         sys.exit("Pfadkonfiguration: " + str(error))
     namespace = effective_tmux_tmpdir(paths.runtime, create=True)
     registry = instance_registry(paths.runtime)
-    stale_ids = _registry_stale_ids(
-        registry,
-        paths.runtime,
-        paths.profile,
-        "ui",
-        "Dashboard läuft bereits (Instanz {id}, {detail}, Sitzung {session}); nichts gestartet.",
-    )
-    if dashboard_health(paths.ui_bind, paths.ui_port):
-        print("Dashboard läuft bereits:", f"http://{paths.ui_bind}:{paths.ui_port}/")
-        return
-    if port_in_use(paths.ui_bind, paths.ui_port):
-        sys.exit(
-            f"Port {paths.ui_port} ist belegt, aber kein eigenes Dashboard erkannt; nichts gestartet."
+    lock_path = os.path.join(paths.runtime, "ui-start.lock")
+    with vibe_runs._registry_lock(  # pylint: disable=protected-access
+        paths.runtime, lock_path
+    ):
+        stale_ids = _registry_stale_ids(
+            registry,
+            paths.runtime,
+            paths.profile,
+            "ui",
+            "Dashboard läuft bereits (Instanz {id}, {detail}, {url}, Sitzung {session}); "
+            "nichts gestartet. Beenden: vibe ui stop",
         )
-    if tmux_session_exists(session):
-        if not session_owned(session, "ui"):
-            sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts gestartet.")
-        print(
-            "Dashboard-Sitzung läuft bereits, antwortet aber noch nicht:",
-            f"http://{paths.ui_bind}:{paths.ui_port}/",
+        owner = active_web_owner(paths)
+        if owner:
+            owner_id = str(owner.get("instance") or "?").strip() or "?"
+            owner_bind = str(owner.get("bind") or paths.ui_bind)
+            owner_port = owner.get("port", paths.ui_port)
+            sys.exit(
+                f"Dashboard läuft bereits (Instanz {owner_id}, "
+                f"http://{owner_bind}:{owner_port}/); keine zweite Instanz für "
+                "dieselbe Laufzeit gestartet. Beenden: vibe ui stop"
+            )
+        health = dashboard_health(paths.ui_bind, paths.ui_port)
+        if health:
+            existing_id = str(health.get("instance") or "?").strip() or "?"
+            print(
+                "Dashboard läuft bereits:",
+                f"http://{paths.ui_bind}:{paths.ui_port}/",
+                f"(Instanz {existing_id}); Beenden: vibe ui stop",
+            )
+            return
+        if port_in_use(paths.ui_bind, paths.ui_port):
+            sys.exit(
+                f"Port {paths.ui_port} ist belegt, aber kein eigenes Dashboard erkannt; nichts gestartet."
+            )
+        if tmux_session_exists(session):
+            if not session_owned(session, "ui"):
+                sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts gestartet.")
+            print(
+                "Dashboard-Sitzung läuft bereits, antwortet aber noch nicht:",
+                f"http://{paths.ui_bind}:{paths.ui_port}/",
+            )
+            return
+        # Aufgelöste Pfade und Ports ausdrücklich übergeben, damit der
+        # Kindprozess dieselbe Konfiguration verwendet; shlex.quote schützt
+        # Pfade mit Leerzeichen und Sonderzeichen.
+        instance_id = new_instance_id()
+        inner = "source ~/.bashrc; " + child_exports(paths) + ' exec python3 "$1"'
+        rc, out = run(
+            [
+                "tmux",
+                "new-session",
+                "-d",
+                "-s",
+                session,
+                "-e",
+                MANAGED_VAR + "=ui",
+                "-e",
+                RUNTIME_VAR + "=" + paths.runtime,
+                "-e",
+                PROFILE_VAR + "=" + paths.profile,
+                "-e",
+                WEB_INSTANCE_VAR + "=" + instance_id,
+                "bash",
+                "-lc",
+                inner,
+                "vibe-ui",
+                os.path.join(vibe_paths.current().code_bin, "vibe-web.py"),
+            ],
+            env=tmux_env(tmux_tmpdir=namespace),
         )
-        return
-    # Aufgelöste Pfade und Ports ausdrücklich übergeben, damit der
-    # Kindprozess dieselbe Konfiguration verwendet; shlex.quote schützt
-    # Pfade mit Leerzeichen und Sonderzeichen.
-    instance_id = new_instance_id()
-    inner = "source ~/.bashrc; " + child_exports(paths) + ' exec python3 "$1"'
-    rc, out = run(
-        [
-            "tmux",
-            "new-session",
-            "-d",
-            "-s",
-            session,
-            "-e",
-            MANAGED_VAR + "=ui",
-            "-e",
-            RUNTIME_VAR + "=" + paths.runtime,
-            "-e",
-            PROFILE_VAR + "=" + paths.profile,
-            "-e",
-            WEB_INSTANCE_VAR + "=" + instance_id,
-            "bash",
-            "-lc",
-            inner,
-            "vibe-ui",
-            os.path.join(vibe_paths.current().code_bin, "vibe-web.py"),
-        ],
-        env=tmux_env(tmux_tmpdir=namespace),
-    )
-    if rc != 0:
-        sys.exit("Dashboard nicht gestartet: " + out)
-    _register_instance(
-        registry,
-        stale_ids,
-        {
-            "id": instance_id,
-            "kind": "ui",
-            "profile": paths.profile,
-            "session": session,
-            "tmux_server": "default",
-            "tmux_tmpdir": namespace,
-            "socket": instance_socket(namespace, "default"),
-            "pid": None,
-            "ui_port": paths.ui_port,
-            "ui_bind": paths.ui_bind,
-            "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "runtime": paths.runtime,
-            "install": paths.install,
-            "workspace": paths.workspace,
-        },
-    )
+        if rc != 0:
+            sys.exit("Dashboard nicht gestartet: " + out)
+        _register_instance(
+            registry,
+            stale_ids,
+            {
+                "id": instance_id,
+                "kind": "ui",
+                "profile": paths.profile,
+                "session": session,
+                "tmux_server": "default",
+                "tmux_tmpdir": namespace,
+                "socket": instance_socket(namespace, "default"),
+                "pid": None,
+                "ui_port": paths.ui_port,
+                "ui_bind": paths.ui_bind,
+                "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "runtime": paths.runtime,
+                "install": paths.install,
+                "workspace": paths.workspace,
+            },
+        )
     time.sleep(2)
     tokf = os.path.join(vibe_paths.current().runtime, "web.token")
     tok = open(tokf).read().strip() if os.path.exists(tokf) else "?"

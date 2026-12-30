@@ -177,6 +177,30 @@ class DashboardHealthTest(unittest.TestCase):
             vibe_services.dashboard_health("127.0.0.1", server.port), payload
         )
 
+    def test_explicit_instance_accepts_matching_response_regardless_of_web_instance(
+        self,
+    ):
+        self.write_instance("andere-instanz")
+        payload = {"app": "vibe", "instance": "erwartete-instanz"}
+        server = self.start_server(payload)
+
+        data = vibe_services.dashboard_health(
+            "127.0.0.1", server.port, instance="erwartete-instanz"
+        )
+
+        self.assertEqual(data, payload)
+
+    def test_explicit_instance_rejects_a_response_for_another_instance(self):
+        self.write_instance("laufende-instanz")
+        payload = {"app": "vibe", "instance": "laufende-instanz"}
+        server = self.start_server(payload)
+
+        self.assertIsNone(
+            vibe_services.dashboard_health(
+                "127.0.0.1", server.port, instance="erwartete-instanz"
+            )
+        )
+
     def test_no_server_returns_none(self):
         self.write_instance("inst-1")
 

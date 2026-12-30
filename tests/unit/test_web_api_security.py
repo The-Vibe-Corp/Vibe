@@ -1219,9 +1219,10 @@ class AllowlistHttpTest(AccessDashboardFixture):
 
     @classmethod
     def open_extra_server(cls, ui_json_data):
-        """Startet ein weiteres Dashboard in demselben isolierten Bereich.
+        """Startet ein weiteres Dashboard in eigenem Laufzeit-/Zustandsbereich.
 
-        Es erbt die isolierten Pfade und bekommt eigene Port-/Zustandsdaten;
+        Wie jede echte Dashboard-Instanz bindet der Extra-Server seine eigene
+        Laufzeit (Token und Instanzkennung liegen in seinem Runtime-Ordner);
         die Allowlist steckt ausschließlich in ui.json. Rückgabe (port, token).
         """
         port = free_port()
@@ -1230,6 +1231,7 @@ class AllowlistHttpTest(AccessDashboardFixture):
         (extra_state / "ui.json").write_text(
             json.dumps(ui_json_data), encoding="utf-8"
         )
+        extra_runtime = cls.root / f"_logs-{port}"
         env = os.environ.copy()
         for key in ISOLATED_ENV:
             env.pop(key, None)
@@ -1241,7 +1243,7 @@ class AllowlistHttpTest(AccessDashboardFixture):
                 "HOME": str(cls.home),
                 "VIBE_STATE": str(extra_state),
                 "VIBE_INSTALL": str(cls.root / "_toolchain"),
-                "VIBE_RUNTIME": str(cls.root / "_logs"),
+                "VIBE_RUNTIME": str(extra_runtime),
                 "VIBE_AGENTS_DIR": str(cls.home / ".config" / "opencode" / "agents"),
                 "VIBE_CONFIG_FILE": str(
                     cls.home / ".config" / "vibe" / "config.json"
@@ -1257,10 +1259,9 @@ class AllowlistHttpTest(AccessDashboardFixture):
             stderr=subprocess.STDOUT,
             text=True,
         )
-        token_file = cls.root / "_logs" / "web.token"
-        previous_token = (
-            token_file.read_text(encoding="utf-8") if token_file.exists() else None
-        )
+        token_file = extra_runtime / "web.token"
+        instance_file = extra_runtime / "web.instance"
+        owner_file = extra_runtime / "web.owner"
         deadline = time.time() + 25
         while time.time() < deadline:
             if proc.poll() is not None:
@@ -1269,12 +1270,11 @@ class AllowlistHttpTest(AccessDashboardFixture):
                     "vibe-web wurde vorzeitig beendet: "
                     + log_path.read_text(encoding="utf-8")
                 )
-            current = (
-                token_file.read_text(encoding="utf-8")
-                if token_file.exists()
-                else ""
-            )
-            if current and current != previous_token:
+            if (
+                token_file.exists()
+                and instance_file.exists()
+                and owner_file.exists()
+            ):
                 try:
                     with socket.create_connection(
                         ("127.0.0.1", port), timeout=0.5
@@ -1286,7 +1286,7 @@ class AllowlistHttpTest(AccessDashboardFixture):
         else:
             log_file.close()
             raise AssertionError("Extra-Server ist nicht erreichbar")
-        token = current.strip()
+        token = token_file.read_text(encoding="utf-8").strip()
 
         def stop():
             if proc.poll() is None:

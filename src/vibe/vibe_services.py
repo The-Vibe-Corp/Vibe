@@ -939,13 +939,79 @@ def http_get_json(host, port, path, timeout=2, headers=None):
     return data if isinstance(data, dict) else None
 
 
-def dashboard_health(bind=None, port=None):
+def web_owner_path(paths=None):
+    """Pfad der Laufzeitbindung an den lebenden Dashboard-Prozess."""
+    paths = paths or vibe_paths.current()
+    return os.path.join(paths.runtime, "web.owner")
+
+
+def read_web_owner(paths=None):
+    """Liest die gespeicherte Laufzeitbindung; fehlend oder defekt ergibt None."""
+    try:
+        with open(web_owner_path(paths), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _web_owner_pid(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def active_web_owner(paths=None, ignore_pid=None):
+    """Liefert die Laufzeitbindung nur, wenn ihr Prozess noch lebt."""
+    owner = read_web_owner(paths)
+    if not owner:
+        return None
+    pid = _web_owner_pid(owner.get("pid"))
+    if pid is None:
+        return None
+    if ignore_pid is not None and pid == ignore_pid:
+        return None
+    if not _pid_alive(pid):
+        return None
+    return owner
+
+
+def release_web_owner(paths=None, pid=None, instance=None):
+    """Entfernt die Laufzeitbindung nur, wenn sie noch dem Aufrufer gehört."""
+    owner = read_web_owner(paths)
+    if not owner:
+        return False
+    if pid is not None and owner.get("pid") != pid:
+        return False
+    if instance is not None and str(owner.get("instance") or "") != str(instance):
+        return False
+    try:
+        os.unlink(web_owner_path(paths))
+    except OSError:
+        return False
+    return True
+
+
+def dashboard_health(bind=None, port=None, instance=None):
     """Health-Antwort des eigenen Dashboards; fremde Dienste zählen nicht.
 
     Der Health-Endpunkt ist absichtlich ohne Token lesbar. ``bind``/``port``
     erlauben die Abfrage gegen erneut aufgelöste Werte. Zusätzlich
     zur App-Kennung muss die Instanzkennung der laufenden Laufzeit entsprechen;
     ein fremder Dienst auf dem Port wird dadurch nicht für vibe gehalten.
+    Eine ausdrücklich übergebene ``instance`` hat Vorrang vor ``web.instance``.
     """
     paths = vibe_paths.current()
     bind = paths.ui_bind if bind is None else bind
@@ -953,6 +1019,10 @@ def dashboard_health(bind=None, port=None):
     data = http_get_json(bind, port, "/api/health", timeout=2)
     if not isinstance(data, dict) or data.get("app") != "vibe":
         return None
+    if instance is not None:
+        if data.get("instance") != str(instance):
+            return None
+        return data
     try:
         with open(paths.web_instance, encoding="utf-8") as handle:
             expected = handle.read().strip()
