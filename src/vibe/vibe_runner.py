@@ -3028,8 +3028,11 @@ def finalize_verified_packages(config, summary):
 
     Läuft je Paket in der Reihenfolge Nachweis, Arbeitskopie, Branch
     (GH-233). Ein Nachweisfehler blockiert den Abschluss, ohne die noch
-    folgenden Pakete anzutasten.
+    folgenden Pakete anzutasten. Nach erfolgreichem Abschluss wird der
+    ``closed-pending``-Marker des Pakets geleert; ein fehlgeschlagener
+    Nachweis lässt ihn für die nächste Reparatur stehen.
     """
+    remove_marker = getattr(vibe_packages, "remove_closed_pending", None)
     for state in summary.closed_states:
         if sync_work_notes(config, state) != 0:
             summary.block_reason = (
@@ -3059,7 +3062,106 @@ def finalize_verified_packages(config, summary):
                     state.package_id,
                 ),
             )
+        if callable(remove_marker):
+            try:
+                remove_marker(config.project, state.package_id)
+            except (OSError, ValueError):
+                pass
     return True
+
+
+def _recovery_ticket_records(config):
+    """Liest den Ticketspeicher für die Blockiert-Reparatur, best effort."""
+    if vibe_tickets is not None and hasattr(vibe_tickets, "load"):
+        try:
+            records = vibe_tickets.load(config.project)
+        except (OSError, ValueError):
+            records = []
+        if isinstance(records, list):
+            return {
+                record.get("id"): record
+                for record in records
+                if isinstance(record, dict) and record.get("id")
+            }
+    try:
+        data = json.loads(
+            Path(config.project, ".vibe", "tickets.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return {}
+    records = data.get("tickets") if isinstance(data, dict) else data
+    if not isinstance(records, list):
+        return {}
+    return {
+        record.get("id"): record
+        for record in records
+        if isinstance(record, dict) and record.get("id")
+    }
+
+
+def recover_blocked_pending_packages(config, summary):
+    """Repariert blockierte, gemergte Pakete aus alten Abschlussläufen.
+
+    Nur Pakete, die im ``closed-pending``-Marker stehen, deren Ticket im
+    Projekt aktuell ``blocked`` ist und deren Arbeitskopie noch im
+    Worktree-Register dieses Laufzeitordners steht, werden übernommen. Sie
+    laufen durch denselben Abschluss wie frisch geschlossene Pakete. Ein
+    ausdrücklich angefordertes Resume-Paket bleibt ausgenommen, damit es den
+    normalen Agentenpfad erreicht.
+    """
+    reader = getattr(vibe_packages, "read_closed_pending", None)
+    if not callable(reader):
+        return
+    try:
+        pending = reader(config.project)
+    except (OSError, ValueError):
+        return
+    if not pending:
+        return
+    if vibe_runs is None or not hasattr(vibe_runs, "WorktreeRegistry"):
+        return
+    try:
+        registry = vibe_runs.WorktreeRegistry(config.runtime)
+    except (OSError, ValueError):
+        return
+    records = _recovery_ticket_records(config)
+    for package_id in pending:
+        if not isinstance(package_id, str) or not package_id:
+            continue
+        if config.resume_package and package_id == config.resume_package:
+            continue
+        record = records.get(package_id)
+        if not isinstance(record, dict) or record.get("state") != "blocked":
+            continue
+        try:
+            entry = registry.get(config.project, package_id)
+        except (OSError, ValueError):
+            entry = None
+        if not isinstance(entry, dict):
+            continue
+        worktree = str(entry.get("path") or "").strip()
+        branch = str(entry.get("branch") or "").strip()
+        if not worktree or not branch:
+            continue
+        baseline = worktree + "-baseline"
+        state = PackageState(
+            package_id=package_id,
+            worktree=worktree,
+            branch=branch,
+            package_base=str(entry.get("base_commit") or ""),
+            baseline=baseline if os.path.isdir(baseline) else "",
+            pr_url=str(entry.get("pr_url") or ""),
+        )
+        commit = git.short_head(worktree) or str(record.get("commit") or "")
+        summary.closed_states.append(state)
+        summary.closed.append(
+            ClosedPackage(
+                package_id=package_id,
+                branch=branch,
+                commit=commit,
+                pr_url=state.pr_url,
+            )
+        )
 
 
 def work_note_noise(text):
@@ -3114,14 +3216,15 @@ def report(config, summary):
             % (prefix, entry.package_id, entry.branch, entry.commit)
         )
     if summary.verify_failed:
-        # GH-421: Die Arbeit ist gemergt, nur die Abschlussprüfung fehlt. Die
-        # Erfolgszeile „Geschlossen:“ würde den falschen Zustand behaupten.
+        # Die Arbeit ist gemergt und die Pakete sind abgeschlossen; nur die
+        # Abschlussprüfung ist rot. Die Kopfzeile nennt den Prüfstand, die
+        # Paketzeilen bleiben dieselben Geschlossen-Zeilen wie im Erfolgsfall.
         lines.append(
             "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit integriert."
             % summary.verify_rc
         )
         for entry in summary.closed:
-            lines.append(closed_entry_line("Arbeit integriert: ", entry))
+            lines.append(closed_entry_line("Geschlossen: ", entry))
     elif not summary.closed:
         lines.append("Geschlossen: keine")
     else:
@@ -4851,6 +4954,7 @@ def _main(argv):
             )
         config = replace(config, run_id=register_start(config))
         _install_signal_handlers(config)
+        recover_blocked_pending_packages(config, summary)
         if os.path.isfile(config.runs_py):
             summary.stream_filter[:] = _build_stream_filter(config, summary, with_run=True)
         if config.harness == "pi":
@@ -4987,31 +5091,21 @@ def _main(argv):
             _write_raw("\a")
             tee(config, "FERTIG: Abnahme bestanden. Jetzt selbst auf dem Zielgerät prüfen.")
             return 0
-        # GH-421: Die Arbeit ist gemergt, nur die Abschlussprüfung fehlte.
-        # Jedes geschlossene Paket wird deshalb VOR dem Bericht als blockiert
-        # vermerkt (Ticket bleibt erhalten, nicht done, Worktree bleibt für
-        # die Diagnose), damit Übersicht und Ausgabe denselben Stand zeigen.
-        verify_failed_reason = (
-            "Abschlussprüfung fehlgeschlagen (Exit-Code %s) — Arbeit ist "
-            "integriert; VERIFY_FULL prüfen und den Lauf wiederholen."
-            % summary.verify_rc
-        )
-        for state in summary.closed_states:
-            _run_logged(
+        # Ein roter Abschlusslauf beendet den Lauf weiterhin als failed/verify,
+        # aber die bereits gemergten Pakete werden wie im Erfolgsfall
+        # abgeschlossen (Nachweis, Arbeitskopie, Branch, Marker). Ein
+        # Nachweisfehler bleibt als Blockade sichtbar.
+        if not finalize_verified_packages(config, summary):
+            report(config, summary)
+            register_finish(
                 config,
-                _python(
-                    config.bin_dir,
-                    config.packages_py,
-                    "mark-blocked",
-                    "--project",
-                    config.project,
-                    "--id",
-                    state.package_id,
-                    "--note",
-                    verify_failed_reason,
-                ),
+                1,
+                "blocked",
+                error_class=summary.error_class,
+                error_detail=summary.error_detail,
             )
-            record_block(summary, state.package_id, verify_failed_reason)
+            tee(config, "ABBRUCH: %s" % summary.block_reason)
+            return 1
         summary.verify_failed = True
         verify_detail = (
             "Abschlussprüfung fehlgeschlagen (Exit-Code %s): %s"

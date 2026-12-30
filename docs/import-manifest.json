@@ -4519,6 +4519,25 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-311 (Doctor prueft nur allgemeine Vibe-Anforderungen): src/vibe/vibe_cli.py reduziert doctor_entries auf die 16 allgemeinen Schluessel (workspace_writable, git, tmux, python3, curl, flock, cryptography, port, harness_selection, harness, opencode_version, vibe_agent, models_catalog, models_findings, disk_workspace, disk_home) und entfernt Java-, Agenten- und projektbezogene Sandbox-Pruefungen; der einzelne vibe_agent-Check verlangt einen globalen Agenten mit Rolle vibe samt Agentendatei. Labels, Hinweise, Abhilfen und cmd_doctor sind englisch (Standard) mit --lang de fuer Deutsch; doctor_fresh reicht --lang an den frischen Unterprozess weiter, vibe_harness.probe(lang=...) lokalisiert Probenmeldungen. bin/web/nova-setup.js gleicht die DE/EN-Labeltabellen an (java entfernt, vibe_agent ergaenzt). src/vibe/vibe_web.py reicht die aktive UI-Sprache an doctor_fresh sowie die Kartenpruefung weiter. Tests decken die Endschluessel, Lokalisierung, Rolle vibe und Wegfall der Altpruefungen ab; lebende Doku costs-diagnostics.md und ui-shell.md sowie GH-311 und README aktualisiert; Manifestgroessen und SHA-256 erneuert. Zusaetzlich: veraltete Rollenerwartung im GitHub-Runner-Test akzeptiert den beabsichtigten Zustand blocked nach fehlgeschlagener Abschlusspruefung, und tests/verify-baseline.json fuehrt die auf der Referenz reproduzierten Altfehlschlaege dieser Umgebung. Nachtrag Doku-Korrektur: lebende Anleitungen (INSTALLATION, Handbuch, Betrieb) und baseline beschreiben Java/Android nicht mehr als Doctor-Pruefung und nennen die englische CLI-Ausgabe mit --lang de nur fuer Eintragstexte sowie die lokalisierten Dashboard-Pills korrekt."
+  },
+  {
+   "arbeitspaket": "GH-501",
+   "datum": "2026-12-30",
+   "grund": "GH-501 (Fehlgeschlagene Abschlussprüfung blockiert gemergte Pakete nicht): src/vibe/vibe_runner.py schließt gemergte Pakete auch bei rotem VERIFY_FULL wie im Erfolgsfall ab (sync-ticket auf done, Worktree/Branch aufräumen, worktree-unregister, closed-pending-Marker leeren) und meldet den Lauf weiter als failed/verify mit Prüfexitcode; der Bericht führt die Pakete unter Geschlossen: statt Arbeit integriert:/Blockiert:. Beim Laufstart repariert recover_blocked_pending_packages Legacy-blockierte Tickets aus closed-pending.json mit registrierter Arbeitskopie über denselben Abschlussweg, ausgenommen ein explizit fortzusetzendes Resume-Paket, ohne Agentensitzung; fehlende optionale Module oder unvollständige Registereinträge werden übersprungen. bin/web/nova-errors.js startet bei der Verify-Fehlerkarte den Lauf per POST /api/run, navigiert in die Ausgabe und zeigt ok:false/message sowie Request-Fehler als Hinweis, während Netzwerkverhalten und i18n-Schlüssel erhalten bleiben. Tests decken Läufer-Abschluss bei rotem VERIFY_FULL, Legacy-Reparatur im Normal- und expliziten Resume-Lauf, Auto-Merge-Abschluss sowie den Verify-Knopf und seine Fehlermeldung ab; lebende Doku runner.md, GH-501-Datensatz und Index-/Hinweisverweise auf B2/GH-421 aktualisiert. Größe und SHA-256 der geänderten Programmdateien aktualisiert.",
+   "dateien": [
+    "src/vibe/vibe_runner.py",
+    "bin/web/nova-errors.js",
+    "tests/unit/test_runner_package_gates.py",
+    "tests/unit/test_github_runner.py",
+    "tests/browser/test_glossary_errors_ui.py",
+    "docs/features/current/runner.md",
+    "docs/features/GH-501.md",
+    "docs/features/README.md",
+    "docs/features/B2.md",
+    "docs/features/GH-421.md",
+    "docs/reviews/GH-501-review-1.md",
+    "docs/import-manifest.json"
+   ]
   }
  ],
  "files": [
@@ -4618,9 +4637,9 @@
    "sha256": "36fb79fba866e6a34c0fc6ae3085c4d70c0ea36bccbde76a4914e1c7b92984c8"
   },
   {
-   "bytes": 15936,
+   "bytes": 17000,
    "path": "bin/web/nova-errors.js",
-   "sha256": "73f3b4d793610a6d63697d04feb94a35e95a24a8302c6ae9848ab0cb46be98a3"
+   "sha256": "c0582c634fc2626a0935d95358d0031930d1f945d698c87307a9791ae6479b15"
   },
   {
    "bytes": 46462,
@@ -4983,9 +5002,9 @@
    "sha256": "0b2fd8fe3656b5360e6bcea675bc86e60d526c25b8d3015ec754cf5d78f32b9a"
   },
   {
-   "bytes": 174913,
+   "bytes": 178483,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "d7b0b438765b3960fe77b6fc7daabcbfb550595b8104f0307847c51eb8125015"
+   "sha256": "00772937c2b15bd62f2ef1d7db09ebab975eba45332774ec4439b180f4b6b8e4"
   },
   {
    "bytes": 5287,
