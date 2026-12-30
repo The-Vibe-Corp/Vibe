@@ -152,7 +152,10 @@ the integration checkout, and remove the worktree, branch, and baseline.
   it the package becomes `waiting-merge` and the owner closes it with
   `vibe package close`.
 - The runner validates evidence and updates the store; closure is not implied by a successful agent turn.
-- Blocked packages keep their worktree and baseline for diagnosis.
+- Final verification (`VERIFY_FULL`) runs on the clean integration tree after the package loop. On success it finalizes every closed package: the ticket proof is synced to `done`, the worktree and branch are removed, the registry entry is dropped, and the package is cleared from `.vibe/tmp/closed-pending.json`.
+- A failed final verification still records the run as `failed` with class `verify` and the verification exit code, but it no longer blocks packages that are already merged. Those packages are finalized like the success path (ticket `done`, worktree and branch cleaned up, registry and pending marker cleared) and reported as `Geschlossen: <ID>` under the `Prüfung fehlgeschlagen (Exit-Code <rc>) — Arbeit integriert.` header. Only a failed ticket-proof sync records a block instead of pretending closure.
+- At run start (after registering the run and before package selection), a normal run repairs legacy `blocked` tickets left by earlier failed final verification: packages in `.vibe/tmp/closed-pending.json` whose ticket is still `blocked` and whose worktree is still registered in the runtime worktree registry are added to the run's closed packages and finalized through the normal path, without starting an agent session. A package named as the explicit resume target is skipped by this recovery so it reaches the agent loop.
+- Blocked packages from failures before merge keep their worktree and baseline for diagnosis.
 
 ## Autonomous mode
 

@@ -158,15 +158,45 @@ function nvErrorNavigate(target) {
   else location.hash = String(target);
 }
 
-/* Netzwerkfehler laden zu einem erneuten Versuch ein; der Aufruf läuft best
-   effort, weil der eigentliche Knopf auch ohne Projektziel die passende
-   Ansicht öffnen muss. Signale starten bewusst keinen Lauf. */
-function nvErrorRetry(opts) {
+/* Meldet eine abgelehnte oder gescheiterte Laufanforderung sichtbar, statt
+   sie still zu schlucken. */
+function nvErrorStartFailure(result, error) {
+  var message = '';
+  if (result && typeof result === 'object' && result.ok === false) {
+    message = result.message != null ? String(result.message) : '';
+  } else if (error) {
+    message = error.message != null ? String(error.message) : String(error);
+  }
+  if (message && NV && typeof NV.notify === 'function') {
+    NV.notify(message, {kind: 'error'});
+  }
+}
+
+/* Netzwerk- und Verify-Fehler laden zu einem erneuten Versuch ein; der
+   Aufruf läuft best effort, weil der eigentliche Knopf auch ohne Projektziel
+   die passende Ansicht öffnen muss. Signale starten bewusst keinen Lauf.
+   Verify meldet eine abgelehnte Startantwort sichtbar; Netzwerk behält sein
+   bisheriges Verhalten bei. */
+function nvErrorRetry(opts, reportFailure) {
   var project = String((opts && (opts.project || opts.name)) || '').trim();
   if (!project || typeof api !== 'function') return;
+  function failed(result, error) {
+    if (reportFailure) nvErrorStartFailure(result, error);
+  }
   try {
-    api('/api/run', {name: project}).catch(function () { /* Ansicht bleibt Ziel */ });
-  } catch (error) { /* Ansicht bleibt Ziel */ }
+    var request = api('/api/run', {name: project});
+    if (request && typeof request.then === 'function') {
+      request.then(function (result) {
+        if (result && typeof result === 'object' && result.ok === false) {
+          failed(result, null);
+        }
+      }, function (error) {
+        failed(null, error);
+      });
+    }
+  } catch (error) {
+    failed(null, error);
+  }
 }
 
 /* Liefert ein Promise<boolean>: nur ein tatsächlich erfolgreiches Kopieren
@@ -228,7 +258,8 @@ function nvErrorCard(code, opts) {
       values.onAction();
       return;
     }
-    if (cls === 'network') nvErrorRetry(values);
+    if (cls === 'network') nvErrorRetry(values, false);
+    if (cls === 'verify') nvErrorRetry(values, true);
     if (cls === 'other' && details) {
       details.open = true;
       details.setAttribute('data-open', '');

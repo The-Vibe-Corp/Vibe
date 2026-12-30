@@ -1995,16 +1995,18 @@ class AutoMergeRunnerTest(RunnerFixtureMixin, unittest.TestCase):
             0, real_git_ap4(project, "cat-file", "-e", "HEAD:impl-F1.txt",
                         check=False).returncode)
 
-    def test_auto_merge_with_failing_final_verification_keeps_ticket_open(self):
+    def test_auto_merge_with_failing_final_verification_closes_ticket_and_cleans_up(self):
         """Vorbedingung: ``GITHUB_AUTO_MERGE="1"``, REST-Fake mergt den PR
         erfolgreich, aber die Abschlussprüfung (``VERIFY_FULL="false"``)
         scheitert erst danach.
         Aktion: Läufer ausführen.
-        Erwartung: Exit ungleich 0 und der REST-Merge fand statt; das Ticket
-        steht trotzdem nicht auf ``done`` und die Arbeitskopie bleibt für
-        die Diagnose erhalten.
-        Fehlerfall: Der erfolgreiche Auto-Merge schließt das Ticket, obwohl
-        die Abschlussprüfung fehlt/scheitert (Lauf 20261215-194501-9b4771).
+        Erwartung: Exit ungleich 0, der REST-Merge fand statt und der Lauf
+        steht als ``failed``/``verify`` im Register; das Ticket F1 steht auf
+        ``done`` mit Commit- und Testnachweis, ohne Blockadegrund;
+        Arbeitskopie und Registry-Eintrag sind entfernt; der Bericht nennt
+        ``Geschlossen: F1`` und kein ``Blockiert: F1``.
+        Fehlerfall: Ein roter Abschlusslauf blockiert das bereits gemergte
+        Ticket oder lässt Arbeitskopie und Registry-Eintrag zurück.
         """
         bare = None
         server = None
@@ -2033,17 +2035,28 @@ class AutoMergeRunnerTest(RunnerFixtureMixin, unittest.TestCase):
             "Abschlussprüfung erreicht:\n" + log)
         self.assertEqual("squash", (puts[-1]["body"] or {}).get("merge_method"),
                          puts[-1])
+        runs_path = self.runtime / "runs.json"
+        self.assertTrue(runs_path.is_file(), "Laufregister runs.json fehlt")
+        runs = json.loads(runs_path.read_text(encoding="utf-8"))["runs"]
+        self.assertTrue(runs, "Laufregister ist leer")
+        run = runs[-1]
+        self.assertEqual("failed", run["state"], run)
+        self.assertEqual(result.returncode, run["exit_code"], run)
+        self.assertEqual("verify", run.get("error_class"), run)
         document = json.loads(
             (project / ".vibe" / "tickets.json").read_text(encoding="utf-8"))
         record = {item["id"]: item for item in document["tickets"]}["F1"]
-        self.assertNotEqual(
-            "done", record["state"],
-            "Kein Ticket darf trotz Auto-Merge und fehlgeschlagener "
-            "Abschlussprüfung geschlossen sein: %r" % record)
-        self.assertIn(record["state"],
-                      ("open", "in-progress", "waiting-merge"), record)
-        self.assertTrue(self.worktrees(),
-                        "Die Arbeitskopie muss erhalten bleiben:\n" + log)
+        self.assertEqual("done", record["state"], record)
+        self.assertTrue(record["commit"], record)
+        self.assertTrue(record["test"], record)
+        self.assertEqual("", record["blocked_reason"], record)
+        self.assertEqual([], self.worktrees(),
+                         "Die Arbeitskopie muss entfernt sein:\n" + log)
+        self.assertEqual([], self.worktree_registry().all(),
+                         "Der Registry-Eintrag muss entfernt sein")
+        report = self.report(project)
+        self.assertIn("Geschlossen: F1", report)
+        self.assertNotIn("Blockiert: F1", report)
 
 
 # ===========================================================================

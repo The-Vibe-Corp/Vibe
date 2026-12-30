@@ -530,9 +530,10 @@ class ErrorCardTest(GlossaryErrorsBrowserTest):
         """Vorbedingung: Fehlerkarte je Klasse. Aktion: Aktionsknopf anklicken.
 
         Erwartung: auth/quota/opencode_version landen in ``#/setup/opencode``;
-        network/other landen in der Ausgabe und starten einen Lauf; signal
-        öffnet den Arbeitsbereich ``#/project/TERM/work``, ohne einen Lauf
-        zu starten. ``/api/run-state`` zählt dabei nicht als ``/api/run``.
+        network/verify/other landen in der Ausgabe; network und verify starten
+        einen Lauf per ``POST /api/run``; signal öffnet den Arbeitsbereich
+        ``#/project/TERM/work``, ohne einen Lauf zu starten.
+        ``/api/run-state`` zählt dabei nicht als ``/api/run``.
         Fehlerfall: „mit einem Klick in den passenden Schritt“ ist verletzt.
         """
         self.set_language("de")
@@ -548,6 +549,7 @@ class ErrorCardTest(GlossaryErrorsBrowserTest):
 
         for code, expected_hash in (
                 ("network", "#/project/TERM/output"),
+                ("verify", "#/project/TERM/output"),
                 ("other", "#/project/TERM/output"),
                 ("signal", "#/project/TERM/work")):
             with self.subTest(error_class=code):
@@ -569,13 +571,47 @@ class ErrorCardTest(GlossaryErrorsBrowserTest):
                 if code == "signal":
                     self.assertEqual([], run_posts,
                                      "Signalaktion startet unerwünscht einen Lauf")
-                elif code == "network":
-                    self.assertTrue(run_posts,
-                                    "netzwerk startet keinen Neustart per POST /api/run")
+                elif code in ("network", "verify"):
+                    self.assertTrue(
+                        run_posts,
+                        code + " startet keinen Neustart per POST /api/run")
                 else:
                     self.assertEqual([], run_posts,
                                      "other soll das Protokoll ansehen, keinen Lauf starten")
                 self.assert_clean_page()
+
+    def test_verify_action_surfaces_run_start_failure_message(self):
+        """Vorbedingung: ``POST /api/run`` antwortet ``{ok:false, message}``.
+
+        Aktion: Aktionsknopf der Verify-Fehlerkarte anklicken. Erwartung: der
+        Lauf wird versucht, die Ausgabeansicht öffnet sich trotzdem und die
+        Servermeldung erscheint als Hinweis (nicht stillschweigend nichts).
+        Fehlerfall: der Wiederholen-Knopf tut bei abgelehntem Start nichts.
+        """
+        self.set_language("de")
+        message = "Lauf konnte nicht gestartet werden: Agent fehlt"
+        self.page.route("**/api/run", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"ok": False, "message": message},
+                            ensure_ascii=False)))
+        self.page.goto(self.base + "/#/")
+        card = self.inject_error_card("verify", {"name": "TERM"})
+        self.requests.clear()
+        card.locator("a, button").first.click()
+        self.wait_until(
+            lambda: (self.page.evaluate("() => location.hash") or "")
+            == "#/project/TERM/output",
+            message="verify führt nicht in die Ausgabe", timeout=5)
+        run_posts = [
+            url for method, url in self.requests
+            if method == "POST" and urlparse(url).path == "/api/run"
+        ]
+        self.assertTrue(run_posts, "verify sendet keinen POST /api/run")
+        toasts = self.page.locator("#nv-toasts")
+        self.wait_until(
+            lambda: message in (toasts.inner_text() if toasts.count() else ""),
+            message="Die Meldung von /api/run erscheint nicht als Hinweis")
+        self.assert_clean_page()
 
     def test_original_message_is_sanitized_in_the_detail_area(self):
         """Vorbedingung: Rohmeldung mit mehreren Tokens und Headern. Aktion: ``other``-Karte.

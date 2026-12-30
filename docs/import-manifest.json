@@ -4487,6 +4487,25 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-490 (Keylose OpenCode-Free-Modelle im Setup): src/vibe/vibe_setup_opencode.py erkennt keylose Free-Modelle des OpenCode-Harness (Anbieter opencode, Katalogpreis kostenlos, live gelistet, nicht entfernt) ohne auth.json/Tresor als nutzbar (models.usable/keyless, provider_connected bleibt ehrlich falsch), meldet access.connected/keyless samt keyless_models und Zustand F (bzw. C bei assumed-Probe), behaelt das GH-373-Gate fuer nicht bestandene Schluesselpruefungen bei und laesst select_model, test_request und model_warning keyless zu; bezahlte und fremde Free-Modelle bleiben provider_not_connected. bin/web/nova-setup.js zeigt in F/C einen sofort sichtbaren Free-Modell-Weg mit Auswahlbutton, meldet den Zugangsstatus als 'Kostenloses Modell ohne Schluessel' statt 'Nicht verbunden', entfernt die pauschale Zahlungsdaten-Aussage aus der Entscheidungshilfe und benennt keylose Verfuegbarkeit bzw. die Notwendigkeit von Provider-Konto/API-Key (DE/EN). Tests decken frisches Home ohne auth.json bis zum Vibe-Agent und abgeschlossenen Lauf sowie Browser-Weg und Entscheidungshilfe ab; Living-Docs und Handbuch aktualisiert. Review-Runde 1: GH-373-Gate wird auch in select_model und test_request angewandt und check_key nutzt kein keyless Modell als Pruefmodell; in Zustand A/B/X zaehlen keyless Modelle nur bei nutzbarer CLI (allow_keyless)."
+  },
+  {
+   "arbeitspaket": "GH-501",
+   "datum": "2026-12-30",
+   "grund": "GH-501 (Fehlgeschlagene Abschlussprüfung blockiert gemergte Pakete nicht): src/vibe/vibe_runner.py schließt gemergte Pakete auch bei rotem VERIFY_FULL wie im Erfolgsfall ab (sync-ticket auf done, Worktree/Branch aufräumen, worktree-unregister, closed-pending-Marker leeren) und meldet den Lauf weiter als failed/verify mit Prüfexitcode; der Bericht führt die Pakete unter Geschlossen: statt Arbeit integriert:/Blockiert:. Beim Laufstart repariert recover_blocked_pending_packages Legacy-blockierte Tickets aus closed-pending.json mit registrierter Arbeitskopie über denselben Abschlussweg, ausgenommen ein explizit fortzusetzendes Resume-Paket, ohne Agentensitzung; fehlende optionale Module oder unvollständige Registereinträge werden übersprungen. bin/web/nova-errors.js startet bei der Verify-Fehlerkarte den Lauf per POST /api/run, navigiert in die Ausgabe und zeigt ok:false/message sowie Request-Fehler als Hinweis, während Netzwerkverhalten und i18n-Schlüssel erhalten bleiben. Tests decken Läufer-Abschluss bei rotem VERIFY_FULL, Legacy-Reparatur im Normal- und expliziten Resume-Lauf, Auto-Merge-Abschluss sowie den Verify-Knopf und seine Fehlermeldung ab; lebende Doku runner.md, GH-501-Datensatz und Index-/Hinweisverweise auf B2/GH-421 aktualisiert. Größe und SHA-256 der geänderten Programmdateien aktualisiert.",
+   "dateien": [
+    "src/vibe/vibe_runner.py",
+    "bin/web/nova-errors.js",
+    "tests/unit/test_runner_package_gates.py",
+    "tests/unit/test_github_runner.py",
+    "tests/browser/test_glossary_errors_ui.py",
+    "docs/features/current/runner.md",
+    "docs/features/GH-501.md",
+    "docs/features/README.md",
+    "docs/features/B2.md",
+    "docs/features/GH-421.md",
+    "docs/reviews/GH-501-review-1.md",
+    "docs/import-manifest.json"
+   ]
   }
  ],
  "files": [
@@ -4586,9 +4605,9 @@
    "sha256": "36fb79fba866e6a34c0fc6ae3085c4d70c0ea36bccbde76a4914e1c7b92984c8"
   },
   {
-   "bytes": 15936,
+   "bytes": 17000,
    "path": "bin/web/nova-errors.js",
-   "sha256": "73f3b4d793610a6d63697d04feb94a35e95a24a8302c6ae9848ab0cb46be98a3"
+   "sha256": "c0582c634fc2626a0935d95358d0031930d1f945d698c87307a9791ae6479b15"
   },
   {
    "bytes": 46462,
@@ -4951,9 +4970,9 @@
    "sha256": "0b2fd8fe3656b5360e6bcea675bc86e60d526c25b8d3015ec754cf5d78f32b9a"
   },
   {
-   "bytes": 174913,
+   "bytes": 178483,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "d7b0b438765b3960fe77b6fc7daabcbfb550595b8104f0307847c51eb8125015"
+   "sha256": "00772937c2b15bd62f2ef1d7db09ebab975eba45332774ec4439b180f4b6b8e4"
   },
   {
    "bytes": 5287,

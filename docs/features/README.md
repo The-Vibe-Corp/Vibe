@@ -47,6 +47,7 @@ Living documentation: [Work packages, feedback, and ticket store](current/work-p
 - [GH-449.md](GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
 - [GH-454.md](GH-454.md) — web template README start/test guide and copyable acceptance hint in the result card
 - [GH-461.md](GH-461.md) — structured last-commit display and PO-oriented summary draft without empty placeholder facts
+- [GH-501.md](GH-501.md) — failed final verification no longer blocks merged tickets; blocked legacy packages are repaired by a normal run
 - [V-009.md](V-009.md) — stabilize ticket and feedback processing
 - [worknotes-nachweis-sync.md](worknotes-nachweis-sync.md) — write ticket evidence back without versioning
 
@@ -71,7 +72,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-238.md](GH-238.md) — opencode health checks use an HTTP client instead of curl
 - [GH-239.md](GH-239.md) — configuration loading, merging and validation split into testable functions
 - [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
-- [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated
+- [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated (closure behavior superseded by [GH-501.md](GH-501.md))
 - [GH-423.md](GH-423.md) — assistant commits new README/SPEC; plain-language dirty-tree finding and preselected agent option
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
@@ -87,7 +88,7 @@ Living documentation: [Agents, models, and profiles](current/agents-models.md)
 - [AP04.md](AP04.md) — interchangeable coding harness and Pi
 - [AP17.md](AP17.md) — additional agent roles
 - [AP2-Korbat.md](AP2-Korbat.md) — opencode v2 permission syntax and subagents
-- [B2.md](B2.md) — failed final verification cannot close a ticket; [B2-agentsmd-verfuegbarkeit.md](B2-agentsmd-verfuegbarkeit.md) — earlier AGENTS.md availability record
+- [B2.md](B2.md) — failed final verification cannot close a ticket (closure behavior superseded by [GH-501.md](GH-501.md)); [B2-agentsmd-verfuegbarkeit.md](B2-agentsmd-verfuegbarkeit.md) — earlier AGENTS.md availability record
 - [B4.md](B4.md) — Pi harness agent-directory sandbox error
 - [F17.md](F17.md) — per-project agent management
 - [F20.md](F20.md) — Pi integration in dashboard and app
