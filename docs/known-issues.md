@@ -92,6 +92,41 @@ an accepted signature only for the named environment.
 - **Next step:** Make the dead-owner handover and temporary-directory cleanup
   deterministic; do not add a baseline entry for a flaky unit test.
 
+## Pre-existing failure in `tests.unit.test_lifecycle`
+
+- **Observation:** `tests.unit.test_lifecycle` fails in focused runs and under
+  the parallel `full` load with `AssertionError: ... Dashboard läuft bereits
+  ...` after `vibe ui stop` (e.g.
+  `DashboardOwnerTest.test_owner_is_taken_over_after_ui_stop`), plus
+  `test_stale_owner_is_taken_over_after_crash` and
+  `test_ui_start_marks_the_session`. The module is not in
+  `tests/verify-baseline.json` for `head_of_vibe`, so `full` reports it as a
+  new regression even though no package change touches lifecycle code.
+- **Impact:** The `full` gate exits 7 with `tests.unit.test_lifecycle` as an
+  unaccepted signature although the package changes do not cause it.
+- **Evidence:** The same focused failure reproduces on the unchanged scratch
+  baseline copy next to the GH-499 worktree
+  (`DashboardOwnerTest.test_owner_is_taken_over_after_ui_stop`).
+- **Next step:** Determine why the stopped dashboard owner PID is still
+  visible to `prepare_runtime` or why the session-marker test sees no tmux
+  call in this environment; do not add a baseline entry for the flaky module.
+
+## Load-dependent signature of baseline-known `tests.unit.test_bazzite_starter`
+
+- **Observation:** Alone, `tests.unit.test_bazzite_starter` fails with the
+  recorded baseline signature for `vibe_starter_v017.StarterError: xdg-open
+  wurde nicht gefunden` (`sha256:01feccf6...`). Under the parallel `full`
+  load, `RealDashboardTest` can additionally fail with `Dashboard konnte nicht
+  beendet werden: Exit-Code 1`, which becomes the first error and changes the
+  module signature.
+- **Impact:** `full` reports an unaccepted signature for a module already known
+  in the baseline even though no package change affects it.
+- **Evidence:** GH-499 `full` run: 7 errors in the module and signature
+  `sha256:5160d998...`; the module alone yields 6 errors and the baseline
+  signature, reproduced identically on the unchanged scratch baseline copy.
+- **Next step:** Make `RealDashboardTest` deterministic under parallel load;
+  do not add a baseline entry for the load-dependent signature.
+
 ## Real-sandbox acceptance tests skip in nested environments
 
 - **Observation:** The acceptance tests for the read-only project sandbox

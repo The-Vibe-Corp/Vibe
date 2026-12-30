@@ -1148,7 +1148,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ausgabe': 'Ausgabe',
       'Phasen eines Laufs': 'Phasen eines Laufs',
       'Ein Lauf hat drei Phasen:': 'Ein Lauf hat drei Phasen:',
-      'Run': 'Run',
+      'Run': 'Lauf',
       'Der Agent bearbeitet das Arbeitspaket in einem eigenen Arbeitsordner und Branch.': 'Der Agent bearbeitet das Arbeitspaket in einem eigenen Arbeitsordner und Branch.',
       'Verifikation': 'Verifikation',
       'Die konfigurierten Prüfungen laufen gegen das Ergebnis. Fehler gehen an den Agenten zurück.': 'Die konfigurierten Prüfungen laufen gegen das Ergebnis. Fehler gehen an den Agenten zurück.',

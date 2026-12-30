@@ -619,8 +619,13 @@ class RunRendererTest(LayerFixture):
             resume_branch=None,
         )
 
-        self.assertTrue(inner.startswith("source ~/.bashrc; "), inner)
-        self.assertEqual(inner, "source ~/.bashrc; " + self.CHILD_MARKER + self.TAIL)
+        self.assertTrue(
+            inner.startswith("if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "),
+            inner)
+        self.assertEqual(
+            inner,
+            "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "
+            + self.CHILD_MARKER + self.TAIL)
 
     def test_runner_inner_exports_keep_changes_and_continue_session(self):
         module = self.load_run()

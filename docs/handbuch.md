@@ -102,7 +102,7 @@ Die Kopfzeile hat fünf Bereiche:
 | Auswertungen | Kosten, Laufregister, Umgebung |
 | Globale Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, MCP, Harness |
 
-Die Kopfzeilen-Aktionen (Einrichtung, Theme, Animation, Meldungen, Fragen,
+Die Kopfzeilen-Aktionen (Einrichtung, Darstellung, Animation, Meldungen, Fragen,
 Sandbox-Warnung) zeigen auf breiten Desktopansichten neben ihrer Glyphe eine
 sichtbare Textbeschriftung; ab schmaleren Breiten bleiben Glyphe, Tooltip und
 zugänglicher Name. Der globale Navigationspunkt heißt „Globale Einstellungen“,
@@ -191,7 +191,7 @@ Der Schritt „OpenCode" erklärt sichtbar, dass Vibe die Arbeit plant, startet 
 
 Der Schritt folgt dem tatsächlichen Zustand:
 
-- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar (z. B. `/usr/local`), scheitert die globale Installation an fehlenden Schreibrechten: Der Schritt zeigt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an; die Zustimmung gilt dann `npm install -g @opencode/cli --prefix ~/.local`, wobei OpenCode in `~/.local/bin` landet und Vibe dort selbst sucht. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
+- **A – nicht installiert:** Ist `npm` vorhanden, wählt „Jetzt installieren“ das zu den Schreibrechten passende Kommando: Ist der globale npm-Prefix beschreibbar, läuft `npm install -g @opencode/cli`; ist er nicht beschreibbar (z. B. `/usr/local`), läuft direkt `npm install -g @opencode/cli --prefix ~/.local` – ohne vorherigen globalen Fehlversuch. Beide Befehle sind ungepinnt (neueste Version) und laufen nach einem Zustimmungsdialog; während der Installation weist der Schritt auf die erwartete Dauer von 1–3 Minuten hin. Zusätzlich gibt es den getrennten Knopf „Lokal installieren (nach ~/.local)“ (Aktion `install_local`), bei dem das Präfix serverseitig fest auf `--prefix ~/.local` gesetzt ist. Scheitert die Installation tatsächlich (Exit ungleich 0), zeigt der Schritt weiterhin Ursache und Originalmeldung. Nach erfolgreicher Installation hängt Vibe das erkannte npm-Prefix-bin (`~/.local/bin`) an den `PATH` des Dashboard-Prozesses und findet `opencode` in `PATH` oder `<HOME>/.local/bin`; auch `vibe doctor` löst `~/.local/bin` auf, sodass die Installation ohne Neustart als installiert erkannt wird (Launcher-Erkennung) und Agentenläufe sowie der private OpenCode-Server den Befehl finden. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – Hinweis:** OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit Hinweis; „Weiter" bleibt erlaubt. Eine getestete Zielversion gibt es nicht. Ein keyloses Free-Modell gilt auch hier als Zugang.
 - **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird verschlüsselt im Tresor gespeichert und bei OpenCode registriert; „Schlüssel speichern“ speichert ihn, „Ich habe noch keinen Schlüssel“ erklärt den Weg zu Konto und Schlüssel. Gibt es ein keyloses Free-Modell, erreicht der Schritt stattdessen direkt Zustand F und zeigt einen sofort sichtbaren Weg, es zu wählen.
@@ -204,7 +204,7 @@ Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeld
 
 ### OpenCode installieren
 
-OpenCode wird über `npm install -g @opencode/cli` ohne Versionsbindung installiert (die neueste Version); ohne Systemrechte nutzt die nutzerlokale Variante `npm install -g @opencode/cli --prefix ~/.local`. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Während der npm-Installation weist die Oberfläche auf die erwartete Dauer von 1–3 Minuten hin. Die installierte Version wird zur Diagnose angezeigt, aber nicht gegen eine getestete Version geprüft. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
+In der Oberfläche wählt „Jetzt installieren“ das zu den Schreibrechten passende Kommando: `npm install -g @opencode/cli` bei beschreibbarem globalem npm-Prefix, sonst direkt `npm install -g @opencode/cli --prefix ~/.local`; der Knopf „Lokal installieren (nach ~/.local)“ setzt `--prefix ~/.local` serverseitig fest. Beide Befehle sind ohne Versionsbindung (die neueste Version) und laufen nach Zustimmungsdialog. Nach erfolgreicher Installation hängt Vibe `~/.local/bin` an den `PATH` des Dashboard-Prozesses und erkennt den Launcher in `~/.local/bin` auch ohne Neustart. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Während der npm-Installation weist die Oberfläche auf die erwartete Dauer von 1–3 Minuten hin. Die installierte Version wird zur Diagnose angezeigt, aber nicht gegen eine getestete Version geprüft. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
 
 ### Vibe-Agent
 
@@ -248,9 +248,9 @@ Unter den Knöpfen bleibt das Projektformular sichtbar: Name und Typ des ersten 
 
 Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbeitspaketformular: Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird der eingegebene Text mit der Überschrift `## Akzeptanzkriterien` und den Kriterien als `- [ ]`-Liste: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
 
-### Run starten und Ausgabe
+### Arbeit starten und Ausgabe
 
-Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert (fehlende Paketprüfung oder fehlendes `VERIFY_TESTS`), startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` sowie `VERIFY_TESTS` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. In englischer Oberfläche sind die bekannten Präfixe der Servermeldungen übersetzt (z. B. `Sandbox cannot start`, `No Vibe agent defined…`), während der dynamische Detailtext unverändert bleibt. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
+Ein Lauf startet in der Projektansicht über „Arbeit starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert (fehlende Paketprüfung oder fehlendes `VERIFY_TESTS`), startet der Lauf nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` sowie `VERIFY_TESTS` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. In englischer Oberfläche sind die bekannten Präfixe der Servermeldungen übersetzt (z. B. `Sandbox cannot start`, `No Vibe agent defined…`), während der dynamische Detailtext unverändert bleibt. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Lauf (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
 
 ## Demo-Projekt
 
@@ -307,7 +307,7 @@ Das Detail gliedert sich in fünf Register:
 | --- | --- |
 | Überblick | autonomer Modus, Kacheln zum Zustand, letztes Arbeitspaket, Sitzungen je Arbeitspaket mit Fortsetzen |
 | Arbeit | Pakete, Bugs und Feedback in einer filterbaren Liste, Priorisierung |
-| Ausgabe | Live-Log, Agentenübersicht, Fokus, Fortsetzen, Stoppen, Erklärung der Phasen Run, Verifikation und Integration |
+| Ausgabe | Live-Log, Agentenübersicht, Fokus, Fortsetzen, Stoppen, Erklärung der Phasen Lauf, Verifikation und Integration |
 | Assistent („Beschreibung“) | fachliche Schritte für ein neues Projekt, Entwurf von SPEC und Agenten; optionale Schritte sind mit „(optional)“ gekennzeichnet, „Mit Agent entwerfen“ braucht ein eingerichtetes Modell in OpenCode |
 | Projekt-Einstellungen | AGENTS.md, Basics, Sandbox, Team, GitHub, Schreibzugriff, Session-Limit |
 

@@ -1,6 +1,35 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-499",
+   "dateien": [
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-output.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_run.py",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_results.py",
+    "tests/browser/test_shell_ui.py",
+    "tests/unit/test_cli_command_layers.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/unit/test_process_safety.py",
+    "docs/OPENCODE.md",
+    "docs/INSTALLATION.md",
+    "docs/handbuch.md",
+    "README.md",
+    "docs/compatibility.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/verification.md",
+    "docs/features/GH-499.md",
+    "docs/features/README.md",
+    "docs/known-issues.md",
+    "docs/reviews/GH-499-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-499 (deutsche Oberflaeche, Shell-Grenze ohne .bashrc-Fehler, Doku-Abgleich OpenCode-Installation): bin/web/nova-core-shell.js uebersetzt im de-Block Theme zu Darstellung und Theme wechseln zu Darstellung wechseln (en unveraendert Theme/Toggle theme) und bin/web/nova-output.js uebersetzt im de-Block Run zu Lauf (en unveraendert Run); die Call-Sites tr('Theme'), setChromeLabel(themeToggle, 'Theme wechseln') und tr('Run') bleiben. Die Shell-Grenze sourct ~/.bashrc nur noch bei vorhandener Datei mit dem Praefix if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; in src/vibe/vibe_cli.py (verify_argv, Emulator, opencode-Server, Dashboard-Sitzung), src/vibe/vibe_cli_run.py, src/vibe/vibe_guide.py und src/vibe/vibe_results.py; die tolerante Stelle in doctor_fresh bleibt unveraendert, sodass ein frisches Home ohne .bashrc keine No such file or directory-Zeile im Pruefprotokoll mehr erzeugt. Doku (OPENCODE, INSTALLATION, handbuch, README, compatibility, ui-shell, verification) beschreibt, dass Install now passend zu den Schreibrechten global oder direkt mit --prefix ~/.local installiert, der separate lokale Knopf bleibt, Vibe den Launcher in ~/.local/bin erkennt (PATH-Prepend, binary_path, doctor) und echte Fehler weiter Ursache und Originalmeldung zeigen; Handbuch und ui-shell nennen die neuen deutschen Labels (Darstellung, Lauf), known-issues haelt den vorbestehenden full-Befund test_lifecycle fest; Manifestgroessen und SHA-256 der geaenderten Programmdateien wurden erneuert."
+  },
+  {
    "arbeitspaket": "GH-493",
    "dateien": [
     "src/vibe/vibe_services.py",
@@ -4700,9 +4729,9 @@
    "sha256": "9befaf78d1e28a425f3a0d8816a25a5d5e693e3fee64fc4155d833255312ae50"
   },
   {
-   "bytes": 47550,
+   "bytes": 47562,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "df3ae478ff0eb173c602a433ad5a79cd9ccee95e8755904219345e08170cb75d"
+   "sha256": "2a7835bc7a74016908e958ab79e9d718e9605bea2083e8de2ac7f6b6f04db3a9"
   },
   {
    "bytes": 424,
@@ -4740,9 +4769,9 @@
    "sha256": "28a5ffa6a52be97bbff490a484e48051b8672734dd5209fd759f3a92d7649e1a"
   },
   {
-   "bytes": 62818,
+   "bytes": 62819,
    "path": "bin/web/nova-output.js",
-   "sha256": "e043c46829ee06e6a699ce9ec673a2692cab5f6c66e286429224dfee9c80094a"
+   "sha256": "1893838fcca13095e654fc8b68e1ff09d6348da93c1e87dd9ac168aea817b5f6"
   },
   {
    "bytes": 69828,
@@ -4940,9 +4969,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 139693,
+   "bytes": 139813,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "0c97701aa14e739f83c61c8d97d7be91334f0067f89aa06ac062b0dd2ba9e68b"
+   "sha256": "13a9b520e52feb7977aff068915bd8f8d2cda63ff25475d6da41419c6e0d9604"
   },
   {
    "bytes": 9915,
@@ -4950,9 +4979,9 @@
    "sha256": "d230eccab23b3574f8466f56d9ace5ca284671e18085caa99e70f7153b174f6f"
   },
   {
-   "bytes": 5949,
+   "bytes": 5979,
    "path": "src/vibe/vibe_cli_run.py",
-   "sha256": "3cc96b86cdb227e6106430350bc6b28fe3aab09f71a0e4bd5cc5f51e49ec6df2"
+   "sha256": "4da75f34719ce672b8bed074e53b8989f08717418447025353faa84941c3372e"
   },
   {
    "bytes": 11229,
@@ -4995,9 +5024,9 @@
    "sha256": "f8a5d59f56357c766ed798b603a3b389f74d1feca7552faa30d4ef4c38da0a8c"
   },
   {
-   "bytes": 32945,
+   "bytes": 32975,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "4383890f83abce58dc953d6b65bb2e8e65f91f0569926450502761b6509133f1"
+   "sha256": "48c0e413f43cb7c9a9eb6ad17f6bbeeba796f9c9092568efd4f0f5256a973ea3"
   },
   {
    "bytes": 23543,
@@ -5075,9 +5104,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 27688,
+   "bytes": 27718,
    "path": "src/vibe/vibe_results.py",
-   "sha256": "0b2fd8fe3656b5360e6bcea675bc86e60d526c25b8d3015ec754cf5d78f32b9a"
+   "sha256": "efba17ef78cebe76167c1d1926afa2f19852b59528441c94b43951591018a06f"
   },
   {
    "bytes": 180660,

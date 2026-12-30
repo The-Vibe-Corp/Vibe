@@ -578,7 +578,7 @@ class BellTest(AP22BrowserTest):
 
 class HeaderLabelsTest(AP22BrowserTest):
     """Kopfzeilen-Aktionen tragen sichtbare Textbeschriftungen, nicht nur
-    Glyphen und Tooltips (Einrichtung, Theme, Animation, Meldungen, Sandbox).
+    Glyphen und Tooltips (Einrichtung, Darstellung, Animation, Meldungen, Sandbox).
     """
 
     # Sichtbarer Text je Kontrolle und Sprache. Die Glyphen (⚙, ◐, ✦, 🔔, ⚠)
@@ -594,7 +594,7 @@ class HeaderLabelsTest(AP22BrowserTest):
         },
         "de": {
             "setup": ("[data-nv-setup-link]", "Einrichtung"),
-            "theme": ("[data-nv-theme-toggle]", "Theme"),
+            "theme": ("[data-nv-theme-toggle]", "Darstellung"),
             "anim": ("label.nv-anim-switch", "Animation"),
             "bell": ("[data-nv-bell]", "Meldungen"),
             "sandbox": ("[data-nv-sandbox-warning]", "Keine Sandbox"),
@@ -619,14 +619,14 @@ class HeaderLabelsTest(AP22BrowserTest):
         sichtbar gemacht. Aktion: je Sprache (EN, DE) die sichtbaren Texte
         der Kopfzeilen-Kontrollen lesen.
 
-        Erwartung: Einrichtung/Setup, Theme, Animation/Animations,
+        Erwartung: Einrichtung/Setup, Darstellung/Theme, Animation/Animations,
         Meldungen/Notifications, Keine Sandbox/No sandbox und Fragen/
         Questions stehen als sichtbarer Text an der Kontrolle (nicht nur
         Glyph, aria-label oder Tooltip); zugleich enthält der zugängliche
         Name (``aria-label``/``title``, bei Animation zusätzlich am Input)
         den sichtbaren Text, damit Desktop-Beschriftung und Name übereinstimmen.
-        Fehlerfall: nur ⚙/◐/✦/🔔/⚠ oder ein Name wie „Darstellung wechseln“/
-        „Benachrichtigungen“ ohne Theme/Meldungen.
+        Fehlerfall: nur ⚙/◐/✦/🔔/⚠ oder ein Name wie „Theme wechseln“/
+        „Benachrichtigungen“ ohne Darstellung/Meldungen.
         """
         for lang in ("en", "de"):
             with self.subTest(language=lang):

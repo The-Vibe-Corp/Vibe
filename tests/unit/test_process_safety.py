@@ -286,6 +286,45 @@ class CommandBoundaryTest(CliFixture):
         self.assertEqual(len(argv), 3)
         self.assertIsNone(self.cli.verify_argv("proj", "full"))
 
+    def test_verify_argv_runs_without_bashrc_in_a_fresh_home(self):
+        """Vorbedingung: frisches, leeres HOME ohne ``.bashrc`` und ein
+        Prüfbefehl im Projekt. Aktion: die von ``verify_argv`` gebaute
+        Shell mit explizit gesetztem HOME ausführen. Erwartung: Der
+        Befehl läuft erfolgreich, die Ausgabe enthält das
+        Prüfergebnis, und weder stdout noch stderr enthalten
+        ``No such file or directory`` oder einen ``.bashrc``-Hinweis;
+        die Shell trägt die geschützte Form
+        ``if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; ``.
+        Fehlerfall: Das automatische Prüfprotokoll zeigt auf einem
+        frischen Home ``bash: .../.bashrc: No such file or directory``.
+        """
+        self.assertFalse(
+            (self.home / ".bashrc").exists(),
+            "the test HOME must start without a .bashrc")
+        (self.project / ".vibe" / "project.env").write_text(
+            'TYPE=generic\nVERIFY_QUICK="printf verify-ok"\n', encoding="utf-8"
+        )
+        argv = self.cli.verify_argv("proj", "quick")
+        self.assertEqual(argv[:2], ["bash", "-lc"])
+
+        env = dict(os.environ)
+        env["HOME"] = str(self.home)
+        result = subprocess.run(
+            argv, cwd=str(self.project), env=env,
+            capture_output=True, text=True, timeout=30)
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("verify-ok", result.stdout)
+        for stream_name, stream in (
+                ("stdout", result.stdout), ("stderr", result.stderr)):
+            with self.subTest(stream=stream_name):
+                self.assertNotIn("No such file or directory", stream)
+                self.assertNotIn(".bashrc", stream)
+        self.assertTrue(
+            argv[2].startswith(
+                "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "),
+            argv[2])
+
     def test_android_verify_path_is_quoted_for_the_shell(self):
         toolchain_verify = self.root / "_toolchain" / "verify"
         toolchain_verify.mkdir(parents=True)

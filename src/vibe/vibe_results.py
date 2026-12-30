@@ -727,7 +727,7 @@ def start_agent(
     # Projektumgebung wie im Paketlauf laden, den Befehl aber als Argumentliste
     # ausführen. Ein vorhandener Entwurf bleibt bei einem Startfehler erhalten.
     inner = (
-        "source ~/.bashrc; "
+        "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "
         "if [ -f .vibe/project.env ]; then set -a; . ./.vibe/project.env; set +a; fi; "
         "unset AGENT; "
         'log="$1"; shift; "$@" 2>&1 | tee -a "$log"'

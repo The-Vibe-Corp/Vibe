@@ -20,8 +20,11 @@ Vibe bindet sich an keine opencode-Zielversion. Es verwendet die installierte
 opencode-CLI und installiert bei Bedarf die neueste Version des npm-Pakets
 `@opencode/cli` ohne Versionsangabe (das alte `opencode-ai`-Paket liefert nur
 die 1.x-Linie); eine bereits installierte Version wird dabei nicht ersetzt.
-Die Einrichtung installiert global oder nutzerlokal mit
-`--prefix ~/.local`; während der npm-Installation nennt die Statusmeldung die
+Die Einrichtung wählt das Installationskommando passend zu den Schreibrechten:
+global `npm install -g @opencode/cli` oder bei nicht beschreibbarem globalem
+npm-Prefix direkt nutzerlokal mit `--prefix ~/.local` (zusätzlich als eigener
+Knopf „Lokal installieren“); sie erkennt den Launcher in `~/.local/bin` auch
+ohne Neustart. Während der npm-Installation nennt die Statusmeldung die
 erwartete Dauer von 1–3 Minuten. Es werden keine geprüften Profile geführt und
 keine Versionen gepinnt. Die installierte Version wird zur Diagnose angezeigt
 und jede lesbare Version akzeptiert; die Einrichtung markiert sie als `ok` und
