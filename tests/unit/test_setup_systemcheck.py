@@ -168,6 +168,16 @@ class DoctorFixture(unittest.TestCase):
             # würde jeder Doctor-Lauf einen echten npm-Prozess starten;
             # die Prefix-Fälle selbst patchen die Abfrage gezielt enger.
             user_prefix_patcher,
+            # Hermetic disk usage: ``doctor_entries()`` reports the real
+            # free space in ``params["bytes"]`` (and the ok flag and the
+            # GB label derive from it), so successive calls under load
+            # can disagree and break full-entry equality. A constant
+            # value (as in ``test_ui_language_consistency``) keeps the
+            # comparisons deterministic without weakening any assertion.
+            mock.patch.object(
+                vibe_cli.shutil, "disk_usage",
+                lambda _path: types.SimpleNamespace(free=100 * 2**30),
+            ),
         )
         for patcher in patchers:
             started = patcher.start()
