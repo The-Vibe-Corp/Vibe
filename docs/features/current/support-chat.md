@@ -92,6 +92,12 @@ conversation, size and scroll position when the user switches views.
   Vibe runtime and its work directory instead of the whole `$HOME`. Without
   bubblewrap, `auto` keeps the previous behavior and `on` fails closed as a job
   start error.
+- Since GH-471 the sandboxed job receives the standard proxy variables
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase
+  variants, only when set and non-empty) so opencode can reach the configured
+  model provider through the host proxy. Provider credentials, the opencode
+  password and other host secrets remain excluded, and proxy credentials are
+  redacted from the audit log.
 - Every tool event and error of the job is recorded in
   `<runtime>/assistant-audit.jsonl` with the session ID, redacted arguments and
   result size; a failing audit write never stops the job.
@@ -166,3 +172,6 @@ conversation, size and scroll position when the user switches views.
 - `GH-462` persists the sent user message before the agent job starts and keeps
   the active chat session across a page reload, so the message stays visible
   and polling resumes while the answer is still running.
+- `GH-471` passes the standard proxy variables into the sandboxed chat job so
+  the model provider is reachable through the host proxy, while host secrets
+  stay excluded and proxy credentials are redacted in the audit log.

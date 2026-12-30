@@ -588,6 +588,50 @@ class AuditTest(TempHomeFixture):
         self.assertNotIn("SUPERSECRET", text)
         self.assertIn("ausserhalb der Allowlist", text)
 
+    def test_redact_masks_proxy_values_and_credentials_in_urls(self):
+        payload = {
+            "HTTP_PROXY": "http://user:pwp1@proxy.example:8080",
+            "https_proxy": "http://user:pwp2@proxy.example:8080",
+            "ALL_PROXY": "socks5://user:pwp3@proxy.example:1080",
+            "NO_PROXY": "localhost,.internal",
+            "note": (
+                "Verbindung über http://urluser:urlpass@proxy.example:8080 "
+                "fehlgeschlagen"
+            ),
+        }
+        clean = self._audit.redact(payload)
+        text = json.dumps(clean)
+        for key in ("HTTP_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY"):
+            with self.subTest(key=key):
+                self.assertEqual("***", clean[key])
+        for secret in ("pwp1", "pwp2", "pwp3", "urlpass"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, text)
+        self.assertIn("Verbindung", clean["note"])
+
+    def test_record_redacts_proxy_credentials_in_args_and_error_reason(self):
+        entry = self._audit.record(
+            "error",
+            tool="proxy",
+            args={
+                "HTTP_PROXY": "http://user:pwp4@proxy.example:8080",
+                "https_proxy": "http://user:pwp5@proxy.example:8080",
+            },
+            decision="deny",
+            reason=(
+                "Verbindung fehlgeschlagen: "
+                "http://user:pwp6@proxy.example:8080"
+            ),
+            runtime=str(self.runtime),
+        )
+        log_text = (self.runtime / AUDIT_FILE).read_text(encoding="utf-8")
+        serialized = json.dumps(entry)
+        for secret in ("pwp4", "pwp5", "pwp6"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, serialized)
+                self.assertNotIn(secret, log_text)
+        self.assertIn("Verbindung fehlgeschlagen", entry["reason"])
+
     def test_entries_return_last_items_oldest_first_and_skip_corrupt_lines(self):
         for index in range(3):
             self._audit.record("tool", tool="t%d" % index, runtime=str(self.runtime))
@@ -861,6 +905,142 @@ class AssistantStatusTest(TempHomeFixture):
                 self.assertIn(key, setenv)
                 self.assertTrue(setenv[key])
         self.assertEqual(setenv["HOME"], str(self.home))
+
+
+class AssistantProxyEnvTest(TempHomeFixture):
+    """Proxy allowlist: trimmed values in, host secrets and other env out."""
+
+    PROXY_KEYS = (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    )
+
+    def setUp(self):
+        super().setUp()
+        self._assistant = load_module("vibe_assistant")
+
+    def proxy_environ(self, **overrides):
+        """Fixture env without inherited proxies, plus explicit overrides."""
+        environ = dict(self.environ)
+        for key in self.PROXY_KEYS:
+            environ.pop(key, None)
+        for key, value in overrides.items():
+            if value is None:
+                environ.pop(key, None)
+            else:
+                environ[key] = value
+        return environ
+
+    def test_proxy_variables_are_passed_when_set_and_trimmed(self):
+        environ = self.proxy_environ(
+            HTTP_PROXY="  http://proxy.example:3128  ",
+            HTTPS_PROXY="http://secure.example:8443",
+            ALL_PROXY="socks5://proxy.example:1080",
+            NO_PROXY="localhost,127.0.0.1",
+            http_proxy="http://lower.example:3128",
+            https_proxy=" http://lower-secure.example:8443 ",
+            all_proxy="socks5://lower.example:1080",
+            no_proxy=" .internal ",
+        )
+        env = self._assistant.sandbox_env(
+            paths=self.paths, environ=environ, runtime=self.runtime
+        )
+        expected = {
+            "HTTP_PROXY": "http://proxy.example:3128",
+            "HTTPS_PROXY": "http://secure.example:8443",
+            "ALL_PROXY": "socks5://proxy.example:1080",
+            "NO_PROXY": "localhost,127.0.0.1",
+            "http_proxy": "http://lower.example:3128",
+            "https_proxy": "http://lower-secure.example:8443",
+            "all_proxy": "socks5://lower.example:1080",
+            "no_proxy": ".internal",
+        }
+        for key, value in expected.items():
+            with self.subTest(key=key):
+                self.assertEqual(value, env.get(key))
+
+    def test_empty_or_whitespace_proxy_variables_are_omitted(self):
+        values = {
+            key: ("" if index % 2 == 0 else "   ")
+            for index, key in enumerate(self.PROXY_KEYS)
+        }
+        environ = self.proxy_environ(**values)
+        env = self._assistant.sandbox_env(
+            paths=self.paths, environ=environ, runtime=self.runtime
+        )
+        argv = self._assistant.bwrap_argv(
+            ["/bin/true"],
+            bwrap=str(self.toolbin / "bwrap"),
+            paths=self.paths,
+            environ=environ,
+            runtime=self.runtime,
+        )
+        for key in self.PROXY_KEYS:
+            with self.subTest(key=key):
+                self.assertNotIn(key, env)
+                self.assertNotIn(key, argv)
+
+    def test_bwrap_argv_passes_proxy_variables_but_no_other_host_environment(self):
+        secret_values = (
+            "host-opencode-secret",
+            "host-aws-secret",
+            "/tmp/host-agent.sock",
+            "not-for-the-assistant",
+            "host-only-value",
+        )
+        secret_keys = (
+            "OPENCODE_PASSWORD",
+            "AWS_SECRET_ACCESS_KEY",
+            "SSH_AUTH_SOCK",
+            "HOST_ONLY_NOTE",
+            "UNRELATED_HOST_SETTING",
+        )
+        environ = self.proxy_environ(
+            HTTP_PROXY="http://user:secpw@proxy.example:8080",
+            https_proxy=" http://lower.example:3128 ",
+            NO_PROXY="localhost,.invalid",
+            OPENCODE_PASSWORD=secret_values[0],
+            AWS_SECRET_ACCESS_KEY=secret_values[1],
+            SSH_AUTH_SOCK=secret_values[2],
+            HOST_ONLY_NOTE=secret_values[3],
+            UNRELATED_HOST_SETTING=secret_values[4],
+        )
+        env = self._assistant.sandbox_env(
+            paths=self.paths, environ=environ, runtime=self.runtime
+        )
+        argv = self._assistant.bwrap_argv(
+            ["/bin/true"],
+            bwrap=str(self.toolbin / "bwrap"),
+            paths=self.paths,
+            environ=environ,
+            runtime=self.runtime,
+        )
+
+        self.assertIn("--clearenv", argv)
+        setenv = {}
+        for index, token in enumerate(argv):
+            if token == "--setenv" and index + 2 < len(argv):
+                setenv[argv[index + 1]] = argv[index + 2]
+        self.assertEqual(
+            "http://user:secpw@proxy.example:8080", setenv.get("HTTP_PROXY")
+        )
+        self.assertEqual("http://lower.example:3128", setenv.get("https_proxy"))
+        self.assertEqual("localhost,.invalid", setenv.get("NO_PROXY"))
+        for key in secret_keys:
+            with self.subTest(secret_key=key):
+                self.assertNotIn(key, env)
+                self.assertNotIn(key, setenv)
+                self.assertNotIn(key, argv)
+        for value in secret_values:
+            with self.subTest(secret_value=value):
+                self.assertNotIn(value, env.values())
+                self.assertNotIn(value, argv)
 
 
 class AssistantWrapRunTest(TempHomeFixture):
