@@ -60,7 +60,9 @@ INSTALL_DURATION_EN_RE = r"(?i)1\s*[–-]\s*3\s*minutes"
 # (Netzfehler, Exit 124) und ``VIBE_FAKE_RUN_SUBSCRIPTION``
 # („Your OpenCode Go subscription has ended.“, Exit 1) steuern den
 # ``run``-Zweig der Schlüssel- und Modellprüfung; ihre Argumente landen
-# zeilenweise in ``$VIBE_FAKE_RUN_LOG``.
+# zeilenweise in ``$VIBE_FAKE_RUN_LOG``. ``VIBE_FAKE_RUN_DELAY`` enthält
+# wie die Auth-/Modell-Verzögerungen die Wartezeit in Sekunden, um die
+# laufende Schlüsselprüfung im Browser beobachten zu können.
 FAKE_OPENCODE = """#!/usr/bin/env bash
 if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" ]; then
   exit 127
@@ -159,6 +161,9 @@ fi
 if [ "$1" = "run" ]; then
   if [ -n "${VIBE_FAKE_RUN_LOG:-}" ]; then
     printf '%s\\n' "$*" >> "$VIBE_FAKE_RUN_LOG"
+  fi
+  if [ -n "${VIBE_FAKE_RUN_DELAY:-}" ] && [ -f "$VIBE_FAKE_RUN_DELAY" ]; then
+    sleep "$(cat "$VIBE_FAKE_RUN_DELAY")"
   fi
   if [ -n "${VIBE_FAKE_RUN_REJECTED:-}" ] && [ -f "$VIBE_FAKE_RUN_REJECTED" ]; then
     printf '401 unauthorized: invalid api key\\n' >&2
@@ -340,6 +345,7 @@ class SetupUIBase(unittest.TestCase):
         cls.run_rejected_marker = cls.root / "opencode.run.rejected"
         cls.run_network_marker = cls.root / "opencode.run.network"
         cls.run_subscription_marker = cls.root / "opencode.run.subscription"
+        cls.run_delay_marker = cls.root / "opencode.run.delay"
         cls.auth_delay_marker = cls.root / "opencode.auth.delay"
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
@@ -391,6 +397,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_RUN_REJECTED": str(cls.run_rejected_marker),
             "VIBE_FAKE_RUN_NETWORK": str(cls.run_network_marker),
             "VIBE_FAKE_RUN_SUBSCRIPTION": str(cls.run_subscription_marker),
+            "VIBE_FAKE_RUN_DELAY": str(cls.run_delay_marker),
             "VIBE_FAKE_NPM_FAIL": str(cls.npm_fail_marker),
             "VIBE_FAKE_NPM_DELAY": str(cls.npm_delay_marker),
             "VIBE_FAKE_NPM_LOG": str(cls.npm_log),
@@ -474,6 +481,7 @@ class SetupUIBase(unittest.TestCase):
         self.run_log.unlink(missing_ok=True)
         self.run_rejected_marker.unlink(missing_ok=True)
         self.run_network_marker.unlink(missing_ok=True)
+        self.run_delay_marker.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "key_check.json").unlink(missing_ok=True)
         (self.state_dir / "provider_check.json").unlink(missing_ok=True)
@@ -970,10 +978,12 @@ class SetupUIBase(unittest.TestCase):
         """Vorbedingung: Placeholder für ``opencode`` ohne echte Installation.
 
         Aktion: Assistent öffnen, dann Attrappen-Marker setzen und neu öffnen.
-        Erwartung: ohne opencode bleibt Schritt 2 offen; mit Version im PATH
-        ist Schritt 2 ``done`` und die Version gespeichert/angezeigt. Ohne
-        Zugang und Modell bleibt der OpenCode-Zustand D. Der Assistent bietet
-        dabei keinen Run-Start mehr an (GH-340).
+        Erwartung (GH-492): ohne opencode bleibt Schritt 2 offen; mit Version
+        im PATH, aber ohne verbundenen Zugang bleibt Schritt 2 offen mit dem
+        Code ``opencode_access_missing`` — nicht ``done``. Die erkannte
+        Version wird trotzdem im API-Zustand gemeldet, in ``setup.json``
+        gespeichert und im Schritt angezeigt; der OpenCode-Zustand bleibt D
+        und der Assistent bietet keinen Run-Start an (GH-340).
         """
         self.open_setup()
         self.select_step("opencode")
@@ -982,13 +992,24 @@ class SetupUIBase(unittest.TestCase):
             "done", step_state(self.get_setup(), "opencode"),
             "Schritt 2 war ohne opencode bereits erledigt")
 
+        def opencode_step(payload):
+            for step in payload.get("steps") or []:
+                if step.get("id") == "opencode":
+                    return step
+            return {}
+
         self.ready_marker.write_text("ready", encoding="utf-8")
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
             state="visible", timeout=25000)
         self.wait_server(
-            lambda data: step_state(data, "opencode") == "done",
-            timeout=15, message="Schritt 2 wurde nicht als erledigt erkannt")
+            lambda data: opencode_step(data).get("state") == "open"
+            and opencode_step(data).get("code") == "opencode_access_missing"
+            and (opencode_step(data).get("params") or {}).get("version")
+            == FAKE_VERSION,
+            timeout=15,
+            message="Schritt 2 wurde nach der Installation ohne Zugang "
+                    "nicht als offen (opencode_access_missing) erkannt")
         self.assert_no_setup_run_controls()
         status, opencode_body = self.request(
             "GET", "/api/setup/opencode", token=self.token)
@@ -998,15 +1019,33 @@ class SetupUIBase(unittest.TestCase):
         status, data = self.request("GET", "/api/setup", token=self.token)
         self.assertEqual(200, status)
         data = json.loads(data or "{}")
-        self.assertEqual("done", step_state(data, "opencode"),
-                         "Schritt 2 wurde nicht als erledigt erkannt")
+        entry = opencode_step(data)
+        self.assertEqual("open", entry.get("state"),
+                         "Schritt 2 darf ohne verbundenen Zugang nicht "
+                         "erledigt sein: " + repr(entry))
+        self.assertEqual("opencode_access_missing", entry.get("code"), entry)
+        self.assertEqual(FAKE_VERSION,
+                         (entry.get("params") or {}).get("version"), entry)
         self.assertEqual(FAKE_VERSION, data.get("opencode_version"),
                          "Die erkannte Version fehlt im API-Zustand")
+        # Fortschrittszähler und Navigation dürfen den offenen Schritt
+        # nicht als erledigt zählen.
+        done_steps = [
+            step for step in data.get("steps") or []
+            if step.get("state") == "done"
+        ]
+        self.assertEqual(len(done_steps), data.get("done"),
+                         "Der Zähler zählt nicht die erledigten Schritte")
+        self.assertNotIn("opencode", [step.get("id") for step in done_steps])
         saved = json.loads((self.data_dir / "setup.json").read_text(
             encoding="utf-8"))
         self.assertEqual(FAKE_VERSION, saved.get("opencode_version"),
                          "Die Version wurde nicht in setup.json gespeichert")
         self.select_step("opencode")
+        tab = self.page.locator("[role='tab'][data-nv-step='opencode']")
+        self.assertEqual(
+            "open", tab.get_attribute("data-state"),
+            "Die Navigation markiert Schritt 2 ohne Zugang als erledigt")
         self.assertIn(
             FAKE_VERSION,
             self.page.locator("[role='tabpanel'][data-nv-setup-panel]").inner_text(),
@@ -3642,10 +3681,168 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         self.run_log.unlink(missing_ok=True)
         self.run_rejected_marker.unlink(missing_ok=True)
         self.run_network_marker.unlink(missing_ok=True)
+        self.run_delay_marker.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
 
     def panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def set_run_delay(self, seconds=3):
+        """Verzögert den ``run``-Aufruf der Attrappe um ``seconds``.
+
+        Nur die Fälle zur laufenden Schlüsselprüfung legen den Marker an;
+        ``reset_key_state`` und ``setUp`` entfernen ihn für alle anderen.
+        """
+        self.run_delay_marker.write_text(str(seconds), encoding="utf-8")
+
+    @staticmethod
+    def key_check_texts(language):
+        """Vertragstexte der laufenden und abgeschlossenen Prüfung."""
+        if language == "de":
+            return {
+                "running": ("Prüfung läuft", "bis zu einer Minute"),
+                "checking_status": "Wird geprüft",
+                "forbidden": (
+                    "Noch kein Modellanbieter verbunden.",
+                    "No model provider is connected yet.",
+                    "No model provider connected yet.",
+                    "Kein Modell gewählt",
+                    "No model selected",
+                ),
+                "connected": "Verbunden",
+                "reachable": "Erreichbar",
+                "ready": "OpenCode ist bereit.",
+                "rejected_alert": "abgelehnt",
+                "not_checked": "nicht geprüft",
+                "timeout_alert": "zeitüberschreitung",
+            }
+        return {
+            "running": ("The check is running", "up to a minute"),
+            "checking_status": "Checking",
+            "forbidden": (
+                "Noch kein Modellanbieter verbunden.",
+                "No model provider is connected yet.",
+                "No model provider connected yet.",
+                "Kein Modell gewählt",
+                "No model selected",
+            ),
+            "connected": "Connected",
+            "reachable": "Reachable",
+            "ready": "OpenCode is ready.",
+            "rejected_alert": "rejected",
+            "not_checked": "not checked",
+            "timeout_alert": "timeout",
+        }
+
+    def run_log_lines(self):
+        if not self.run_log.exists():
+            return []
+        text = self.run_log.read_text(encoding="utf-8", errors="replace")
+        return [line for line in text.splitlines() if line.strip()]
+
+    def assert_running_key_check_state(self, language):
+        """Laufende Prüfung: eigener Prüfzustand ohne Gegenmeldungen.
+
+        Während der verzögerten Prüfung darf der Schritt weder die
+        Banner-Warnung „kein Anbieter verbunden“ noch den Modellstatus
+        „kein Modell gewählt“ zeigen; die allgemeine Busy-/Ladezeile
+        wird durch den Prüfzustand ersetzt.
+        """
+        texts = self.key_check_texts(language)
+        pending = self.panel().locator(
+            "[data-nv-opencode-key-check='pending']")
+        self.wait_until(
+            lambda: pending.count() > 0 and pending.first.is_visible(),
+            timeout=15,
+            message="Der Prüfzustand (pending) ist während der "
+                    "verzögerten Prüfung nicht sichtbar")
+        pending_text = pending.first.inner_text() or ""
+        for phrase in texts["running"]:
+            self.assertIn(
+                phrase, pending_text,
+                "Der laufende Prüfzustand nennt %r nicht (%s): %r"
+                % (phrase, language, pending_text))
+        panel_text = self.panel().inner_text() or ""
+        for phrase in texts["forbidden"]:
+            self.assertNotIn(
+                phrase, panel_text,
+                "Während der Prüfung steht die Gegenmeldung %r (%s) "
+                "weiter im Panel: %r" % (phrase, language, panel_text))
+        self.assertEqual(
+            0,
+            self.panel().locator(
+                "[data-nv-opencode-banner='D']").count(),
+            "Während der Prüfung steht das D-Banner im Panel")
+        self.assertEqual(
+            0,
+            self.panel().locator(
+                "[data-nv-opencode-status-item='model']").count(),
+            "Während der Prüfung steht ein Modellstatus in der Statusleiste")
+        access = self.panel().locator(
+            "[data-nv-opencode-status-item='access']")
+        self.assertEqual(1, access.count(),
+                         "Der Zugangsstatus fehlt während der Prüfung")
+        self.assertIn(
+            texts["checking_status"], access.first.inner_text() or "",
+            "Der Zugang zeigt während der Prüfung kein %r (%s): %r"
+            % (texts["checking_status"], language,
+               access.first.inner_text() or ""))
+        self.assertEqual(
+            0, self.panel().locator("[data-nv-opencode-busy]").count(),
+            "Während der Prüfung steht die allgemeine Busy-Zeile im Panel")
+        self.assertEqual(
+            0,
+            self.panel().locator(
+                "[data-nv-opencode-models-loading]").count(),
+            "Während der Prüfung steht die Modelle-Ladezeile im Panel")
+
+    def assert_running_key_check_state_or_drain(self, language,
+                                                  terminal_result):
+        """Wie ``assert_running_key_check_state``, aber ohne Spillover.
+
+        Scheitert die Zwischenzustands-Prüfung, läuft die verzögerte
+        Attrappen-Prüfung serverseitig noch; sie würde sonst in den
+        nächsten Sprach-Durchlauf schreiben. Deshalb erst auf das
+        terminale Prüfergebnis warten und dann den Fehler weiterreichen.
+        """
+        try:
+            self.assert_running_key_check_state(language)
+        except AssertionError as error:
+            try:
+                self.wait_until(
+                    lambda: self.check_record().get("result")
+                    == terminal_result,
+                    timeout=30,
+                    message="Die verzögerte Prüfung (%s) erreichte kein "
+                            "terminales Ergebnis" % terminal_result)
+            except AssertionError:
+                pass
+            raise error
+
+    def assert_no_pending_busy_or_loading(self, context):
+        self.assertEqual(
+            0,
+            self.panel().locator(
+                "[data-nv-opencode-key-check='pending']").count(),
+            "Der Prüfzustand (pending) steht weiter im Panel: " + context)
+        self.assertEqual(
+            0, self.panel().locator("[data-nv-opencode-busy]").count(),
+            "Die Busy-Zeile steht weiter im Panel: " + context)
+        self.assertEqual(
+            0,
+            self.panel().locator(
+                "[data-nv-opencode-models-loading]").count(),
+            "Die Modelle-Ladezeile steht weiter im Panel: " + context)
+
+    def assert_connected_ready_texts(self, language):
+        texts = self.key_check_texts(language)
+        panel_text = self.panel().inner_text() or ""
+        for phrase in (texts["connected"], texts["reachable"],
+                       texts["ready"]):
+            self.assertIn(
+                phrase, panel_text,
+                "Nach der gültigen Prüfung fehlt %r (%s): %r"
+                % (phrase, language, panel_text))
 
     def capture_opencode_posts(self):
         posts = []
@@ -3766,6 +3963,126 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                 self.assert_secret_nowhere(secret)
                 self.assert_no_page_errors()
 
+    def test_delayed_key_check_shows_running_state_then_connected_in_de_and_en(self):
+        """Vorbedingung: Zustand D; die Attrappe schläft 3 s in ``run``.
+
+        Aktion: Schlüssel speichern und den Prüfzustand während der
+        Verzögerung beobachten. Erwartung: eigener Prüfzustand („Prüfung
+        läuft … bis zu einer Minute“ / „The check is running … up to a
+        minute“) ohne D-Banner, Modellstatus, Busy- oder Ladezeile;
+        danach ohne Neuladen Zustand F mit Verbunden/Erreichbar/Bereit
+        (Connected/Reachable/Ready), genau ein ``check_key``-POST und
+        genau ein ``run``-Aufruf der Attrappe.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.reset_key_state()
+                self.set_run_delay(3)
+                self.post_language(language)
+                secret = "sk-" + "KeyCheck" + language + "DelayedValid1234"
+                posts = self.save_default_key(secret)
+                self.assert_running_key_check_state_or_drain(language, "ok")
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F"
+                    and self.check_record().get("result") == "ok",
+                    timeout=30,
+                    message="Nach der verzögerten gültigen Prüfung wurde "
+                            "F/ok nicht erreicht")
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: all(
+                        phrase in (self.panel().inner_text() or "")
+                        for phrase in (texts["connected"],
+                                       texts["reachable"],
+                                       texts["ready"])),
+                    timeout=20,
+                    message="Verbunden/Erreichbar/Bereit fehlt nach der "
+                            "Prüfung in " + language)
+                self.assert_connected_ready_texts(language)
+                self.assert_no_pending_busy_or_loading(
+                    "nach erfolgreicher verzögerter Prüfung")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "check_key")),
+                    "Die verzögerte Prüfung lief nicht genau einmal: "
+                    + repr(posts))
+                self.assert_check_posted_after_save(posts)
+                self.assertEqual(
+                    1, len(self.run_log_lines()),
+                    "Die Prüfung rief run nicht genau einmal auf: "
+                    + repr(self.run_log_lines()))
+                self.assertIn("--model", self.run_log_lines()[0])
+                self.wait_until(
+                    lambda: self.guide_provider_state() == "done",
+                    timeout=20,
+                    message="Die Karte provider ist nach der verzögerten "
+                            "Prüfung nicht erledigt")
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
+    def test_delayed_rejected_key_check_shows_running_state_then_alert_in_de_and_en(self):
+        """Vorbedingung: Zustand D; ``run`` schläft 3 s und lehnt dann ab.
+
+        Aktion: Schlüssel speichern und den Prüfzustand beobachten.
+        Erwartung: derselbe widerspruchsfreie Prüfzustand wie bei der
+        gültigen Prüfung; danach eine sichtbare Warnung (role=alert)
+        zur Ablehnung, kein Prüf-/Busy-/Ladezustand, kein Bereit-Text
+        und keine Connected-Badge, Zustand D, Karte nicht erledigt.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.reset_key_state()
+                self.run_rejected_marker.write_text(
+                    "rejected", encoding="utf-8")
+                self.set_run_delay(3)
+                self.post_language(language)
+                secret = "sk-" + "KeyCheck" + language + "DelayedRej1234"
+                posts = self.save_default_key(secret)
+                self.assert_running_key_check_state_or_drain(
+                    language, "rejected")
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "D"
+                    and self.check_record().get("result") == "rejected",
+                    timeout=30,
+                    message="Nach der verzögerten Ablehnung wurde "
+                            "D/rejected nicht erreicht")
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: any(
+                        texts["rejected_alert"] in alert.lower()
+                        for alert in self.visible_alert_texts()),
+                    timeout=20,
+                    message="Die Ablehnung zeigt keine sichtbare Warnung "
+                            "in " + language + ": "
+                            + repr(self.visible_alert_texts()))
+                self.assert_no_pending_busy_or_loading(
+                    "nach der Ablehnung")
+                panel_text = self.panel().inner_text() or ""
+                self.assertNotIn(
+                    texts["ready"], panel_text,
+                    "Abgelehnter Schlüssel gilt als bereit")
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-setup-badge='connected']").count(),
+                    "Abgelehnter Schlüssel trägt die Connected-Badge")
+                self.wait_until(
+                    lambda: self.guide_provider_state() not in (None, "done"),
+                    timeout=15,
+                    message="Die Karte provider fehlt oder ist erledigt")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "check_key")),
+                    "Die abgelehnte Prüfung lief nicht genau einmal: "
+                    + repr(posts))
+                self.assert_check_posted_after_save(posts)
+                self.assertEqual(
+                    1, len(self.run_log_lines()),
+                    "Die Ablehnung rief run nicht genau einmal auf: "
+                    + repr(self.run_log_lines()))
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
     def test_rejected_key_warns_and_stays_unconnected_in_de_and_en(self):
         """Vorbedingung: Zustand D; die Attrappe lehnt ``run`` mit 401 ab.
 
@@ -3814,9 +4131,11 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
     def test_unchecked_key_shows_not_checked_and_no_connected_in_de_and_en(self):
         """Vorbedingung: Zustand D; die Attrappe meldet einen Netzfehler.
 
-        Aktion: Schlüssel speichern. Erwartung: Status „Nicht geprüft“/
-        „Not checked“, kein „Verbunden“/„Connected“, Zustand D und die
-        Karte bleibt offen.
+        Aktion: Schlüssel speichern (verzögerte Prüfung). Erwartung:
+        während der Prüfung der eigene Prüfzustand, danach eine sichtbare
+        Warnung mit „Nicht geprüft“/„Not checked“ und dem Zeitgrund
+        (Exit 124 → ``timeout``), kein „Verbunden“/„Connected“, Zustand D
+        und die Karte bleibt offen. Kein dauerhafter Prüf-/Busy-Zustand.
         """
         for language, badge, phrase in (
                 ("de", "Verbunden", "nicht geprüft"),
@@ -3824,15 +4143,34 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             with self.subTest(language=language):
                 self.reset_key_state()
                 self.run_network_marker.write_text("offline", encoding="utf-8")
+                self.set_run_delay(3)
                 self.post_language(language)
                 secret = "sk-" + "KeyCheck" + language + "Offline1234"
                 posts = self.save_default_key(secret)
+                self.assert_running_key_check_state_or_drain(
+                    language, "unchecked")
 
                 self.wait_until(
                     lambda: self.opencode_state().get("state") == "D"
                     and self.check_record().get("result") == "unchecked",
                     timeout=30,
                     message="Im Offline-Fall wurde D/unchecked nicht erreicht")
+                self.assertEqual(
+                    "timeout", self.check_record().get("reason"),
+                    "Exit 124 wurde nicht als timeout klassifiziert: "
+                    + repr(self.check_record()))
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: any(
+                        phrase in alert.lower()
+                        and texts["timeout_alert"] in alert.lower()
+                        for alert in self.visible_alert_texts()),
+                    timeout=20,
+                    message="Die unchecked-Warnung (role=alert) mit %r und "
+                            "dem Zeitgrund fehlt in %s: %r"
+                            % (phrase, language, self.visible_alert_texts()))
+                self.assert_no_pending_busy_or_loading(
+                    "unchecked/timeout bleibt als Prüfung stehen")
                 self.wait_until(
                     lambda: phrase in (self.panel().inner_text() or "").lower(),
                     timeout=20,
@@ -3898,6 +4236,128 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             1, len(checks),
             "Die Pending-Prüfung lief nicht genau einmal: " + repr(checks))
         self.assertIs(True, checks[0].get("consent"))
+        self.assert_secret_nowhere(secret)
+        self.assert_no_page_errors()
+
+    def test_check_post_failure_shows_alert_with_retry_and_recovers(self):
+        """Vorbedingung: Schlüssel per API gespeichert, Prüfung ``pending``.
+
+        Aktion: den ersten ``check_key``-POST im Browser abbrechen
+        (``page.route``; ``add_key`` und GET laufen unverändert weiter),
+        dann den angebotenen Retry-Knopf klicken. Erwartung: sichtbare
+        Fehlermeldung (role=alert) mit Retry-Knopf, kein Prüf-/Busy-/
+        Ladezustand und kein Connected/Ready; der Klick sendet erneut
+        ``check_key`` mit ``consent: true`` und die Oberfläche erreicht
+        danach ohne Neuladen F mit Verbunden/Erreichbar/Bereit.
+        """
+        self.reset_key_state()
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        secret = "sk-" + "KeyCheck" + "PostFail1234"
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "add_key", "provider": "opencode", "secret": secret},
+            self.token)
+        self.assertEqual(200, status, body)
+        self.wait_until(
+            lambda: self.check_record().get("result") == "pending",
+            timeout=15,
+            message="add_key legte keinen pending-Prüfdatensatz an")
+
+        posts = self.capture_opencode_posts()
+        intercepted = {"check_bodies": [], "first_failed": False}
+
+        def route_opencode(route):
+            request = route.request
+            if (request.method == "POST"
+                    and "/api/setup/opencode" in request.url):
+                try:
+                    payload = json.loads(request.post_data or "{}")
+                except ValueError:
+                    payload = {}
+                if payload.get("action") == "check_key":
+                    intercepted["check_bodies"].append(payload)
+                    if not intercepted["first_failed"]:
+                        intercepted["first_failed"] = True
+                        route.abort()
+                        return
+            route.continue_()
+
+        self.page.route("**/api/setup/opencode", route_opencode)
+        self.open_setup()
+        self.select_step("opencode")
+
+        retry = self.panel().locator(
+            "[data-nv-opencode-key-check-retry]")
+        self.wait_until(
+            lambda: retry.count() > 0 and retry.first.is_visible(),
+            timeout=20,
+            message="Nach dem fehlgeschlagenen check_key-POST fehlt der "
+                    "Retry-Knopf [data-nv-opencode-key-check-retry]")
+        self.assertTrue(
+            self.visible_alert_texts(),
+            "Der fehlgeschlagene check_key-POST zeigt keine sichtbare "
+            "Fehlermeldung (role=alert): " + repr(self.visible_alert_texts()))
+        self.assert_no_pending_busy_or_loading(
+            "der fehlgeschlagene check_key-POST bleibt als Prüfung stehen")
+        panel_text = self.panel().inner_text() or ""
+        self.assertNotIn(
+            "OpenCode ist bereit.", panel_text,
+            "Fehlgeschlagener POST gilt als bereit")
+        self.assertEqual(
+            0,
+            self.panel().locator(
+                "[data-nv-opencode-setup-badge='connected']").count(),
+            "Fehlgeschlagener POST trägt die Connected-Badge")
+        self.assertEqual(
+            1, len(intercepted["check_bodies"]),
+            "Vor dem Retry lief nicht genau ein check_key-POST: "
+            + repr(intercepted["check_bodies"]))
+        self.assertIs(
+            True, intercepted["check_bodies"][0].get("consent"),
+            "Erster check_key ohne consent: true: "
+            + repr(intercepted["check_bodies"]))
+
+        retry.first.click()
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and self.check_record().get("result") == "ok",
+            timeout=30,
+            message="Nach dem Retry wurde F/ok nicht erreicht")
+        texts = self.key_check_texts("de")
+        self.wait_until(
+            lambda: all(
+                phrase in (self.panel().inner_text() or "")
+                for phrase in (texts["connected"], texts["reachable"],
+                               texts["ready"])),
+            timeout=20,
+            message="Verbunden/Erreichbar/Bereit fehlt nach dem Retry")
+        self.assert_connected_ready_texts("de")
+        self.assert_no_pending_busy_or_loading("nach dem Retry")
+        self.assertEqual(
+            0, retry.count(),
+            "Der Retry-Knopf steht nach erfolgreichem Retry weiter im Panel")
+        # Die über die Route durchgelassene Wiederholung muss auch im
+        # normalen Request-Mitschnitt erscheinen (der abgebrochene erste
+        # Versuch wird dort nicht zuverlässig als POST gezählt; massgeblich
+        # sind die beiden Route-Körper unten).
+        self.assertTrue(
+            any(post.get("consent") is True
+                for post in self.posts_with(posts, "check_key")),
+            "Der Retry sendete keinen durchgelassenen check_key-POST "
+            "mit consent: " + repr(posts))
+        self.assertEqual(
+            2, len(intercepted["check_bodies"]),
+            "Die Route sah keinen zweiten check_key-POST: "
+            + repr(intercepted["check_bodies"]))
+        for payload in intercepted["check_bodies"]:
+            self.assertIs(
+                True, payload.get("consent"),
+                "Retry-check_key ohne consent: true: " + repr(payload))
+        self.assertEqual(
+            1, len(self.run_log_lines()),
+            "Nur der durchgelassene Retry darf run aufrufen: "
+            + repr(self.run_log_lines()))
         self.assert_secret_nowhere(secret)
         self.assert_no_page_errors()
 
@@ -4797,11 +5257,14 @@ class FinishMissingListUITest(SetupUIBase):
 
     def setUp(self):
         super().setUp()
-        # Explizite Vorbedingung: OpenCode ist installiert ("done") und
-        # gehört nicht in die Fehlstellenliste. Lesende Fake-npm-Aufrufe
-        # erzeugen den Marker nicht mehr (nur "install"), daher hier
-        # selbst anlegen statt ihn implizit entstehen zu lassen.
+        # Explizite Vorbedingung: OpenCode ist installiert und ein Anbieter
+        # ist verbunden, sodass der Schritt ("done") nicht in die
+        # Fehlstellenliste gehört (GH-492). Lesende Fake-npm-Aufrufe
+        # erzeugen die Marker nicht mehr (nur "install"), daher hier
+        # selbst anlegen statt sie implizit entstehen zu lassen. Der Fall
+        # ohne verbundenen Zugang entfernt den Auth-Marker wieder.
         self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
 
     def finish_panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
@@ -5004,6 +5467,139 @@ class FinishMissingListUITest(SetupUIBase):
                     "Schrittname und Beschreibung sind in " + language
                     + " ohne Trennzeichen verkettet: " + repr(text))
                 self.assert_no_page_errors()
+
+    def test_finish_lists_opencode_without_access_until_provider_connected(self):
+        """GH-492: Installiert, aber kein Zugang verbunden.
+
+        Vorbedingung: OpenCode-Attrappe bereit, kein Auth-Marker (Zustand D),
+        kein Vibe-Agent angelegt.
+        Aktion: Abschlussschritt in DE und EN öffnen; danach den Auth-Marker
+        setzen (verbundener Anbieter) und erneut öffnen.
+        Erwartung: Solange kein Zugang verbunden ist, steht ``opencode``
+        offen mit Code ``opencode_access_missing``; die Fehlstellenliste
+        ``[data-nv-finish-missing]`` nennt sowohl ``opencode`` mit der
+        Meldung zum fehlenden Provider-Zugang (DE wie EN sichtbar) als auch
+        ``vibe_agent``. Navigation und Fortschrittszähler zählen OpenCode
+        nicht als erledigt. Mit verbundenem Anbieter ist der Schritt
+        ``done`` und fehlt nicht mehr in der Liste, der Vibe-Agent bleibt
+        darin. Fehlerfall: OpenCode grün/erledigt ohne Zugang (der Befund)
+        oder die Zeile wird nur in einer Sprache gezeigt.
+        """
+        self.auth_marker.unlink(missing_ok=True)
+        self.store_file.unlink(missing_ok=True)
+
+        def opencode_step(payload):
+            for step in payload.get("steps") or []:
+                if step.get("id") == "opencode":
+                    return step
+            return {}
+
+        cases = (
+            ("de", "Noch kein Vibe-Agent eingerichtet.",
+             r"(?i)anbieter|zugang|provider",
+             r"(?i)nicht verbunden|kein[^.]*?(verbunden|anbieter|zugang|provider)"
+             r"|noch nicht|fehlt|nicht eingerichtet"),
+            ("en", "No vibe agent is set up yet.",
+             r"(?i)provider|access",
+             r"(?i)not connected|no [^.]*connected|missing|not yet"
+             r"|no (provider|access)"),
+        )
+        for language, vibe_message, provider_re, missing_re in cases:
+            with self.subTest(language=language):
+                self.open_finish(language)
+                self.wait_server(
+                    lambda data: opencode_step(data).get("state") == "open"
+                    and opencode_step(data).get("code")
+                    == "opencode_access_missing"
+                    and step_state(data, "vibe_agent") == "open"
+                    and step_state(data, "finish") == "open",
+                    timeout=20,
+                    message="OpenCode steht ohne Zugang nicht offen "
+                            "mit opencode_access_missing")
+                payload = self.get_setup()
+                self.assertEqual(
+                    FAKE_VERSION, payload.get("opencode_version"), payload)
+
+                missing_list = self.page.locator("[data-nv-finish-missing]")
+                missing_list.wait_for(state="visible", timeout=20000)
+                row = self.page.locator(
+                    "[data-nv-finish-missing-step='opencode']")
+                row.wait_for(state="visible", timeout=20000)
+                self.wait_until(
+                    lambda: bool(re.search(
+                        provider_re, row.inner_text() or "")),
+                    timeout=15,
+                    message="Die OpenCode-Zeile nennt in " + language
+                            + " keinen Provider/Zugang: "
+                            + repr(row.inner_text() or ""))
+                row_text = row.inner_text() or ""
+                label = self.STEP_NAMES[language]["opencode"]
+                self.assertIn(
+                    label + ": ", row_text,
+                    "Die OpenCode-Zeile ist in " + language
+                    + " nicht mit Doppelpunkt getrennt: " + repr(row_text))
+                self.assertRegex(
+                    row_text, missing_re,
+                    "Die OpenCode-Zeile nennt in " + language
+                    + " keinen fehlenden Zugang: " + repr(row_text))
+
+                vibe_row = self.page.locator(
+                    "[data-nv-finish-missing-step='vibe_agent']")
+                vibe_row.wait_for(state="visible", timeout=20000)
+                vibe_text = vibe_row.inner_text() or ""
+                self.assertIn(
+                    self.STEP_NAMES[language]["vibe_agent"] + ": "
+                    + vibe_message,
+                    vibe_text,
+                    "Die Vibe-Agent-Zeile fehlt oder ist falsch: "
+                    + repr(vibe_text))
+
+                tab = self.page.locator(
+                    "[role='tab'][data-nv-step='opencode']")
+                self.assertEqual(
+                    "open", tab.get_attribute("data-state"),
+                    "Die Navigation zeigt OpenCode ohne Zugang als erledigt")
+                done_count = payload.get("done")
+                progress = self.page.locator("[data-nv-setup-progress]")
+                # Ziel-Anzeige des Zählers: „n von 6" bzw. „n of 6" –
+                # beide Zahlen müssen unmittelbar beieinander stehen.
+                self.wait_until(
+                    lambda: re.search(
+                        r"\b%s\b (?:von|of) 6\b" % re.escape(
+                            str(done_count)),
+                        progress.inner_text() or "") is not None,
+                    timeout=15,
+                    message="Der Fortschrittszähler zeigt nicht den "
+                            "Serverstand (%r): %r"
+                            % (done_count, progress.inner_text() or ""))
+                self.assert_no_page_errors()
+
+        # Verbundener Anbieter: OpenCode wird erledigt und verlässt die
+        # Fehlstellenliste; der Vibe-Agent bleibt als fehlend stehen.
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.wait_server(
+            lambda data: step_state(data, "opencode") == "done"
+            and opencode_step(data).get("code") == "opencode_ready",
+            timeout=20,
+            message="OpenCode wurde mit verbundenem Anbieter nicht "
+                    "als erledigt erkannt")
+        self.open_finish("en")
+        opencode_row = self.page.locator(
+            "[data-nv-finish-missing-step='opencode']")
+        self.wait_until(
+            lambda: opencode_row.count() == 0
+            or not opencode_row.first.is_visible(),
+            timeout=15,
+            message="OpenCode bleibt mit verbundenem Anbieter in der "
+                    "Fehlstellenliste")
+        vibe_row = self.page.locator(
+            "[data-nv-finish-missing-step='vibe_agent']")
+        vibe_row.wait_for(state="visible", timeout=20000)
+        tab = self.page.locator("[role='tab'][data-nv-step='opencode']")
+        self.assertEqual(
+            "done", tab.get_attribute("data-state"),
+            "Die Navigation zeigt OpenCode mit Zugang nicht als erledigt")
+        self.assert_no_page_errors()
 
 
 if __name__ == "__main__":

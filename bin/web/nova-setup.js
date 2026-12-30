@@ -45,6 +45,7 @@ var NV_SETUP_CODE_MESSAGES = {
   systemcheck_missing: 'Fehlende Prüfungen: {{tools}}.',
   systemcheck_restart: 'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
   opencode_unknown_version: 'OpenCode ist installiert; die Version ist unbekannt.',
+  opencode_access_missing: 'OpenCode ist installiert, aber noch kein Modellanbieter verbunden.',
   opencode_missing: 'OpenCode ist nicht installiert.',
   opencode_error: 'OpenCode konnte nicht geprüft werden: {{message}}',
   vibe_agent_ready: 'Der Vibe-Agent ist eingerichtet.',
@@ -69,6 +70,7 @@ var NV_SETUP_CODE_MESSAGES = {
 var NV_SETUP_CODE_HINTS = {
   systemcheck_missing: 'Installiere die fehlenden Werkzeuge und prüfe erneut.',
   systemcheck_restart: 'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
+  opencode_access_missing: 'Verbinde im OpenCode-Schritt einen Anbieter oder wähle ein nutzbares Free-Modell.',
   opencode_missing: 'Installiere OpenCode und prüfe diesen Schritt erneut.',
   opencode_error: 'OpenCode konnte nicht geprüft werden.',
   vibe_agent_model_missing: 'Wähle im Vibe-Agent-Schritt ein Modell.',
@@ -136,6 +138,10 @@ var NV_OPENCODE_ERRORS = {
 };
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
+
+/* GH-496: Obergrenze für den check_key-POST, damit die Oberfläche nicht
+   dauerhaft im Prüfzustand hängen bleibt. */
+var NV_OPENCODE_KEY_CHECK_TIMEOUT_MS = 90000;
 
 /* GH-335: Anbieterbezogene Erstschritte der geführten Einrichtung. Weitere
    Anbieter nutzen den allgemeinen Schritt; Katalogname, Dokumentation und
@@ -1009,6 +1015,10 @@ NV.views.setup = function setup(context, token) {
   var keyCheckActive = false;
   var keyCheckAttempted = '';
   var keyCheckTimer = null;
+  /* GH-496: Lokaler Fehlerzustand der Schlüsselprüfung (POST-/Refresh-Fehler).
+     Er überstimmt den pending-Datensatz bis zum Retry, einer neuen Prüfung,
+     einem neuen Schlüssel oder einem geladenen Endzustand. */
+  var keyCheckError = '';
 
   function stepEntry(id) {
     var steps = (state && state.steps) || [];
@@ -1705,7 +1715,50 @@ NV.views.setup = function setup(context, token) {
       || result === 'pending';
   }
 
+  function openCodeKeyCheckRunning(data) {
+    if (keyCheckError) return false;
+    return openCodeCheckResult(data) === 'pending';
+  }
+
+  function openCodeKeyCheckReasonText(reason) {
+    var raw = String(reason || '').trim();
+    if (!raw) return '';
+    var base = raw.split(':')[0].trim();
+    if (base === 'timeout') return tr(NV_OPENCODE_TEST_RESULTS.timeout);
+    if (base === 'network_error') return tr(NV_OPENCODE_TEST_RESULTS.network_error);
+    if (base === 'subscription_expired') {
+      return tr(NV_OPENCODE_TEST_RESULTS.subscription_expired);
+    }
+    if (base === 'model_error') return tr('Modell ist nicht verfügbar.');
+    if (base === 'sync_error') {
+      return tr('Synchronisierung mit OpenCode fehlgeschlagen.');
+    }
+    if (base === 'no_model') {
+      return tr('Kein passendes Modell für die Prüfung gefunden.');
+    }
+    return tr(NV_OPENCODE_TEST_RESULTS.unknown_error);
+  }
+
+  function setKeyCheckFailure(message) {
+    keyCheckError = String(message || tr('Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.'));
+  }
+
+  function retryKeyCheck() {
+    if (keyCheckActive || NV.stale(token)) return;
+    keyCheckAttempted = '';
+    if (requestKeyCheck() && selected === 'opencode') renderOpenCodePanel();
+  }
+
   function openCodeKeyCheckNotice(data) {
+    if (keyCheckError) {
+      return el('div', {class: 'nv-opencode-key-check nv-opencode-key-check-failed',
+        'data-nv-opencode-key-check': 'error'},
+        el('p', {role: 'alert'}, keyCheckError),
+        el('button', {class: 'nv-btn', type: 'button',
+          'data-nv-opencode-key-check-retry': '',
+          on: {click: function () { retryKeyCheck(); }}},
+          tr('Erneut prüfen')));
+    }
     var result = openCodeCheckResult(data);
     if (result === 'rejected') {
       return el('div', {class: 'nv-opencode-key-check nv-opencode-key-check-rejected',
@@ -1713,14 +1766,20 @@ NV.views.setup = function setup(context, token) {
         el('p', {}, tr('Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.')));
     }
     if (result === 'unchecked') {
-      return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-unchecked nv-muted',
-        'data-nv-opencode-key-check': 'unchecked', role: 'status'},
-        tr('Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).'));
+      var check = openCodeExtractCheck(data) || {};
+      var reasonText = openCodeKeyCheckReasonText(check.reason);
+      var uncheckedText = reasonText
+        ? tr('Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft). Grund: {{reason}}',
+            {reason: reasonText})
+        : tr('Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).');
+      return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-unchecked',
+        'data-nv-opencode-key-check': 'unchecked', role: 'alert'},
+        uncheckedText);
     }
-    if (result === 'pending') {
+    if (openCodeKeyCheckRunning(data)) {
       return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-pending nv-muted',
         'data-nv-opencode-key-check': 'pending', role: 'status'},
-        tr('Der Schlüssel wird geprüft …'));
+        tr('Prüfung läuft – das kann bis zu einer Minute dauern.'));
     }
     return null;
   }
@@ -1758,7 +1817,10 @@ NV.views.setup = function setup(context, token) {
       ? ((access.auth_error || !access.reachable) ? 'warn' : 'ok') : 'bad';
     var accessValue = access.connected
       ? openCodeConnectedProviders(access) : tr('Nicht verbunden');
-    if (checkResult === 'rejected') {
+    if (openCodeKeyCheckRunning(data)) {
+      accessState = 'warn';
+      accessValue = tr('Wird geprüft …');
+    } else if (checkResult === 'rejected') {
       accessState = 'bad';
       accessValue = tr('Abgelehnt');
     } else if (checkResult === 'unchecked') {
@@ -1796,11 +1858,15 @@ NV.views.setup = function setup(context, token) {
 
   function openCodeStatusBar(data) {
     var values = openCodeStatusValues(data);
-    return el('div', {class: 'nv-opencode-status', 'data-nv-opencode-status': '',
-      role: 'group', 'aria-label': tr('OpenCode-Status')},
+    var items = [
       openCodeStatusItem('installed', tr('Installiert'), values.installed),
-      openCodeStatusItem('access', tr('Zugang'), values.access),
-      openCodeStatusItem('model', tr('Modell'), values.model));
+      openCodeStatusItem('access', tr('Zugang'), values.access)
+    ];
+    if (!openCodeKeyCheckRunning(data)) {
+      items.push(openCodeStatusItem('model', tr('Modell'), values.model));
+    }
+    return el('div', {class: 'nv-opencode-status', 'data-nv-opencode-status': '',
+      role: 'group', 'aria-label': tr('OpenCode-Status')}, items);
   }
 
   function openCodeBanner(state, text) {
@@ -2669,8 +2735,11 @@ NV.views.setup = function setup(context, token) {
     }
     if (overall === 'D') {
       var providers = openCodeProviderList(data);
-      var dNodes = [
-        openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)),
+      var dNodes = [];
+      if (!openCodeKeyCheckRunning(data)) {
+        dNodes.push(openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)));
+      }
+      dNodes.push(
         openCodeDecisionAid(data),
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
@@ -2678,7 +2747,7 @@ NV.views.setup = function setup(context, token) {
         openCodeSetupSection(data),
         guideCardNode('provider'),
         openCodeNoKeySection()
-      ];
+      );
       var vaultRows = openCodeVaultSection(data);
       if (vaultRows) dNodes.push(vaultRows);
       dNodes.push(openCodeOauthNote());
@@ -2859,9 +2928,10 @@ NV.views.setup = function setup(context, token) {
        geholt wird; die Erfolgsmeldung erscheint daneben. Der Block bleibt beim
        Scrollen am oberen Rand sichtbar (CSS ``.nv-opencode-live``). */
     var liveNodes = [];
+    var keyCheckRunning = openCodeKeyCheckRunning(data);
     var feedback = openCodeFeedbackNode();
     if (feedback) liveNodes.push(feedback);
-    if (opencodeBusy) {
+    if (opencodeBusy && !keyCheckRunning) {
       var busyMessage = [tr('Wird ausgeführt …')];
       if (opencodeBusyAction === 'install'
           || opencodeBusyAction === 'install_local') {
@@ -2871,7 +2941,7 @@ NV.views.setup = function setup(context, token) {
       liveNodes.push(el('p', {class: 'nv-opencode-busy nv-muted',
         'data-nv-opencode-busy': '', role: 'status'}, busyMessage));
     }
-    if (opencodeModelsLoading) {
+    if (opencodeModelsLoading && !keyCheckRunning) {
       liveNodes.push(el('p', {class: 'nv-opencode-models-loading nv-muted',
         'data-nv-opencode-models-loading': '', role: 'status'},
         tr('Modelle werden geladen …')));
@@ -2925,6 +2995,7 @@ NV.views.setup = function setup(context, token) {
           changed = !!opencodeError || openCodePayloadChanged(opencode, payload);
           opencode = payload;
           opencodeError = '';
+          if (openCodeCheckResult(payload) !== 'pending') keyCheckError = '';
         } else {
           changed = true;
           opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
@@ -3022,6 +3093,7 @@ NV.views.setup = function setup(context, token) {
   function requestKeyCheck() {
     clearKeyCheckTimer();
     if (keyCheckActive || NV.stale(token)) return false;
+    keyCheckError = '';
     keyCheckActive = true;
     Promise.resolve().then(runKeyCheck);
     return true;
@@ -3031,9 +3103,13 @@ NV.views.setup = function setup(context, token) {
     try {
       if (NV.stale(token)) return null;
       var answer = await openCodePost({action: 'check_key', consent: true});
-      if (!answer || NV.stale(token)) {
+      if (NV.stale(token)) return null;
+      if (!answer) {
         opencodeModelsLoading = false;
-        if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+        if (!keyCheckError) {
+          setKeyCheckFailure(tr('Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.'));
+        }
+        if (selected === 'opencode') renderOpenCodePanel();
         return null;
       }
       var result = openCodeCheckResult(answer);
@@ -3058,12 +3134,20 @@ NV.views.setup = function setup(context, token) {
       } else if (answer.message) {
         opencodeFeedback = {kind: 'key', warning: keyWarning,
           message: bt(String(answer.message))};
+      } else {
+        setKeyCheckFailure(tr('Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.'));
+        opencodeModelsLoading = false;
+        if (selected === 'opencode') renderOpenCodePanel();
+        return null;
       }
       await refreshAfterKeyCheck();
       return answer;
     } catch (error) {
       opencodeModelsLoading = false;
-      if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+      if (!NV.stale(token)) {
+        setKeyCheckFailure(tr('Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.'));
+        if (selected === 'opencode') renderOpenCodePanel();
+      }
       return null;
     } finally {
       keyCheckActive = false;
@@ -3074,25 +3158,47 @@ NV.views.setup = function setup(context, token) {
     var fetched = false;
     for (var attempt = 0; attempt < 3 && !fetched; attempt += 1) {
       fetched = await loadOpenCode({render: false});
-      if (NV.stale(token)) return;
+      if (NV.stale(token)) return false;
+    }
+    if (!fetched || openCodeCheckResult(opencode) === 'pending') {
+      /* GH-496: Ein terminales Prüfergebnis, dessen Zustand nicht geladen
+         werden konnte, darf nicht als dauerhafter Prüfzustand stehen
+         bleiben; stattdessen gibt es eine Fehlermeldung mit Retry. */
+      opencodeModelsLoading = false;
+      setKeyCheckFailure(tr('Der Prüfstatus konnte nicht geladen werden. Bitte versuche es erneut.'));
+      if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+      return false;
     }
     opencodeModelsLoading = false;
     await loadGuides();
-    if (NV.stale(token)) return;
+    if (NV.stale(token)) return false;
     refreshGuideRemaining('provider');
     if (selected === 'opencode') {
       renderOpenCodePanel();
       refreshOpenCodeGuideCard();
     }
     syncGuidePolling();
+    return true;
   }
 
   async function openCodePost(body) {
     if (opencodeBusy || NV.stale(token)) return null;
     opencodeBusy = true;
-    opencodeBusyAction = String((body && body.action) || '');
+    var action = String((body && body.action) || '');
+    opencodeBusyAction = action;
     var keyWrite = !!body
       && (body.action === 'add_key' || body.action === 'select_key');
+    var checkAction = action === 'check_key';
+    var checkController = null;
+    var checkTimeout = null;
+    var checkTimedOut = false;
+    if (checkAction && typeof AbortController === 'function') {
+      checkController = new AbortController();
+      checkTimeout = setTimeout(function () {
+        checkTimedOut = true;
+        checkController.abort();
+      }, NV_OPENCODE_KEY_CHECK_TIMEOUT_MS);
+    }
     /* GH-419: Schon der Schreib-POST synchronisiert den Schlüssel und
        frischt die Modellliste auf. Die Ladezeile begleitet deshalb den
        gesamten Speichern-Nachladen-Zyklus und nicht erst das anschließende
@@ -3102,12 +3208,20 @@ NV.views.setup = function setup(context, token) {
        vorhandene Auslöser bleibt dabei stehen und wird deaktiviert. */
     if (selected === 'opencode') renderOpenCodePanel();
     try {
-      var answer = await api('/api/setup/opencode', body);
+      var answer = await api('/api/setup/opencode', body,
+        checkController ? {signal: checkController.signal} : null);
       if (NV.stale(token)) return null;
       if (!answer || answer.ok === false) {
         if (keyWrite) opencodeModelsLoading = false;
+        if (checkAction) {
+          opencodeModelsLoading = false;
+          setKeyCheckFailure(openCodeErrorMessage(answer));
+          if (selected === 'opencode') renderOpenCodePanel();
+          NV.notify(keyCheckError, {kind: 'error'});
+          return null;
+        }
         opencodeFeedback = {kind: 'error',
-          action: (body && body.action) || 'install',
+          action: action || 'install',
           message: openCodeErrorMessage(answer),
           /* Die Originalausgabe des Installers bleibt auch im Fehlerfall
              sichtbar; sie kommt als eigenes Feld der Fehlerantwort. */
@@ -3125,17 +3239,26 @@ NV.views.setup = function setup(context, token) {
       }
       if (body && (body.action === 'add_key' || body.action === 'select_key')) {
         keyCheckAttempted = '';
+        keyCheckError = '';
       }
       /* GH-336: Fortschritt und Schrittstatus im Hintergrund nachziehen; die
          Erfolgsmeldung des Aufrufers wartet nicht auf diese Anfrage. Der
          Zustand selbst wird nur bei ``refresh`` (schlanke Antwort) geholt. */
       syncOnce();
-      var action = String((body && body.action) || '');
       if (guideRefreshActions[action]) refreshGuidesAfterOpenCodeChange();
       return answer;
     } catch (error) {
       if (keyWrite) opencodeModelsLoading = false;
       if (NV.stale(token) || (error && error.status === 403)) return null;
+      if (checkAction) {
+        opencodeModelsLoading = false;
+        setKeyCheckFailure(checkTimedOut
+          ? tr('Die Prüfung des Schlüssels hat zu lange gedauert. Bitte versuche es erneut.')
+          : tr('Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.'));
+        if (selected === 'opencode') renderOpenCodePanel();
+        NV.notify(keyCheckError, {kind: 'error'});
+        return null;
+      }
       opencodeFeedback = {kind: 'error',
         message: tr('Die Aktion ist fehlgeschlagen: {{message}}',
           {message: String(error && error.message || error)})};
@@ -3143,6 +3266,10 @@ NV.views.setup = function setup(context, token) {
       NV.notify(opencodeFeedback.message, {kind: 'error'});
       return null;
     } finally {
+      if (checkTimeout !== null) {
+        clearTimeout(checkTimeout);
+        checkTimeout = null;
+      }
       opencodeBusy = false;
       opencodeBusyAction = '';
       if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
@@ -3181,6 +3308,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   async function addOpenCodeKey(input) {
+    keyCheckError = '';
     if (!opencode || !opencode.vault || !opencode.vault.available) {
       NV.notify(tr('Kein Tresorschlüssel verfügbar.'), {kind: 'warning'});
       return;
@@ -3227,6 +3355,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   async function chooseOpenCodeKey(name) {
+    keyCheckError = '';
     var answer = await openCodePost({action: 'select_key', name: name});
     if (!answer) return;
     markProviderGuideDone();
@@ -5462,6 +5591,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode {{version}} ist bereit.': 'OpenCode {{version}} is ready.',
       'OpenCode ist bereit.': 'OpenCode is ready.',
       'OpenCode ist installiert; die Version ist unbekannt.': 'OpenCode is installed; the version is unknown.',
+      'OpenCode ist installiert, aber noch kein Modellanbieter verbunden.': 'OpenCode is installed, but no model provider is connected yet.',
       'OpenCode ist nicht installiert.': 'OpenCode is not installed.',
       'OpenCode konnte nicht geprüft werden: {{message}}': 'OpenCode could not be checked: {{message}}',
       'Alle benötigten Werkzeuge sind vorhanden.': 'All required tools are available.',
@@ -5483,6 +5613,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Dieser Schritt wartet auf eine externe Aktion.': 'This step waits for an external action.',
       'Prüfung fehlgeschlagen: {{message}}': 'Check failed: {{message}}',
       'Installiere die fehlenden Werkzeuge und prüfe erneut.': 'Install the missing tools and check again.',
+      'Verbinde im OpenCode-Schritt einen Anbieter oder wähle ein nutzbares Free-Modell.': 'Connect a provider or choose a usable free model in the OpenCode step.',
       'Installiere OpenCode und prüfe diesen Schritt erneut.': 'Install OpenCode and check this step again.',
       'OpenCode konnte nicht geprüft werden.': 'OpenCode could not be checked.',
       'Installiere bubblewrap, damit Agenten in der Sandbox laufen.': 'Install bubblewrap so agents can run in the sandbox.',
@@ -5879,6 +6010,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Wird geprüft …': 'Checking …',
       'Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'The provider rejected the API key. Check the key and try again.',
       'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).': 'The API key has not been checked yet (not checked).',
+      'Prüfung läuft – das kann bis zu einer Minute dauern.': 'The check is running – this may take up to a minute.',
+      'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft). Grund: {{reason}}': 'The API key has not been checked yet (not checked). Reason: {{reason}}',
+      'Synchronisierung mit OpenCode fehlgeschlagen.': 'Synchronization with OpenCode failed.',
+      'Kein passendes Modell für die Prüfung gefunden.': 'No suitable model found for the check.',
+      'Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.': 'The key check failed. Please try again.',
+      'Die Prüfung des Schlüssels hat zu lange gedauert. Bitte versuche es erneut.': 'The key check took too long. Please try again.',
+      'Der Prüfstatus konnte nicht geladen werden. Bitte versuche es erneut.': 'The check result could not be loaded. Please try again.',
       'Der Schlüssel wird geprüft …': 'Checking the key …',
       'Der Schlüssel wurde geprüft und ist gültig.': 'The key was checked and is valid.',
       'Der Schlüssel wurde abgelehnt.': 'The key was rejected.',
@@ -5919,6 +6057,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode {{version}} ist bereit.': 'OpenCode {{version}} ist bereit.',
       'OpenCode ist bereit.': 'OpenCode ist bereit.',
       'OpenCode ist installiert; die Version ist unbekannt.': 'OpenCode ist installiert; die Version ist unbekannt.',
+      'OpenCode ist installiert, aber noch kein Modellanbieter verbunden.': 'OpenCode ist installiert, aber noch kein Modellanbieter verbunden.',
       'OpenCode ist nicht installiert.': 'OpenCode ist nicht installiert.',
       'OpenCode konnte nicht geprüft werden: {{message}}': 'OpenCode konnte nicht geprüft werden: {{message}}',
       'Alle benötigten Werkzeuge sind vorhanden.': 'Alle benötigten Werkzeuge sind vorhanden.',
@@ -5940,6 +6079,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Dieser Schritt wartet auf eine externe Aktion.': 'Dieser Schritt wartet auf eine externe Aktion.',
       'Prüfung fehlgeschlagen: {{message}}': 'Prüfung fehlgeschlagen: {{message}}',
       'Installiere die fehlenden Werkzeuge und prüfe erneut.': 'Installiere die fehlenden Werkzeuge und prüfe erneut.',
+      'Verbinde im OpenCode-Schritt einen Anbieter oder wähle ein nutzbares Free-Modell.': 'Verbinde im OpenCode-Schritt einen Anbieter oder wähle ein nutzbares Free-Modell.',
       'Installiere OpenCode und prüfe diesen Schritt erneut.': 'Installiere OpenCode und prüfe diesen Schritt erneut.',
       'OpenCode konnte nicht geprüft werden.': 'OpenCode konnte nicht geprüft werden.',
       'Installiere bubblewrap, damit Agenten in der Sandbox laufen.': 'Installiere bubblewrap, damit Agenten in der Sandbox laufen.',
@@ -6336,6 +6476,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Wird geprüft …': 'Wird geprüft …',
       'Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.',
       'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).': 'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).',
+      'Prüfung läuft – das kann bis zu einer Minute dauern.': 'Prüfung läuft – das kann bis zu einer Minute dauern.',
+      'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft). Grund: {{reason}}': 'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft). Grund: {{reason}}',
+      'Synchronisierung mit OpenCode fehlgeschlagen.': 'Synchronisierung mit OpenCode fehlgeschlagen.',
+      'Kein passendes Modell für die Prüfung gefunden.': 'Kein passendes Modell für die Prüfung gefunden.',
+      'Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.': 'Die Prüfung des Schlüssels ist fehlgeschlagen. Bitte versuche es erneut.',
+      'Die Prüfung des Schlüssels hat zu lange gedauert. Bitte versuche es erneut.': 'Die Prüfung des Schlüssels hat zu lange gedauert. Bitte versuche es erneut.',
+      'Der Prüfstatus konnte nicht geladen werden. Bitte versuche es erneut.': 'Der Prüfstatus konnte nicht geladen werden. Bitte versuche es erneut.',
       'Der Schlüssel wird geprüft …': 'Der Schlüssel wird geprüft …',
       'Der Schlüssel wurde geprüft und ist gültig.': 'Der Schlüssel wurde geprüft und ist gültig.',
       'Der Schlüssel wurde abgelehnt.': 'Der Schlüssel wurde abgelehnt.',

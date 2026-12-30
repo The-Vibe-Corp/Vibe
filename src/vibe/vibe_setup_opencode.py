@@ -35,6 +35,8 @@ import json
 import os
 import re
 import shutil
+import threading
+import time
 from pathlib import Path
 
 from vibe import (
@@ -78,6 +80,13 @@ INSTALL_PATH_RE = re.compile(r"(?i)npm error\s+path\s+(\S+)")
 INSTALL_ANY_PATH_RE = re.compile(r"(/usr/local\S*)")
 
 PROBE_STATUSES = ("ready", "missing", "timeout", "error", "unknown", "assumed")
+
+# GH-492: Kurzer Cache der leichten Zugangsprüfung je Zustandsordner. Interne
+# Aktionen verwerfen ihn sofort; externe Änderungen (Anmeldung, Schlüssel)
+# werden spätestens nach dieser TTL sichtbar.
+ACCESS_CACHE_TTL = 2.0
+_ACCESS_CACHE = {}
+_ACCESS_CACHE_LOCK = threading.Lock()
 
 # Dokumentierte Standardagenten, die die Modellwahl anlegt, wenn noch keine
 # coder-/reviewer-/tester-Datei existiert. Beschreibung und Prompt bleiben
@@ -1542,6 +1551,72 @@ def state(paths=None, deps=None):
     }
 
 
+def forget_access_cache():
+    """Verwirft den zwischengespeicherten Zugangsstatus (GH-492)."""
+    with _ACCESS_CACHE_LOCK:
+        _ACCESS_CACHE.clear()
+
+
+def _compute_access_connected(resolved, resolved_deps):
+    """Leichte Zugangsprüfung ohne vollen Zustand; Fehler ergeben ``False``."""
+    harness = _harness_view(resolved_deps)
+    if harness["error"]:
+        return False
+    auth = _read_auth(resolved_deps)
+    vault = _vault_view(resolved_deps)
+    key_check = _read_key_check(resolved)
+    connected, matching_check = _gated_connected_providers(auth, vault, key_check)
+    if not (vault.get("selected") and vault.get("available")):
+        matching_check = None
+    if connected:
+        return True
+    # GH-490: Keylose Free-Modelle zählen nur bei nutzbarer CLI; ein
+    # Cache-Treffer in Zustand A/B/X öffnet keinen Zugang ohne Installation.
+    probe = _probe_view(resolved_deps, resolved)
+    cli_usable = (
+        not harness["error"]
+        and probe["status"] in ("ready", "assumed")
+        and bool(probe["version"])
+    )
+    if not cli_usable:
+        return False
+    models_state = _read_models_state(resolved_deps)
+    keyless = _keyless_free_models(
+        models_state, _blocked_keyless_provider(vault, matching_check)
+    )
+    return bool(keyless)
+
+
+def access_connected(paths=None, deps=None):
+    """Prüft leichtgewichtig, ob OpenCode einen nutzbaren Zugang hat (GH-492).
+
+    Ein verbundener Anbieter (nach dem GH-373-Gate) genügt ohne Lesen des
+    Modellstands; sonst zählt ein keyless Free-Modell nur bei nutzbarer CLI.
+    Produktionsaufrufe ohne ``deps`` werden je Zustandsordner für
+    ``ACCESS_CACHE_TTL`` Sekunden zwischengespeichert; injizierte
+    Abhängigkeiten umgehen den Cache. Fehler ergeben ``False`` und werden
+    nicht gespeichert.
+    """
+    resolved = paths or vibe_paths.current()
+    cache_key = str(resolved.state)
+    use_cache = deps is None
+    if use_cache:
+        now = time.monotonic()
+        with _ACCESS_CACHE_LOCK:
+            cached = _ACCESS_CACHE.get(cache_key)
+            if cached is not None and cached[0] > now:
+                return cached[1]
+    try:
+        resolved_deps = _resolve_deps(resolved, deps)
+        result = bool(_compute_access_connected(resolved, resolved_deps))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return False
+    if use_cache:
+        with _ACCESS_CACHE_LOCK:
+            _ACCESS_CACHE[cache_key] = (time.monotonic() + ACCESS_CACHE_TTL, result)
+    return result
+
+
 # ---------- POST-Aktionen ----------
 def _success(name, paths, resolved_deps, message, extra=None):
     """Baut die Erfolgsantwort mit frischem GET-Zustand."""
@@ -2162,4 +2237,9 @@ def action(name, body, paths=None, deps=None):
     handler = _ACTIONS.get(name)
     if handler is None:
         raise SetupOpenCodeError(400, "unknown_action", "Unbekannte Aktion: " + _short(name, 80))
-    return handler(resolved, resolved_deps, body)
+    try:
+        return handler(resolved, resolved_deps, body)
+    finally:
+        # GH-492: Jede Schreibaktion (Schlüssel, Prüfung, Installation,
+        # Modellwahl) wirkt sofort auf die leichte Zugangsprüfung.
+        forget_access_cache()

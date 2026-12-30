@@ -30,6 +30,27 @@
    "grund": "GH-499 (deutsche Oberflaeche, Shell-Grenze ohne .bashrc-Fehler, Doku-Abgleich OpenCode-Installation): bin/web/nova-core-shell.js uebersetzt im de-Block Theme zu Darstellung und Theme wechseln zu Darstellung wechseln (en unveraendert Theme/Toggle theme) und bin/web/nova-output.js uebersetzt im de-Block Run zu Lauf (en unveraendert Run); die Call-Sites tr('Theme'), setChromeLabel(themeToggle, 'Theme wechseln') und tr('Run') bleiben. Die Shell-Grenze sourct ~/.bashrc nur noch bei vorhandener Datei mit dem Praefix if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; in src/vibe/vibe_cli.py (verify_argv, Emulator, opencode-Server, Dashboard-Sitzung), src/vibe/vibe_cli_run.py, src/vibe/vibe_guide.py und src/vibe/vibe_results.py; die tolerante Stelle in doctor_fresh bleibt unveraendert, sodass ein frisches Home ohne .bashrc keine No such file or directory-Zeile im Pruefprotokoll mehr erzeugt. Doku (OPENCODE, INSTALLATION, handbuch, README, compatibility, ui-shell, verification) beschreibt, dass Install now passend zu den Schreibrechten global oder direkt mit --prefix ~/.local installiert, der separate lokale Knopf bleibt, Vibe den Launcher in ~/.local/bin erkennt (PATH-Prepend, binary_path, doctor) und echte Fehler weiter Ursache und Originalmeldung zeigen; Handbuch und ui-shell nennen die neuen deutschen Labels (Darstellung, Lauf), known-issues haelt den vorbestehenden full-Befund test_lifecycle fest; Manifestgroessen und SHA-256 der geaenderten Programmdateien wurden erneuert."
   },
   {
+   "arbeitspaket": "GH-492",
+   "dateien": [
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "bin/web/nova-setup.js",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_i18n.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/browser/test_setup_ui.py",
+    "docs/features/GH-492.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-492-review-1.md"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-492 (OpenCode-Setup-Schritt erst mit verbundenem Zugang erledigt): src/vibe/vibe_setup.py bindet in _opencode_probe den Zugang ueber die leichte Pruefung vibe_setup_opencode.access_connected(paths) ein. Bei Installation ohne nutzbaren Zugang liefert der Probe den Zustand open mit Code opencode_access_missing und, sofern die Version bekannt ist, params.version; unbekannte Version ohne Zugang meldet denselben Code ohne Version. Mit verbundenem Zugang bleiben opencode_ready bzw. opencode_unknown_version unveraendert, fehlende Installation bleibt waiting/opencode_missing. _detected_version meldet und speichert die erkannte Version auch waehrend der Schritt offen ist, ohne den Schritt als done zu speichern. src/vibe/vibe_setup_opencode.py ergaenzt access_connected(paths, deps): verbundener Anbieter nach dem GH-373-Gate zaehlt ohne Lesen des Modellstands, sonst nur ein nutzbares keyloses Free-Modell bei nutzbarer CLI (Probe ready/assumed mit Version, kein Harness-Fehler); Fehler ergeben False. Produktionsaufrufe werden je Zustandsordner fuer ACCESS_CACHE_TTL (2 s) zwischengespeichert, injizierte deps umgehen den Cache, und jede POST-Aktion sowie forget_access_cache() verwerfen den Stand sofort. bin/web/nova-setup.js ergaenzt opencode_access_missing in NV_SETUP_CODE_MESSAGES und NV_SETUP_CODE_HINTS sowie die deutschen Quelltexte und englischen Uebersetzungen im VIBE_I18N.extend-Block; Meldung und Hinweis nennen fehlenden Anbieter/Zugang in DE/EN. Tests decken Zugangspruefung inkl. Gate, Cache/Invalidierung, Setup-Probe samt Fortschritt/Navigation und Abschluss-Fehlstellenliste sowie den Browserzustand nach Installation ohne verbundenen Provider ab. Living-Docs und Handbuch aktualisiert; Manifestgroessen und SHA-256 der geaenderten Programmdateien wurden erneuert."
+  },
+  {
    "arbeitspaket": "GH-493",
    "dateien": [
     "src/vibe/vibe_services.py",
@@ -4645,6 +4666,21 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-471 (Proxy-Umgebung sicher in die Assistant-Sandbox durchreichen): src/vibe/vibe_assistant.py erweitert ENV_PASSTHROUGH um die Standard-Proxyvariablen HTTP_PROXY, HTTPS_PROXY, ALL_PROXY und NO_PROXY samt Kleinschreibung; sandbox_env trimmt Werte und uebernimmt nur gesetzte, nichtleere Variablen, waehrend Provider-Schluessel, OPENCODE_PASSWORD, SSH_AUTH_SOCK und uebrige Hostwerte ausgeschlossen bleiben; bwrap_argv gibt die Allowlist unveraendert per --setenv weiter und die Docstrings beschreiben die Grenze. src/vibe/vibe_audit.py maskiert Proxy-Schluessel als *** und ersetzt URL-Zugangsdaten (schema://user:pass@host) in freien Zeichenketten wie args und reason durch ***, ohne bestehende Redaktion zu aendern. Tests decken Proxy-Allowlist, Secret-Ausschluss, Audit-Redaktion und den Chat-Auftrag ueber einen Loopback-Proxy ab; lebende Doku security-sandbox.md und support-chat.md, GH-471-Datensatz und Feature-Index aktualisiert sowie Groesse und SHA-256 der geaenderten Programmdateien erneuert."
+  },
+  {
+   "arbeitspaket": "GH-496",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-base.js",
+    "tests/browser/test_setup_ui.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-496.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-496-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-496 (Schluesselpruefung zeigt widerspruechliche Warnungen waehrend der Pruefung): Waehrend eines pending-Schluesselpruefstatus zeigt der OpenCode-Einrichtungsschritt einen eigenen Pruefhinweis (Pruefung laeuft - das kann bis zu einer Minute dauern / The check is running ...) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus; Zugang zeigt Wird geprueft ... Der check_key-POST hat eine 90-Sekunden-Obergrenze per AbortController, und POST-, Netz- oder Refresh-Fehler zeigen eine Fehlermeldung mit Erneut-pruefen-Knopf statt eines dauerhaften Pruefzustands; unchecked erscheint als role=alert mit nicht geprueft und lokalisiertem Grund. nova-core-base.js reicht dafuer ein AbortSignal an api() durch, nova-setup.js enthaelt die deutschen und englischen Texte; Browser-Tests decken laufende, erfolgreiche, abgelehnte, ungepruefte und per POST-Fehler abgebrochene Pruefungen mit verzoegerter OpenCode-Attrappe ab. Groesse und SHA-256 der geaenderten Programmdateien erneuert."
   }
  ],
  "files": [
@@ -4724,9 +4760,9 @@
    "sha256": "708fa9f94e7cc638cdecaac1521324c9e9a25180e5b5599412022f87c7e5f434"
   },
   {
-   "bytes": 28504,
+   "bytes": 28564,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "9befaf78d1e28a425f3a0d8816a25a5d5e693e3fee64fc4155d833255312ae50"
+   "sha256": "3f02c7828e3bcd360a26cdd43f7bccd5be64e1cf7889e2c692012624415fcae3"
   },
   {
    "bytes": 47562,
@@ -4829,9 +4865,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 318652,
+   "bytes": 326724,
    "path": "bin/web/nova-setup.js",
-   "sha256": "affbdb39b794b999d212dff8c18b16403eb82bf66adc8b05143f12a9cbf832f7"
+   "sha256": "529c2570aef7fe1757b2df091e2ae304ac26dcd62b92ef56ba4d177dc1a6169c"
   },
   {
    "bytes": 48193,
@@ -5144,14 +5180,14 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 34258,
+   "bytes": 35425,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "de047acc0e071c0de72f95e564a57f26de33c0eec16970a470ebb1498b2fd4b6"
+   "sha256": "b360795632c1966e7b72462f3148b22d0059002f99b1fa0f708ac14b581d377d"
   },
   {
-   "bytes": 79813,
+   "bytes": 82840,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "0e4cf6dfe5c2c75bec4b61c6858c4bd110966b772c5b3ea8e41f9e35c23211b5"
+   "sha256": "d756053201a68cd17744e3238870e0f2df3ba04e61fe05a24214f5f9cd8120bc"
   },
   {
    "bytes": 6715,

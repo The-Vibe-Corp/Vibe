@@ -43,6 +43,7 @@ async function api(path, body, extra) {
     ? {method: 'POST', headers: {'X-Token': T, 'Content-Type': 'application/json'}, body: JSON.stringify(body)}
     : {headers: {'X-Token': T}};
   if (extra && extra.keepalive) options.keepalive = true;
+  if (extra && extra.signal) options.signal = extra.signal;
   var response = await fetch(path, options);
   var data = await response.json().catch(function () { return {}; });
   if (!response.ok && !body) {

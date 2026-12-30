@@ -70,6 +70,22 @@ without a static sidebar.
   den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.* (`GH-408`).
   Keyless OpenCode free models count as usable and are offered here like models
   of a connected provider (`GH-490`).
+- The OpenCode step is `done` only when OpenCode is installed **and** usable
+  access is connected. Installation alone (a ready or unknown-version harness
+  probe while the lightweight access check reports no connected provider and
+  no usable keyless free model, e.g. OpenCode state D) keeps the step `open`
+  with code `opencode_access_missing` and the detected version in `params`;
+  `opencode_version` is still reported and stored while the access is missing
+  (`GH-492`). `vibe_setup_opencode.access_connected()` mirrors the state's
+  access semantics: a connected provider after the `GH-373` gate suffices
+  without reading the model list; otherwise only a usable keyless free model
+  with a usable CLI counts. Production calls cache the result per state
+  directory for `ACCESS_CACHE_TTL` (2 seconds) so setup polling stays cheap;
+  POST actions in the OpenCode step invalidate it immediately, and external
+  changes (for example `opencode auth login`) appear after the TTL. While
+  access is missing the Finish step lists both the OpenCode step (with the
+  missing-provider message in German or English) and the Vibe-agent step, and
+  the progress counter counts neither as done (`GH-492`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
@@ -173,9 +189,24 @@ without a static sidebar.
   is derived from `opencode auth list`, so without a matching record (no
   record yet or a record for another key) the auth-list report decides. A
   `rejected` key shows a warning in the setup panel and blocks
-  the provider guide card (`provider_key_rejected`); an `unchecked` or
-  `pending` key shows *Nicht geprüft* / *Wird geprüft …* and leaves the guide
-  card open (`provider_key_unchecked`) (`GH-373`).
+  the provider guide card (`provider_key_rejected`); a pending or `unchecked`
+  key leaves the guide card open (`provider_key_unchecked`) (`GH-373`).
+  While the loaded check record is pending (`access.check.result =
+  pending`) and no local check error is shown, the step shows a dedicated checking notice
+  (`data-nv-opencode-key-check="pending"`, "Prüfung läuft – das kann bis zu
+  einer Minute dauern." / "The check is running – this may take up to a
+  minute.") instead of the state-D banner and the model status item; the
+  access item reads *Wird geprüft …* / *Checking …* and the generic busy and
+  models-loading lines stay hidden, so no contradictory "not connected" or
+  "no model selected" warning appears (`GH-496`). An `unchecked` result is a
+  visible `role="alert"` with *nicht geprüft* / *not checked* and the
+  localized reason (for example *Zeitüberschreitung.* / *Timeout.*)
+  (`GH-496`). If the `check_key` POST fails, aborts, exceeds its 90-second
+  client timeout, or the terminal result cannot be loaded, the step shows an
+  error alert and a *Erneut prüfen* / *Check again* button
+  (`data-nv-opencode-key-check-retry`) whose retry posts `check_key` with
+  `consent: true` again, instead of leaving a permanent checking state
+  (`GH-496`).
 - The OpenCode model section explains (`data-nv-opencode-model-help`) that a
   model chosen here becomes the standard model for the coder and reviewer role
   agents and the default team, and that the Vibe agent step asks for its own
@@ -247,7 +278,8 @@ without a static sidebar.
   and a *Schritt öffnen* button that jumps directly to that step (`GH-408`).
   Step name and message are separated by `: ` in both languages, for example
   `Vibe-Agent: Noch kein Vibe-Agent eingerichtet.` / `Vibe agent: No vibe agent
-  is set up yet.` (`GH-462`).
+  is set up yet.` (`GH-462`). An installed OpenCode without connected access
+  is listed as well with code `opencode_access_missing` (`GH-492`).
   Four option buttons start
   guided, DOM-only tutorials on the target routes: *First project* (`#/home`),
   *First work package* (the project's work view, available only when a

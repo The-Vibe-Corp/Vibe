@@ -1287,6 +1287,212 @@ class KeylessFreeModelTest(OpencodeFixture):
         )
 
 
+class AccessConnectedTest(OpencodeFixture):
+    """Leichte Zugangsprüfung ``access_connected`` (GH-492-Follow-up).
+
+    Vertrag: Ein verbundener Anbieter (nach dem bestehenden Gate) liefert
+    ``True``, ohne den Modellstand zu lesen; ein vom Gate gesperrter
+    Anbieter zählt nicht und sperrt auch seine keyless Free-Modelle. Ohne
+    Anbieter zählt ein keyless nutzbares Free-Modell nur bei nutzbarer CLI
+    (kein Harness-Fehler, Probe ``ready``/``assumed`` mit lesbarer
+    Version); bezahlte und fremde Free-Modelle zählen nicht.
+    Produktionsaufrufe ohne injizierte Abhängigkeiten werden kurz je
+    Zustandsordner zwischengespeichert; injizierte Aufrufe umgehen den
+    Cache.
+    """
+
+    def setUp(self):
+        super().setUp()
+        forget = getattr(
+            vibe_setup_opencode, "forget_access_cache", lambda: None)
+        forget()
+        self.addCleanup(forget)
+
+    def _access_connected(self, **overrides):
+        return vibe_setup_opencode.access_connected(
+            paths=self.paths, deps=_deps(**overrides))
+
+    def test_connected_auth_provider_is_true_without_reading_models(self):
+        """Vorbedingung: ``auth list`` meldet einen Anbieter.
+
+        Erwartung: ``True`` über den Fast-Path, ohne ``models_state`` zu
+        lesen. Fehlerfall: Der leichte Probe liest erst den vollen
+        Modellstand (der teure Pfad, den GH-492 vermeiden will).
+        """
+        auth = Recorder(AuthResult(["opencode"]))
+        models = Recorder(_models_state(
+            [KEYLESS_FREE_MODEL], {KEYLESS_FREE_MODEL: _detail(preis="frei")}))
+
+        result = self._access_connected(auth_list=auth, models_state=models)
+
+        self.assertTrue(result)
+        self.assertTrue(auth.calls)
+        self.assertEqual([], models.calls)
+
+    def test_rejected_key_check_blocks_auth_and_keyless_access(self):
+        """Vorbedingung: ``auth list`` meldet ``opencode``, der gewählte
+        Tresoreintrag trägt aber einen passenden ``rejected``-Datensatz;
+        die Live-Liste enthält das keyless freie OpenCode-Modell.
+
+        Erwartung: ``False`` – das GH-373-Gate trennt den Anbieter vom
+        Zugang und sperrt zugleich seine keyless Free-Modelle, wie in
+        ``_access_view``. Fehlerfall: Die leichte Prüfung zählt den
+        gemeldeten Anbieter (oder fällt aufs keyless Modell zurück),
+        obwohl der volle Zustand D meldet.
+        """
+        self.select_real_entry()
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "masked": "sk-***"}
+        record = _check_record("rejected", reason="auth_error")
+        _write_check_file(self.paths, record)
+        models = Recorder(_models_state(
+            [KEYLESS_FREE_MODEL], {KEYLESS_FREE_MODEL: _detail(preis="frei")}))
+        overrides = {
+            "auth_list": Recorder(AuthResult(["opencode"])),
+            "models_state": models,
+            "vault_entries": lambda *a, **k: [dict(entry)],
+            "vault_selected": lambda *a, **k: dict(entry),
+        }
+        for dep_name in KEY_CHECK_DEPS:
+            overrides[dep_name] = lambda *a, _r=record, **k: dict(_r)
+
+        result = self._access_connected(**overrides)
+
+        self.assertFalse(result)
+
+    def test_no_auth_with_keyless_free_model_and_usable_cli_is_true(self):
+        """Vorbedingung: keine Anmeldung, nutzbare CLI (Probe ``ready``
+        oder ``assumed``, je mit lesbarer Version), Live-Liste mit keyless
+        freiem OpenCode-Modell.
+
+        Erwartung je Fall: ``True`` und der Modellstand wurde gelesen –
+        nur er kann das keyless Modell belegen.
+        """
+        probes = (
+            ("ready", lambda *a, **k: _probe(status="ready")),
+            ("assumed", lambda *a, **k: _probe(status="assumed", assumed=True)),
+        )
+        for label, probe in probes:
+            with self.subTest(label=label):
+                models = Recorder(_models_state(
+                    [KEYLESS_FREE_MODEL],
+                    {KEYLESS_FREE_MODEL: _detail(preis="frei")}))
+
+                result = self._access_connected(
+                    auth_list=lambda *a, **k: AuthResult([]),
+                    models_state=models, probe=probe)
+
+                self.assertTrue(result, label)
+                self.assertTrue(models.calls, label)
+
+    def test_no_auth_without_a_keyless_free_model_is_false(self):
+        """Vorbedingung: keine Anmeldung, nutzbare CLI, aber nur ein
+        bezahltes OpenCode-Modell und ein fremdes Free-Modell.
+
+        Erwartung: ``False`` – weder bezahlt noch fremd zählt keyless,
+        wie in der bestehenden ``_access_view``-Semantik.
+        """
+        info = {
+            PAID_MODEL: _detail(preis="bezahlt"),
+            FOREIGN_FREE_MODEL: _detail(anbieter="openai", preis="frei"),
+        }
+        models = Recorder(_models_state([PAID_MODEL, FOREIGN_FREE_MODEL], info))
+
+        result = self._access_connected(
+            auth_list=lambda *a, **k: AuthResult([]), models_state=models)
+
+        self.assertFalse(result)
+        self.assertTrue(models.calls)
+
+    def test_no_auth_with_keyless_free_model_but_unusable_cli_is_false(self):
+        """Vorbedingung: keine Anmeldung, keyless Free-Modell in der
+        Live-Liste, aber die CLI ist nicht nutzbar (Probe ``unknown``
+        oder ``ready`` ohne Version, oder unlesbare Harness-Auswahl).
+
+        Erwartung je Fall: ``False`` und kein Lesen des Modellstands –
+        ein Cache-Treffer öffnet ohne nutzbare CLI keinen Zugang.
+        Fehlerfall: Das keylose Modell verbindet trotz fehlender CLI.
+        """
+        def broken(*args, **kwargs):
+            raise vibe_harness.HarnessError("harness.json ist unlesbar")
+
+        scenarios = (
+            ("probe unknown without version",
+             {"probe": lambda *a, **k: _probe(status="unknown", version="")}),
+            ("probe ready without version",
+             {"probe": lambda *a, **k: _probe(status="ready", version="")}),
+            ("harness selection error",
+             {"harness_selection": broken}),
+        )
+        for label, overrides in scenarios:
+            with self.subTest(label=label):
+                models = Recorder(_models_state(
+                    [KEYLESS_FREE_MODEL],
+                    {KEYLESS_FREE_MODEL: _detail(preis="frei")}))
+                result = self._access_connected(
+                    auth_list=lambda *a, **k: AuthResult([]),
+                    models_state=models, **overrides)
+
+                self.assertFalse(result, label)
+                self.assertEqual([], models.calls, label)
+
+    def test_production_calls_are_cached_until_the_cache_is_forgotten(self):
+        """Vorbedingung: Produktionsaufruf (``deps`` fehlt), dessen
+        Abhängigkeiten über das gepatchte ``_resolve_deps`` auf
+        hermetische Attrappen zeigen – kein echter opencode-Lauf.
+
+        Erwartung: Zwei sofortige Aufrufe für denselben Zustandsordner
+        lesen die Anmeldeliste nur einmal (Cache-Treffer); ein anderer
+        Zustandsordner hat einen eigenen Eintrag und liest erneut; nach
+        ``forget_access_cache()`` wird auch der erste Ordner erneut
+        gelesen. Die Cache-TTL ist positiv (ihr genauer Wert ist kein
+        Vertragsdetail).
+        """
+        auth = Recorder(AuthResult(["opencode"]))
+        models = Recorder(_models_state())
+        ephemeral = _deps(auth_list=auth, models_state=models)
+        other_paths = _paths(self.root / "other")
+
+        with mock.patch.object(
+                vibe_setup_opencode, "_resolve_deps", return_value=ephemeral):
+            first = vibe_setup_opencode.access_connected(paths=self.paths)
+            second = vibe_setup_opencode.access_connected(paths=self.paths)
+            self.assertEqual(1, len(auth.calls))
+
+            other = vibe_setup_opencode.access_connected(paths=other_paths)
+            self.assertEqual(2, len(auth.calls))
+
+            vibe_setup_opencode.forget_access_cache()
+            third = vibe_setup_opencode.access_connected(paths=self.paths)
+
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertTrue(other)
+        self.assertTrue(third)
+        self.assertEqual([], models.calls)
+        self.assertEqual(3, len(auth.calls))
+        self.assertGreater(vibe_setup_opencode.ACCESS_CACHE_TTL, 0)
+
+    def test_injected_deps_bypass_the_cache(self):
+        """Vorbedingung: Aufrufe mit injizierten Abhängigkeiten.
+
+        Erwartung: Jeder Aufruf liest die Anmeldeliste selbst; der
+        Produktions-Cache gilt nur ohne injizierte Abhängigkeiten, damit
+        hermetische Aufrufe deterministisch bleiben.
+        """
+        auth = Recorder(AuthResult(["opencode"]))
+        deps = _deps(auth_list=auth, models_state=Recorder(_models_state()))
+
+        first = vibe_setup_opencode.access_connected(
+            paths=self.paths, deps=deps)
+        second = vibe_setup_opencode.access_connected(
+            paths=self.paths, deps=deps)
+
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertEqual(2, len(auth.calls))
+
+
 class ActionTest(OpencodeFixture):
     """Aktionen: Zustimmung, Validierung, Schlüssel und Modellwahl."""
 
