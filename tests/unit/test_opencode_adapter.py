@@ -611,35 +611,26 @@ class VibeIntegrationTest(VibeCliTestCase):
     def test_doctor_reports_installed_opencode_with_its_version(self):
         write_fake_opencode(self.fakebin, version="opencode v2.1.4")
 
-        checks = dict((label, ok) for label, ok, _hint in self.cli.doctor_checks())
+        entries = self.cli.doctor_entries()
+        version = next(e for e in entries if e["key"] == "opencode_version")
 
-        matching = [
-            label for label in checks if label.startswith("opencode") and "2.1.4" in label
-        ]
-        self.assertEqual(len(matching), 1, list(checks))
-        self.assertTrue(checks[matching[0]], checks)
+        # English by default; the version row stays diagnostic only.
+        self.assertTrue(version["ok"], version)
+        self.assertIn("opencode version", version["label"].lower(), version)
+        self.assertIn("2.1.4", version["label"], version)
 
     def test_doctor_reports_installed_opencode_without_a_known_version_as_ok(self):
         write_fake_opencode(
             self.fakebin, version="opencode ohne erkennbare Versionsnummer"
         )
 
-        entries = [
-            (label, ok, hint)
-            for label, ok, hint in self.cli.doctor_checks()
-            if label.startswith("opencode")
-        ]
+        entries = self.cli.doctor_entries()
+        version = next(e for e in entries if e["key"] == "opencode_version")
 
-        installed = [
-            (label, ok, hint)
-            for label, ok, hint in entries
-            if label == "opencode installiert"
-        ]
-        self.assertEqual(len(installed), 1, entries)
-        _label, ok, hint = installed[0]
-        self.assertTrue(ok, entries)
-        self.assertNotIn("nicht geprüft", hint)
-        self.assertNotIn("nicht geprüft", _label)
+        self.assertEqual("opencode installed", version["label"], version)
+        self.assertTrue(version["ok"], version)
+        self.assertNotIn("nicht geprüft", version["hint"])
+        self.assertNotIn("nicht geprüft", version["label"])
 
     def test_doctor_reports_missing_opencode_as_failure(self):
         # Hermetisch: Die Prefix-Abfrage in der Harness-Remediation darf
@@ -649,19 +640,16 @@ class VibeIntegrationTest(VibeCliTestCase):
                     self.cli.vibe_cli.vibe_harness, "user_npm_prefix",
                     return_value=None,
                 ) as detected_prefix:
-            entries = [
-                (label, ok, hint)
-                for label, ok, hint in self.cli.doctor_checks()
-                if label.startswith("opencode")
-            ]
+            entries = self.cli.doctor_entries()
 
         detected_prefix.assert_called_once()
 
-        self.assertTrue(entries, "opencode-Prüfung fehlt")
-        self.assertTrue(
-            any(not ok and "nicht gefunden" in hint for _label, ok, hint in entries),
-            entries,
-        )
+        harness = next(e for e in entries if e["key"] == "harness")
+        self.assertFalse(harness["ok"], harness)
+        self.assertIn("installed", harness["label"].lower(), harness)
+        # The missing-opencode message is English by default.
+        self.assertIn("not found", harness["hint"].lower(), harness)
+        self.assertNotIn("nicht gefunden", harness["hint"].lower(), harness)
 
 
 class WebMcpSaveApiTest(unittest.TestCase):

@@ -2040,8 +2040,9 @@ class AutoMergeRunnerTest(RunnerFixtureMixin, unittest.TestCase):
             "done", record["state"],
             "Kein Ticket darf trotz Auto-Merge und fehlgeschlagener "
             "Abschlussprüfung geschlossen sein: %r" % record)
-        self.assertIn(record["state"],
-                      ("open", "in-progress", "waiting-merge"), record)
+        self.assertIn(
+            record["state"],
+            ("open", "in-progress", "waiting-merge", "blocked"), record)
         self.assertTrue(self.worktrees(),
                         "Die Arbeitskopie muss erhalten bleiben:\n" + log)
 

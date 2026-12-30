@@ -56,17 +56,29 @@ resolved paths and environment checks.
 - `vibe paths [prod|dev] [--json]` prints the active profile, source,
   workspace, installation, runtime, state, configuration, agent directory,
   container, and the dashboard/opencode URLs. It resolves but changes nothing.
-- `vibe doctor` reports workspace writability, required tools, the selected
-  harness and its version, the `cryptography` Python package for encrypting new
-  GitHub tokens, configured agent roles, the model catalog, and free disk
-  space. Missing `cryptography` does not block creating the vault key: the
-  OpenCode key vault uses its own AES-GCM, and the doctor hint states that the
-  vault key continues to work independently (`GH-456`).
+- `vibe doctor` reports only general Vibe requirements: workspace writability,
+  required tools (`git`, `tmux`, `python3`, `curl`, `flock`), the dashboard
+  port, harness selection, the selected harness with a diagnostic version row,
+  the `cryptography` Python package for encrypting new GitHub tokens, a single
+  `vibe_agent` check for the global agent in role `vibe`, the model catalog,
+  and free disk space. Project- or environment-specific checks (Android, KVM,
+  container, Java) and per-agent or per-project sandbox rows are not part of
+  the doctor (`GH-311`, `GH-312`). Missing `cryptography` does not block
+  creating the vault key: the OpenCode key vault uses its own AES-GCM, and the
+  doctor hint states that the vault key continues to work independently
+  (`GH-456`).
+- Doctor CLI output is English by default: the heading, status words
+  (`OK`/`FAIL`/`HINT`), and usage line stay English, while
+  `vibe doctor --lang de` localizes only the entry labels and hints.
+  `doctor_entries(lang)` provides that localized entry text, `doctor_fresh`
+  passes `--lang` to the fresh `vibe doctor --json` child, and
+  `GET /api/doctor` forwards the active UI language so the dashboard shows the
+  same checks in German or English (`GH-311`).
 - The dashboard's `Auswertungen → Environment` section renders the same checks
-  with their group: a failed check of the `optional` group (for example Java)
-  shows the `HINW`/`HINT` pill instead of `FEHL`/`FAIL` and carries an
-  explicit muted `Optional` marker, while a failed required check keeps
-  `FEHL`/`FAIL` (`GH-375`, `GH-383`).
+  with their group: a failed check of the `optional` group (for example free
+  disk space) shows the `HINW`/`HINT` pill instead of `FEHL`/`FAIL` and
+  carries an explicit muted `Optional` marker, while a failed required check
+  keeps `FEHL`/`FAIL` (`GH-375`, `GH-383`).
 - Missing OpenCode produces one install remediation matching the npm write
   permissions (`npm install -g @opencode/cli`, or `--prefix ~/.local` when the
   global prefix is not writable) instead of duplicate harness/version rows with

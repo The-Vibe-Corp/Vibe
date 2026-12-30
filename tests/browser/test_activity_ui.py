@@ -2964,22 +2964,22 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
     def test_environment_optional_failed_check_is_not_shown_as_fail(self):
         """Ein optionaler fehlgeschlagener Check ist kein FEHL/FAIL.
 
-        Vorbedingung: ``/api/doctor`` meldet ``java`` als fehlgeschlagenes
-        ``group=optional`` sowie ``git`` als fehlgeschlagenes
-        ``group=required`` und ein ok-Pflichtfeld.
+        Vorbedingung: ``/api/doctor`` meldet ``disk_home`` als
+        fehlgeschlagenes ``group=optional`` sowie ``git`` als
+        fehlgeschlagenes ``group=required`` und ein ok-Pflichtfeld.
         Aktion: Umgebung in DE und EN öffnen.
-        Erwartung: Die Java-Zeile enthält „optional“, aber nicht
+        Erwartung: Die Disk-Zeile enthält „optional“, aber nicht
         FEHL/FAIL; die Pflicht-Fehlzeile bleibt FEHL/FAIL; die ok-Zeile
         bleibt OK.
         Fehlerfall: optionale Checks erscheinen wie Pflichtfehler.
         """
         entries = [
-            {"key": "java", "group": "optional", "label": "java",
+            {"key": "disk_home", "group": "optional", "label": "disk_home",
              "params": {}, "ok": False,
-             "hint": "Für Android-Projekte nützlich.", "remediation": ""},
+             "hint": "Less than 5 GB free.", "remediation": ""},
             {"key": "git", "group": "required", "label": "git",
              "params": {}, "ok": False,
-             "hint": "Für die Arbeit nötig.", "remediation": ""},
+             "hint": "Required for working.", "remediation": ""},
             {"key": "python3", "group": "required", "label": "python3",
              "params": {}, "ok": True, "hint": "", "remediation": ""},
         ]
@@ -3019,18 +3019,18 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
                             message="Die Doctor-Zeile %s fehlt" % label)
                         return row.inner_text() or ""
 
-                    java = row_text("java")
+                    disk = row_text("disk_home")
                     self.wait_until(
-                        lambda: "optional" in java.lower(),
+                        lambda: "optional" in disk.lower(),
                         timeout=25,
-                        message="Die optionale Java-Zeile ist nicht als "
+                        message="Die optionale Disk-Zeile ist nicht als "
                                 "optional gekennzeichnet (%s): %s"
-                                % (lang, java))
-                    java = row_text("java")
+                                % (lang, disk))
+                    disk = row_text("disk_home")
                     self.assertNotIn(
-                        fail_label, java,
-                        "Der optionale Java-Check erscheint als %s (%s): %s"
-                        % (fail_label, lang, java))
+                        fail_label, disk,
+                        "Der optionale Disk-Check erscheint als %s (%s): %s"
+                        % (fail_label, lang, disk))
                     git = row_text("git")
                     self.assertIn(
                         fail_label, git,
@@ -3045,7 +3045,7 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
         """Name: Umgebung — optionaler Doctor-Fehlschlag ist ein Hinweis.
         Vorbedingung: ``/api/doctor`` per Attrappe mit einer fehlenden
         Pflichtzeile (``ReqGitCheck``), einer fehlenden optionalen Zeile
-        (``OptJavaCheck``) und einer erfüllten Zeile.
+        (``OptDiskHomeCheck``) und einer erfüllten Zeile.
         Aktion: Auswertungen → ``environment`` öffnen.
         Erwartung: Die optionale Zeile zeigt die ``HINW``-Pille und kein
         ``FEHL``; die Pflichtzeile zeigt weiter ``FEHL`` und kein ``HINW``.
@@ -3058,8 +3058,8 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
 
         entries = [
             entry("git", "ReqGitCheck", False, "required", "Git fehlt"),
-            entry("java", "OptJavaCheck", False, "optional",
-                  "Java installieren"),
+            entry("disk_home", "OptDiskHomeCheck", False, "optional",
+                  "Less than 5 GB free"),
             entry("python3", "OkPythonCheck", True, "required"),
         ]
 
@@ -3075,7 +3075,7 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
 
         optional = self.page.locator(
             "[data-nv-env-doctor] [data-nv-doctor-row]"
-            ":has-text('OptJavaCheck')")
+            ":has-text('OptDiskHomeCheck')")
         required = self.page.locator(
             "[data-nv-env-doctor] [data-nv-doctor-row]"
             ":has-text('ReqGitCheck')")

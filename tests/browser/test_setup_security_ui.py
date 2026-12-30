@@ -514,15 +514,15 @@ class SystemcheckStepUITest(_GH291SetupBase):
     def _grouped_rows(self):
         # Bewusst irrefuehrende Labels: die Gruppe darf nicht am Label haengen.
         return [
-            doctor_row("python", "Python", True, "required"),
+            doctor_row("python3", "Python", True, "required"),
             doctor_row("workspace_writable", "Optional klingendes Feld", True, "required"),
             doctor_row("git", "Etwas Optionales", False, "required",
                        "sudo dnf install -y git"),
             doctor_row("opencode_version", "Nur Diagnose", False, "required",
                        "npm i -g @opencode/cli@latest"),
-            doctor_row("kvm", "KVM", True, "optional"),
-            doctor_row("android", "Pflicht? Nein", False, "optional",
-                       "source ~/.bashrc"),
+            doctor_row("disk_home", "Home disk", True, "optional"),
+            doctor_row("disk_workspace", "Pflicht? Nein", False, "optional",
+                       "vibe sandbox prune"),
         ]
 
     def test_systemcheck_groups_by_stable_key_in_de_and_en(self):
@@ -552,7 +552,7 @@ class SystemcheckStepUITest(_GH291SetupBase):
                     self.assertIn(heading, text,
                                   "Die Gruppenüberschrift fehlt: " + heading)
                 # Nur die zwei Pflichtfehlschläge zählen; der optionale
-                # Android-Fehlschlag ist ein Hinweis, kein Alarm.
+                # Disk-Fehlschlag ist ein Hinweis, kein Alarm.
                 assert_summary(self, panel, language, 2)
 
                 mapping = code_headings(panel)
@@ -565,8 +565,8 @@ class SystemcheckStepUITest(_GH291SetupBase):
                     "Die OpenCode-Zeile ist nicht unter der Pflicht-Gruppe: "
                     + repr(mapping))
                 self.assertEqual(
-                    wanted[1], mapping.get("source ~/.bashrc", ""),
-                    "Der Android-Befehl ist nicht unter der Optional-Gruppe: "
+                    wanted[1], mapping.get("vibe sandbox prune", ""),
+                    "Der Disk-Befehl ist nicht unter der Optional-Gruppe: "
                     + repr(mapping))
         self.assert_no_page_errors()
 
@@ -577,9 +577,9 @@ class SystemcheckStepUITest(_GH291SetupBase):
         Einzahl und Mehrzahl sowie "Alles bereit" stimmen in DE und EN.
         """
         one = [doctor_row("git", "Git", False, "required", "sudo dnf install -y git"),
-               doctor_row("kvm", "KVM", True, "optional")]
-        none = [doctor_row("python", "Python", True, "required"),
-                doctor_row("kvm", "KVM", True, "optional")]
+               doctor_row("disk_home", "Home disk", True, "optional")]
+        none = [doctor_row("python3", "Python", True, "required"),
+                doctor_row("disk_home", "Home disk", True, "optional")]
         for language in ("de", "en"):
             for label, rows, count in (("one", one, 1), ("none", none, 0)):
                 with self.subTest(language=language, case=label):
@@ -594,8 +594,8 @@ class SystemcheckStepUITest(_GH291SetupBase):
         self.assert_no_page_errors()
 
     def test_systemcheck_only_optional_failure_is_ready_with_hint_row(self):
-        """Vorbedingung: alle Pflichtzeilen ok, nur die optionale ``java``
-        fehlt (DE und EN).
+        """Vorbedingung: alle Pflichtzeilen ok, nur die optionale
+        ``disk_home`` fehlt (DE und EN).
 
         Aktion: Systemcheck öffnen. Erwartung: Die Zusammenfassung lautet
         „Alles Wichtige ist bereit“ bzw. „Everything important is ready“,
@@ -606,9 +606,9 @@ class SystemcheckStepUITest(_GH291SetupBase):
         """
         rows = [
             doctor_row("python3", "Python", True, "required"),
-            doctor_row("java", "Java", False, "optional",
-                       "sudo dnf install -y java-25-openjdk-devel",
-                       hint="Java 25 (JDK) installieren"),
+            doctor_row("disk_home", "Home disk", False, "optional",
+                       "du -sh ~/.cache",
+                       hint="Less than 5 GB free in the home folder"),
         ]
         for language in ("de", "en"):
             with self.subTest(language=language):
@@ -617,11 +617,11 @@ class SystemcheckStepUITest(_GH291SetupBase):
                 self.open_systemcheck()
                 panel = self.panel()
                 row = panel.locator(
-                    "[data-nv-doctor-row][data-nv-doctor-key='java']")
+                    "[data-nv-doctor-row][data-nv-doctor-key='disk_home']")
                 self.wait_until(
                     lambda: row.count() == 1 and row.first.is_visible(),
                     timeout=15,
-                    message="Die optionale Java-Zeile wurde nicht angezeigt")
+                    message="Die optionale Disk-Zeile wurde nicht angezeigt")
                 assert_summary_ready_with_optional_hints(
                     self, panel, language)
                 summary = panel.locator("[data-nv-systemcheck-summary]")
@@ -647,13 +647,13 @@ class SystemcheckStepUITest(_GH291SetupBase):
                     "Der optionalen Zeile fehlt der Hinweis-/"
                     "Optional-Hinweis: " + repr(text))
                 self.assertIn(
-                    "sudo dnf install -y java-25-openjdk-devel", text,
+                    "du -sh ~/.cache", text,
                     "Die Abhilfe der optionalen Zeile fehlt: " + repr(text))
         self.assert_no_page_errors()
 
     def test_systemcheck_required_failure_still_needs_attention_and_marks_row(self):
         """Vorbedingung: Pflichtzeile ``git`` fehlt, dazu fehlt die
-        optionale ``java`` (DE und EN).
+        optionale ``disk_home`` (DE und EN).
 
         Aktion: Systemcheck öffnen. Erwartung: Die Zusammenfassung steht
         auf Alarm (``attention``) und zählt nur die eine Pflichtzeile
@@ -666,9 +666,9 @@ class SystemcheckStepUITest(_GH291SetupBase):
             doctor_row("python3", "Python", True, "required"),
             doctor_row("git", "Git", False, "required",
                        "sudo dnf install -y git", hint="Git fehlt"),
-            doctor_row("java", "Java", False, "optional",
-                       "sudo dnf install -y java-25-openjdk-devel",
-                       hint="Java 25 (JDK) installieren"),
+            doctor_row("disk_home", "Home disk", False, "optional",
+                       "du -sh ~/.cache",
+                       hint="Less than 5 GB free in the home folder"),
         ]
         for language in ("de", "en"):
             with self.subTest(language=language):
@@ -678,13 +678,13 @@ class SystemcheckStepUITest(_GH291SetupBase):
                 panel = self.panel()
                 git_row = panel.locator(
                     "[data-nv-doctor-row][data-nv-doctor-key='git']")
-                java_row = panel.locator(
-                    "[data-nv-doctor-row][data-nv-doctor-key='java']")
+                disk_row = panel.locator(
+                    "[data-nv-doctor-row][data-nv-doctor-key='disk_home']")
                 self.wait_until(
                     lambda: git_row.count() == 1 and git_row.first.is_visible()
-                    and java_row.count() == 1 and java_row.first.is_visible(),
+                    and disk_row.count() == 1 and disk_row.first.is_visible(),
                     timeout=15,
-                    message="Die Git- oder Java-Zeile wurde nicht angezeigt")
+                    message="Die Git- oder Disk-Zeile wurde nicht angezeigt")
                 assert_summary(self, panel, language, 1)
                 summary = panel.locator("[data-nv-systemcheck-summary]")
                 self.assertEqual(1, summary.count(),
@@ -694,7 +694,7 @@ class SystemcheckStepUITest(_GH291SetupBase):
                         "data-nv-systemcheck-summary"),
                     "Eine fehlende Pflichtzeile muss die Zusammenfassung "
                     "auf Alarm setzen: " + repr(panel.inner_text()))
-                for label, row in (("git", git_row), ("java", java_row)):
+                for label, row in (("git", git_row), ("disk_home", disk_row)):
                     self.assertIn(
                         row.first.get_attribute("data-nv-ok"),
                         ("true", "false"),
@@ -704,9 +704,9 @@ class SystemcheckStepUITest(_GH291SetupBase):
                     "Die fehlende Pflichtzeile trägt kein Alarmzeichen: "
                     + repr(git_row.first.inner_text()))
                 self.assertNotIn(
-                    "!", java_row.first.inner_text() or "",
+                    "!", disk_row.first.inner_text() or "",
                     "Die optionale Zeile wird als Alarm mit '!' gerendert: "
-                    + repr(java_row.first.inner_text()))
+                    + repr(disk_row.first.inner_text()))
         self.assert_no_page_errors()
 
     def test_systemcheck_failed_rows_are_copyable_and_recheck_refetches(self):

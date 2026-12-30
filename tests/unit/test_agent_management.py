@@ -561,11 +561,26 @@ class VersionAndRoleTest(AgentFixture):
         self.assertEqual(row["role"], "coder")
 
         labels = [label for label, _ok, _hint in self.cli.doctor_checks()]
-        self.assertTrue(any("tester" in label for label in labels))
+        # Doctor must not list this (or any) per-agent row: the configured
+        # ``tester`` agent in role ``coder`` is not a general requirement.
+        self.assertFalse(
+            any("tester" in label for label in labels), labels)
         self.assertFalse(
             any("coding-agent_deepseek" in label for label in labels),
             "Doctor prüft weiterhin einen fest eingebauten Kernagenten",
         )
+
+        # The only agent row doctor carries is the general ``vibe_agent``
+        # check; with no agent in role ``vibe`` it fails with a remedy.
+        entries = self.cli.doctor_entries()
+        keys = {entry["key"] for entry in entries}
+        self.assertFalse(
+            any(key.startswith("agent_") for key in keys), sorted(keys))
+        self.assertNotIn("agent_tester", keys)
+        self.assertIn("vibe_agent", keys, sorted(keys))
+        vibe_agent = next(e for e in entries if e["key"] == "vibe_agent")
+        self.assertFalse(vibe_agent["ok"], vibe_agent)
+        self.assertTrue(vibe_agent["remediation"].strip(), vibe_agent)
 
 
 class RunnerAgentConfigTest(unittest.TestCase):

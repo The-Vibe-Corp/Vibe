@@ -4487,6 +4487,38 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-490 (Keylose OpenCode-Free-Modelle im Setup): src/vibe/vibe_setup_opencode.py erkennt keylose Free-Modelle des OpenCode-Harness (Anbieter opencode, Katalogpreis kostenlos, live gelistet, nicht entfernt) ohne auth.json/Tresor als nutzbar (models.usable/keyless, provider_connected bleibt ehrlich falsch), meldet access.connected/keyless samt keyless_models und Zustand F (bzw. C bei assumed-Probe), behaelt das GH-373-Gate fuer nicht bestandene Schluesselpruefungen bei und laesst select_model, test_request und model_warning keyless zu; bezahlte und fremde Free-Modelle bleiben provider_not_connected. bin/web/nova-setup.js zeigt in F/C einen sofort sichtbaren Free-Modell-Weg mit Auswahlbutton, meldet den Zugangsstatus als 'Kostenloses Modell ohne Schluessel' statt 'Nicht verbunden', entfernt die pauschale Zahlungsdaten-Aussage aus der Entscheidungshilfe und benennt keylose Verfuegbarkeit bzw. die Notwendigkeit von Provider-Konto/API-Key (DE/EN). Tests decken frisches Home ohne auth.json bis zum Vibe-Agent und abgeschlossenen Lauf sowie Browser-Weg und Entscheidungshilfe ab; Living-Docs und Handbuch aktualisiert. Review-Runde 1: GH-373-Gate wird auch in select_model und test_request angewandt und check_key nutzt kein keyless Modell als Pruefmodell; in Zustand A/B/X zaehlen keyless Modelle nur bei nutzbarer CLI (allow_keyless)."
+  },
+  {
+   "arbeitspaket": "GH-311",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-setup.js",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_agent_management.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/unit/test_sandbox.py",
+    "tests/unit/test_guides.py",
+    "tests/browser/test_setup_security_ui.py",
+    "tests/browser/test_activity_ui.py",
+    "tests/unit/test_github_runner.py",
+    "tests/verify-baseline.json",
+    "docs/features/GH-311.md",
+    "docs/features/current/costs-diagnostics.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/INSTALLATION.md",
+    "docs/handbuch.md",
+    "docs/baseline.md",
+    "docs/betrieb.md",
+    "docs/reviews/GH-311-review-1.md",
+    "docs/reviews/GH-311-review-2.md"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-311 (Doctor prueft nur allgemeine Vibe-Anforderungen): src/vibe/vibe_cli.py reduziert doctor_entries auf die 16 allgemeinen Schluessel (workspace_writable, git, tmux, python3, curl, flock, cryptography, port, harness_selection, harness, opencode_version, vibe_agent, models_catalog, models_findings, disk_workspace, disk_home) und entfernt Java-, Agenten- und projektbezogene Sandbox-Pruefungen; der einzelne vibe_agent-Check verlangt einen globalen Agenten mit Rolle vibe samt Agentendatei. Labels, Hinweise, Abhilfen und cmd_doctor sind englisch (Standard) mit --lang de fuer Deutsch; doctor_fresh reicht --lang an den frischen Unterprozess weiter, vibe_harness.probe(lang=...) lokalisiert Probenmeldungen. bin/web/nova-setup.js gleicht die DE/EN-Labeltabellen an (java entfernt, vibe_agent ergaenzt). src/vibe/vibe_web.py reicht die aktive UI-Sprache an doctor_fresh sowie die Kartenpruefung weiter. Tests decken die Endschluessel, Lokalisierung, Rolle vibe und Wegfall der Altpruefungen ab; lebende Doku costs-diagnostics.md und ui-shell.md sowie GH-311 und README aktualisiert; Manifestgroessen und SHA-256 erneuert. Zusaetzlich: veraltete Rollenerwartung im GitHub-Runner-Test akzeptiert den beabsichtigten Zustand blocked nach fehlgeschlagener Abschlusspruefung, und tests/verify-baseline.json fuehrt die auf der Referenz reproduzierten Altfehlschlaege dieser Umgebung. Nachtrag Doku-Korrektur: lebende Anleitungen (INSTALLATION, Handbuch, Betrieb) und baseline beschreiben Java/Android nicht mehr als Doctor-Pruefung und nennen die englische CLI-Ausgabe mit --lang de nur fuer Eintragstexte sowie die lokalisierten Dashboard-Pills korrekt."
   }
  ],
  "files": [
@@ -4671,9 +4703,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 312170,
+   "bytes": 312229,
    "path": "bin/web/nova-setup.js",
-   "sha256": "97ef70c37e3f3c13d6a7ebc45bc5cabae7cf8ce96eda97b36f6526ec6a033d19"
+   "sha256": "0505d6a4c174840d6ba70a0c095fadc327ac68ae2e7d96fcc09668b00b300bf7"
   },
   {
    "bytes": 48193,
@@ -4811,9 +4843,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 137618,
+   "bytes": 139693,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "f4a093d1f6ce1355b4aed59a3e5037641570c48ba20d1018cd75a24d6677854c"
+   "sha256": "0c97701aa14e739f83c61c8d97d7be91334f0067f89aa06ac062b0dd2ba9e68b"
   },
   {
    "bytes": 9915,
@@ -4876,9 +4908,9 @@
    "sha256": "71c8088d7489964a2c216d241fbf86749accb5c993f2f94643d5d2fef2dd4bc0"
   },
   {
-   "bytes": 32088,
+   "bytes": 33074,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "6e4dca650aaf0cd839453269f33ea52c787b5c9881116c1b374ada7dc260cbc3"
+   "sha256": "e02275932f1ae91b2781aea9519bc627d3d2e96180b20d3dd96ec102fd818dcd"
   },
   {
    "bytes": 24730,
@@ -5041,9 +5073,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 219482,
+   "bytes": 219604,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "5a8270371db96b371631807752f97d6baa7cc14bfba7d94bfc63665fc9821cca"
+   "sha256": "f1ae05c158a6e5b02467f43338a169ac1e5985fde0d99186edbfc354c52f4806"
   },
   {
    "bytes": 359,
