@@ -4506,6 +4506,23 @@
     "docs/reviews/GH-501-review-1.md",
     "docs/import-manifest.json"
    ]
+  },
+  {
+   "arbeitspaket": "GH-471",
+   "datum": "2026-12-30",
+   "dateien": [
+    "src/vibe/vibe_assistant.py",
+    "src/vibe/vibe_audit.py",
+    "tests/unit/test_assistant_sandbox.py",
+    "tests/unit/test_assistant_integration.py",
+    "docs/features/GH-471.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/current/support-chat.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-471-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "grund": "GH-471 (Proxy-Umgebung sicher in die Assistant-Sandbox durchreichen): src/vibe/vibe_assistant.py erweitert ENV_PASSTHROUGH um die Standard-Proxyvariablen HTTP_PROXY, HTTPS_PROXY, ALL_PROXY und NO_PROXY samt Kleinschreibung; sandbox_env trimmt Werte und uebernimmt nur gesetzte, nichtleere Variablen, waehrend Provider-Schluessel, OPENCODE_PASSWORD, SSH_AUTH_SOCK und uebrige Hostwerte ausgeschlossen bleiben; bwrap_argv gibt die Allowlist unveraendert per --setenv weiter und die Docstrings beschreiben die Grenze. src/vibe/vibe_audit.py maskiert Proxy-Schluessel als *** und ersetzt URL-Zugangsdaten (schema://user:pass@host) in freien Zeichenketten wie args und reason durch ***, ohne bestehende Redaktion zu aendern. Tests decken Proxy-Allowlist, Secret-Ausschluss, Audit-Redaktion und den Chat-Auftrag ueber einen Loopback-Proxy ab; lebende Doku security-sandbox.md und support-chat.md, GH-471-Datensatz und Feature-Index aktualisiert sowie Groesse und SHA-256 der geaenderten Programmdateien erneuert."
   }
  ],
  "files": [
@@ -4810,14 +4827,14 @@
    "sha256": "3afa97676de7d45a5946faeee2e09d2b8fdbc9ecde2c30381131d2f76a55368f"
   },
   {
-   "bytes": 25330,
+   "bytes": 25640,
    "path": "src/vibe/vibe_assistant.py",
-   "sha256": "2a9ffbde8ec09ed177e051eba53e4cd13700f812ba0921d367d0963cdfa1aca5"
+   "sha256": "84525ac8d624536e0de744e0f09be073e99488b80d2e13ad3a3d0db446491628"
   },
   {
-   "bytes": 6364,
+   "bytes": 7127,
    "path": "src/vibe/vibe_audit.py",
-   "sha256": "6e0d6a7a80af7fd35d81c8ab91de8df010872cc08d8b43d5344ee61224cc9776"
+   "sha256": "854958ca92b9dc628d0a564bf7f0dd1cb8bc6e40e7b01af12690938023f26f30"
   },
   {
    "bytes": 5158,
