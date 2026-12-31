@@ -42,11 +42,6 @@
           "module": "tests.unit.test_runner_package_gates",
           "class": "AssertionError",
           "signature": "sha256:c9cafd525cc782c7f4e6e0573e54f3988cfedb495113be11c96b97e0684f5ff0"
-        },
-        {
-          "module": "tests.unit.test_ui_language_consistency",
-          "class": "AttributeError",
-          "signature": "sha256:1769544fd322da5e05db6c53fc7e25eb2514148c6384ce2265ac0454302b2798"
         }
       ]
     }
