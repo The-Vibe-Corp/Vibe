@@ -27,6 +27,7 @@ Living documentation: [Projects and development directories](current/projects.md
 - [F9.md](F9.md) — project assistant for new-project setup
 - [V-008.md](V-008.md) — regression coverage for project administration and templates
 - [GH-415.md](GH-415.md) — development folder rule and example in errors; a root that is itself a repository counts as a project
+- [GH-537.md](GH-537.md) — setup progress, model save, and overview/home tiles update immediately and use consistent counts
 
 ### Work packages, feedback, and ticket store
 

@@ -147,7 +147,8 @@ NV.views.home = async function home(context, token) {
         el('span', {class: 'nv-pill', 'data-nv-run-state': '', 'data-state': state}, label),
         el('span', {class: 'nv-pill nv-type', 'data-nv-type': ''}, String(row.type || ''))),
       el('div', {class: 'nv-row nv-muted nv-project-meta', style: rowStyle},
-        el('span', {}, tr('Offene Arbeitspakete') + ': '),
+        el('span', {title: tr('Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe')},
+          tr('Offene Arbeitspakete (inkl. Entwürfe)') + ': '),
         el('span', {'data-nv-open-count': ''}, String(row.open == null ? 0 : row.open))),
       row.pause_after ? el('span', {class: 'nv-pill nv-warn', 'data-nv-pause-badge': ''}, tr(' Pause')) : null,
       el('div', {class: 'nv-row', style: rowStyle},
@@ -454,12 +455,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
     en: {
       '{{n}} von {{total}} · Treffer {{n}}': '{{n}} of {{total}} · hits {{n}}',
       'Projektordner': 'Project folder',
-      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'The Vibe workspace is reserved for Vibe runtime data. Choose a separate development folder so runtime data and project sources stay apart.'
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'The Vibe workspace is reserved for Vibe runtime data. Choose a separate development folder so runtime data and project sources stay apart.',
+      'Offene Arbeitspakete (inkl. Entwürfe)': 'Open work items (incl. drafts)',
+      'Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe': 'Counts all unfinished work packages, bugs and feedback, including drafts'
     },
     de: {
       '{{n}} von {{total}} · Treffer {{n}}': '{{n}} von {{total}} · Treffer {{n}}',
       'Projektordner': 'Projektordner',
-      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.'
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.',
+      'Offene Arbeitspakete (inkl. Entwürfe)': 'Offene Arbeitspakete (inkl. Entwürfe)',
+      'Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe': 'Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe'
     }
   });
 }

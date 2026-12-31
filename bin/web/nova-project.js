@@ -375,18 +375,18 @@ NV.views.project = async function project(context, token) {
 
   var tiles = el('div', {class: 'nv-tiles'});
   [
-    ['open', nvpCount(tickets, 'offen'), tr('Offene Pakete'),
-      tr('Pakete, die noch nicht begonnen wurden')],
-    ['progress', nvpCount(tickets, 'In Progress'), tr('In Progress'),
-      tr('Pakete, an denen gerade gearbeitet wird')],
-    ['blocked', nvpCount(tickets, 'BLOCKIERT'), tr('Blockiert'),
-      tr('Pakete mit einer offenen Hürde')],
-    ['waiting', nvpCount(tickets, 'WARTET AUF MERGE'), tr('Wartet auf Merge'),
-      tr('Fertige Pakete, deren Merge noch aussteht')],
-    ['done', nvpCount(tickets, 'erledigt'), tr('Erledigt'),
-      tr('Abgeschlossene Pakete mit Nachweis')],
-    ['draft', nvpCount(tickets, 'Draft'), tr('Entwurf'),
-      tr('Noch nicht freigegebene Pakete')]
+    ['open', nvpCount(allItems, 'offen'), tr('Offene Pakete'),
+      tr('Bereite Arbeitspakete, Bugs und Feedback, die noch nicht begonnen wurden (ohne Entwürfe)')],
+    ['progress', nvpCount(allItems, 'In Progress'), tr('In Progress'),
+      tr('Arbeitspakete, Bugs und Feedback, an denen gerade gearbeitet wird')],
+    ['blocked', nvpCount(allItems, 'BLOCKIERT'), tr('Blockiert'),
+      tr('Arbeitspakete, Bugs und Feedback mit einer offenen Hürde')],
+    ['waiting', nvpCount(allItems, 'WARTET AUF MERGE'), tr('Wartet auf Merge'),
+      tr('Arbeitspakete, Bugs und Feedback, deren Merge noch aussteht')],
+    ['done', nvpCount(allItems, 'erledigt'), tr('Erledigt'),
+      tr('Erledigte Arbeitspakete, Bugs und Feedback mit Nachweis')],
+    ['draft', nvpCount(allItems, 'Draft'), tr('Entwurf'),
+      tr('Noch nicht freigegebene Arbeitspakete, Bugs und Feedback')]
   ].forEach(function (tile) {
     tiles.append(el('div', {class: 'nv-card nv-tile', 'data-nv-tile': tile[0],
       title: tile[3]},
@@ -413,12 +413,43 @@ NV.views.project = async function project(context, token) {
     });
   }
   var lastId = String(lastEntry && lastEntry.id || '');
+  /* Ein neu angelegter Eintrag (z. B. ein frischer Entwurf-Bug) trägt den
+     jüngsten Zeitstempel und soll nach dem Anlegen sofort als letzter
+     erscheinen, auch wenn die Auswahl oben offene Einträge bevorzugt.
+     Bei gleichem Stand bleibt die Reihenfolge aus ``order``/``standard``. */
+  var newestId = '';
+  var newestTime = -Infinity;
+  var newestTies = 0;
+  var priorityIds = {};
+  priorityEntries.forEach(function (entry) {
+    var pid = String(entry && entry.id || '');
+    if (pid) priorityIds[pid] = true;
+  });
+  allItems.forEach(function (item) {
+    if (!item || nvpIsDone(item)) return;
+    var itemId = String(item.id || '');
+    if (!itemId) return;
+    var stamp = Date.parse(String(item.updated || item.created || ''));
+    if (isNaN(stamp)) return;
+    if (stamp > newestTime) {
+      newestTime = stamp;
+      newestId = itemId;
+      newestTies = 1;
+    } else if (stamp === newestTime) {
+      newestTies += 1;
+    }
+  });
+  if (newestId && newestTies === 1 && priorityIds[newestId]) {
+    lastId = newestId;
+  }
   var lastRow = lastId ? allItems.filter(function (item) {
     return String(item && item.id || '') === lastId;
   })[0] : null;
-  var lastTitle = String((lastEntry && lastEntry.title)
+  var lastMeta = lastEntry && String(lastEntry.id || '') === lastId
+    ? lastEntry : null;
+  var lastTitle = String((lastMeta && lastMeta.title)
     || (lastRow && lastRow.title) || lastId);
-  var lastStatus = String((lastEntry && (lastEntry.status || lastEntry.state))
+  var lastStatus = String((lastMeta && (lastMeta.status || lastMeta.state))
     || (lastRow && (lastRow.state || lastRow.status)) || '');
   var lastLabel = '';
   if (lastId) {
@@ -848,6 +879,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Fertige Pakete, deren Merge noch aussteht": "Finished packages whose merge is still pending",
       "Abgeschlossene Pakete mit Nachweis": "Completed packages with proof",
       "Noch nicht freigegebene Pakete": "Packages not yet approved",
+      "Bereite Arbeitspakete, Bugs und Feedback, die noch nicht begonnen wurden (ohne Entwürfe)": "Ready work packages, bugs and feedback that have not been started yet (excluding drafts)",
+      "Arbeitspakete, Bugs und Feedback, an denen gerade gearbeitet wird": "Work packages, bugs and feedback currently in progress",
+      "Arbeitspakete, Bugs und Feedback mit einer offenen Hürde": "Work packages, bugs and feedback with an open blocker",
+      "Arbeitspakete, Bugs und Feedback, deren Merge noch aussteht": "Work packages, bugs and feedback whose merge is still pending",
+      "Erledigte Arbeitspakete, Bugs und Feedback mit Nachweis": "Completed work packages, bugs and feedback with proof",
+      "Noch nicht freigegebene Arbeitspakete, Bugs und Feedback": "Work packages, bugs and feedback not yet approved",
       "Kein offenes Arbeitspaket": "No open work package",
       "Letztes Arbeitspaket": "Last work package",
       "Ohne Paket": "Without package",
@@ -967,6 +1004,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Fertige Pakete, deren Merge noch aussteht": "Fertige Pakete, deren Merge noch aussteht",
       "Abgeschlossene Pakete mit Nachweis": "Abgeschlossene Pakete mit Nachweis",
       "Noch nicht freigegebene Pakete": "Noch nicht freigegebene Pakete",
+      "Bereite Arbeitspakete, Bugs und Feedback, die noch nicht begonnen wurden (ohne Entwürfe)": "Bereite Arbeitspakete, Bugs und Feedback, die noch nicht begonnen wurden (ohne Entwürfe)",
+      "Arbeitspakete, Bugs und Feedback, an denen gerade gearbeitet wird": "Arbeitspakete, Bugs und Feedback, an denen gerade gearbeitet wird",
+      "Arbeitspakete, Bugs und Feedback mit einer offenen Hürde": "Arbeitspakete, Bugs und Feedback mit einer offenen Hürde",
+      "Arbeitspakete, Bugs und Feedback, deren Merge noch aussteht": "Arbeitspakete, Bugs und Feedback, deren Merge noch aussteht",
+      "Erledigte Arbeitspakete, Bugs und Feedback mit Nachweis": "Erledigte Arbeitspakete, Bugs und Feedback mit Nachweis",
+      "Noch nicht freigegebene Arbeitspakete, Bugs und Feedback": "Noch nicht freigegebene Arbeitspakete, Bugs und Feedback",
       "Kein offenes Arbeitspaket": "Kein offenes Arbeitspaket",
       "Letztes Arbeitspaket": "Letztes Arbeitspaket",
       "Ohne Paket": "Ohne Paket",

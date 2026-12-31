@@ -1069,7 +1069,10 @@ class Ap14ApiFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
+        # Nachlaufende Schreibvorgaenge (opencode unter home/.local)
+        # koennen das leere Loeschen sonst mit "Directory not empty"
+        # brechen; konsistent mit den uebrigen Fixtures dieser Datei.
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         cls.project.mkdir()

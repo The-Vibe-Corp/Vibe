@@ -1378,6 +1378,77 @@ class RowShapeTest(SurfaceCase):
         self.assertEqual(("B1", "Bug", "offen"), items[3])
         self.assertEqual(("F1", "Rückmeldung", "BLOCKIERT"), items[4])
 
+    def test_open_count_includes_drafts_bugs_and_feedback_but_not_done(self):
+        """Vor: offene/entworfene/erledigte Arbeitspakete, Bugs und
+        Feedback-Einträge im Speicher (``done`` nur mit Commit/Test).
+
+        Aktion: ``open_items`` und ``project_row()["open"]`` lesen.
+        Erwartet: Entwürfe zählen mit, Erledigte nicht – über alle Typen
+        hinweg (AP1 offen, AP2 Entwurf, B1 Bug-Entwurf, B2 offener Bug,
+        F2 offenes Feedback = 5; AP3/F1 erledigt zählen nicht). Damit
+        bleibt die Heimkachel-Zählung („inkl. Entwürfe“) an dieselbe
+        Menge gebunden wie die Summe der nicht erledigten
+        Übersichtskacheln.
+        """
+        self.write_store([
+            ticket("AP1", "Offenes Paket"),
+            ticket("AP2", "Entwurf-Paket", state="draft"),
+            ticket("AP3", "Erledigtes Paket", state="done",
+                   commit="abcdef1", test="test_ap3"),
+            ticket("B1", "Bug-Entwurf", type="bug", state="draft"),
+            ticket("B2", "Offener Bug", type="bug"),
+            ticket("F1", "Erledigtes Feedback", type="feedback",
+                   state="done", commit="abcdef2", test="test_f1"),
+            ticket("F2", "Offenes Feedback", type="feedback"),
+        ])
+
+        items = self.cli.open_items("proj")
+
+        self.assertEqual(["AP1", "AP2", "B1", "B2", "F2"],
+                         [item[0] for item in items])
+        self.assertEqual(("AP2", "Entwurf-Paket", "Draft"), items[1])
+        self.assertEqual(("B1", "Bug-Entwurf", "Draft"), items[2])
+
+        from vibe import vibe_services
+
+        cli = self.cli
+        project = self.project
+
+        class _RowView:
+            """Nur die Sichtfunktionen, die ``project_row`` braucht."""
+
+            def git_info(self, name, timeout=60):
+                return ("main", 0, {"hash": "abc1234",
+                                    "message": "Commit",
+                                    "relative": "jetzt"})
+
+            def open_items(self, name):
+                return cli.open_items(name)
+
+            def run_state(self, name):
+                return {"running": False}
+
+            def ptype(self, name):
+                return "generic"
+
+            def ppath(self, name):
+                return str(project)
+
+            def is_init(self, name):
+                return True
+
+            def logpath(self, name, kind="run"):
+                return str(project / (name + ".log"))
+
+            def pause_after_active(self, name):
+                return False
+
+        vibe_services.reset_git_info_cache()
+        row = vibe_services.project_row(_RowView(), "proj")
+        self.assertEqual(5, row["open"],
+                         "Entwürfe müssen mitzählen, Erledigte nicht: "
+                         + repr(row))
+
 
 class MissingStoreTest(SurfaceCase):
     """Ohne Ticketspeicher liefern die Leseflächen leere Listen."""
@@ -3127,15 +3198,16 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
     def test_nova_overview_counts_waiting_packages(self):
         """Vorbedingung: Übersichts-Kacheln in ``nova-project.js``.
         Aktion: Kacheldefinitionen prüfen.
-        Erwartung: Eine Kachel ``waiting`` zählt Pakete mit „WARTET AUF
-        MERGE“ und ist mit „Wartet auf Merge“ beschriftet.
+        Erwartung: Eine Kachel ``waiting`` zählt Arbeitspakete, Bugs und
+        Feedback (kombinierte Liste) mit „WARTET AUF MERGE“ und ist mit
+        „Wartet auf Merge“ beschriftet.
         Fehlerfall: Wartende werden in der Übersicht nicht gezählt.
         """
         self.assertIn("'waiting'", self.text)
         self.assertRegex(
             self.text,
-            r"\['waiting'[^\]]*nvpCount\([^)]*" + WAITING,
-            "Keine Wartend-Kachel",
+            r"\[\s*'waiting'\s*,\s*nvpCount\(\s*allItems\s*,\s*'" + WAITING + r"'\)",
+            "Keine Wartend-Kachel über der kombinierten Liste",
         )
         self.assertIn("Wartet auf Merge", self.text)
 

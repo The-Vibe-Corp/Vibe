@@ -1094,7 +1094,9 @@ class SetupApiTest(unittest.TestCase):
             text=True,
         )
         token_file = cls.runtime / "web.token"
-        deadline = time.time() + 30
+        # Grosszuegige Startfrist fuer Parallel-Last; die Schleife
+        # bricht sofort ab, sobald der Server erreichbar ist.
+        deadline = time.time() + 60
         while time.time() < deadline:
             if token_file.exists():
                 try:
@@ -1145,7 +1147,9 @@ class SetupApiTest(unittest.TestCase):
             headers["Content-Type"] = "application/json"
             headers["Origin"] = "http://127.0.0.1:" + str(self.port)
             headers["Sec-Fetch-Site"] = "same-origin"
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        # GET /api/setup laeuft teure Erkennungsprobes; unter
+        # Parallel-Last deutlich mehr als 10 s Gesamtzeit einplanen.
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
         try:
             connection.request(method, path, body=data, headers=headers)
             response = connection.getresponse()

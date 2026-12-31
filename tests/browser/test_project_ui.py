@@ -144,7 +144,9 @@ exit 2
 """
 
 TILE_EXPECTED = {
-    "open": 2,
+    # Pakete + Bugs/Feedback je Anzeigezustand: AP-1/AP-2 (Pakete),
+    # BUG-7 (Bug) und FB-1 (Feedback) sind offen.
+    "open": 4,
     "blocked": 1,
     "done": 1,
 }
@@ -1306,7 +1308,9 @@ class OverviewTilesTest(AP22ProjectBrowserTest):
         """Vorbedingung: Board mit zwei offenen, einem blockierten und einem
         erledigten Paket sowie zwei Feedback-Einträgen ohne Nachweis.
 
-        Erwartung: Die Kacheln zeigen ``open=2``, ``blocked=1`` und ``done=1``.
+        Erwartung: Die Kacheln zählen Pakete, Bugs und Feedback gemeinsam:
+        ``open=4`` (zwei Pakete, ein Bug, ein Feedback), ``blocked=1`` und
+        ``done=1``.
         F34: Die Kacheln „Feedback“ und „Ohne Nachweis“ entfallen; der Zustand
         „ohne Nachweis“ erscheint als Badge ``[data-nv-proof]`` an den
         betroffenen Einträgen der Arbeitsliste. Beides wird geprüft: die
@@ -1338,7 +1342,177 @@ class OverviewTilesTest(AP22ProjectBrowserTest):
         for entry in ("BUG-7", "FB-1"):
             card = self.page.locator(f"article[data-nv-feedback-item='{entry}']")
             card.wait_for(state="visible", timeout=20000)
-            self.assertRegex(card.inner_text(), r"(?i)offen|open")
+            # GH-67: „offen“ heißt in der Oberfläche „Bereit“/„Ready“.
+            self.assertRegex(card.inner_text(), r"(?i)offen|open|ready|bereit")
+        self.assert_clean_page()
+
+    def _write_tile_fixture(self):
+        """Sechs Zustände über Pakete, Bugs und Feedback verteilt."""
+        records = [
+            ticket_record("AP-1", "Offenes Paket"),
+            ticket_record("AP-2", "Entwurf-Paket", state="draft"),
+            ticket_record("AP-3", "Laufendes Paket", state="in-progress"),
+            ticket_record("AP-4", "Blockiertes Paket", state="blocked",
+                          blocked_reason="externe Freigabe fehlt"),
+            ticket_record("AP-5", "Merge-wartendes Paket",
+                          state="waiting-merge"),
+            ticket_record("AP-6", "Erledigtes Paket", state="done",
+                          commit="1234567", test="test_ap6"),
+            ticket_record("B1", "Entwurf-Bug", type="bug", state="draft"),
+            ticket_record("B2", "Offener Bug", type="bug"),
+            ticket_record("B3", "Erledigter Bug", type="bug", state="done",
+                          commit="1234568", test="test_b3"),
+            ticket_record("F1", "Offenes Feedback", type="feedback"),
+            ticket_record("F2", "Erledigtes Feedback", type="feedback",
+                          state="done", commit="1234569", test="test_f2"),
+        ]
+        (self.project / ".vibe" / "tickets.json").write_text(
+            json.dumps({"version": 1, "tickets": records},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def _tile_titles(self):
+        return self.page.evaluate("""() => {
+          const out = {};
+          document.querySelectorAll('div[data-nv-tile]').forEach(node => {
+            out[node.getAttribute('data-nv-tile')] =
+              node.getAttribute('title') || '';
+          });
+          return out;
+        }""")
+
+    def test_tiles_count_packages_bugs_and_feedback_per_state(self):
+        """Vorbedingung: je Zustand Pakete, Bugs und Feedback (DE).
+
+        Aktion: Dieses Board in der Projektübersicht öffnen.
+        Erwartung: Jede der sechs Kacheln zählt Pakete + Bugs/Feedback
+        gemeinsam (open 3, progress 1, blocked 1, waiting 1, done 3,
+        draft 2 – ein Entwurf-Bug erhöht „Entwurf“, erledigte
+        Bugs/Feedback erhöhen „Erledigt“, offene erhöhen „Offene
+        Pakete“); jede Kachel-Erklärung (``title``) benennt
+        Arbeitspakete, Bugs und Feedback, „Offene Pakete“ schließt
+        Entwürfe aus und „Entwurf“ nennt „Noch nicht freigegebene …“.
+        """
+        self._write_tile_fixture()
+        self.post_language("de")
+        self.open_project()
+        self.open_tab("overview")
+        expected = {"open": 3, "progress": 1, "blocked": 1, "waiting": 1,
+                    "done": 3, "draft": 2}
+        for name, count in expected.items():
+            with self.subTest(tile=name):
+                self.assertEqual(
+                    count, self.tile_value(name),
+                    "Kachel %r zählt nicht Pakete+Bugs+Feedback" % name)
+        titles = self._tile_titles()
+        self.assertEqual(sorted(expected), sorted(titles),
+                         "Nicht alle sechs Kacheln tragen eine Erklärung: "
+                         + repr(titles))
+        for name, title in titles.items():
+            with self.subTest(title=name):
+                lowered = title.lower()
+                for word in ("arbeitspakete", "bugs", "feedback"):
+                    self.assertIn(
+                        word, lowered,
+                        "Die Erklärung der Kachel %r nennt %r nicht: %r"
+                        % (name, word, title))
+        self.assertRegex(
+            titles["open"].lower(),
+            r"(keine|ohne|nicht)[^.]{0,80}entw|entw[^.]{0,80}(nicht|ausgeschlossen|ohne)",
+            "Die Erklärung von „Offene Pakete“ schließt Entwürfe nicht "
+            "aus: " + repr(titles["open"]))
+        self.assertIn(
+            "noch nicht freigegebene", titles["draft"].lower(),
+            "Die Entwurf-Erklärung nennt „Noch nicht freigegebene …“ "
+            "nicht: " + repr(titles["draft"]))
+        self.assert_clean_page()
+
+    def test_creating_a_draft_bug_updates_tiles_and_last_entry_without_reload(self):
+        """Vorbedingung: Standard-Board (kein Entwurf), DE-freie EN-UI.
+
+        Aktion: Über „Bug melden“ einen neuen Entwurf-Bug anlegen,
+        während ``GET /api/project`` der anschließenden Neuzeichnung um
+        3 s verzögert wird (``page.route`` + ``continue_``).
+        Erwartung: Ohne manuellen Reload zeigen die Kacheln den neuen
+        Entwurf (draft 1, done unverändert 1) und die Zustands-Karte
+        nennt den neuen Bug als letztes Arbeitspaket.
+        """
+        self.open_project()
+        self.open_tab("overview")
+
+        def delayed_project(route, request):
+            time.sleep(3)
+            route.continue_()
+
+        self.page.route(
+            re.compile(r"/api/project\?name="), delayed_project)
+
+        def tile_now(name):
+            text = self.page.evaluate(
+                """name => {
+                  const node = document.querySelector(
+                    'div[data-nv-tile="' + name + '"]');
+                  return node ? (node.textContent || '') : '';
+                }""", name)
+            match = re.search(r"\d+", text or "")
+            return int(match.group(0)) if match else None
+
+        def last_entry_text():
+            card = self.page.locator("section[data-nv-state-card]")
+            return (card.inner_text() or "") if card.count() else ""
+
+        self.assertEqual(0, tile_now("draft"),
+                         "Die Ausgangslage hat bereits einen Entwurf")
+        last_before = last_entry_text()
+
+        self.page.locator("[data-nv-action='new-bug']").first.click()
+        form = self.page.locator("[data-nv-ticket-form]")
+        form.wait_for(state="visible", timeout=20000)
+        form.locator("input[data-nv-field='title']").fill(
+            "Neuer Entwurf-Bug aus dem Test")
+        form.locator("button[data-nv-action='ticket-save']").click()
+
+        # Der neue Bug liegt im Speicher als Entwurf (über die Datei
+        # gelesen, damit das verzögerte /api/project nicht jede
+        # Polling-Anfrage ausbremst).
+        def bug_on_disk():
+            try:
+                records = json.loads(
+                    (self.project / ".vibe" / "tickets.json").read_text(
+                        encoding="utf-8"))["tickets"]
+            except (OSError, ValueError, KeyError):
+                return False
+            return any(str(row.get("id") or "") == "B1"
+                       and row.get("type") == "bug"
+                       and row.get("state") == "draft" for row in records)
+
+        self.wait_until(
+            bug_on_disk, timeout=25,
+            message="Der neue Bug ist nicht als Entwurf im Speicher")
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if tile_now("draft") == 1:
+                break
+            self.page.wait_for_timeout(200)
+        else:
+            diag = self.page.evaluate("""() => ({
+              tiles: Array.from(document.querySelectorAll(
+                'div[data-nv-tile]')).map(n => [
+                  n.getAttribute('data-nv-tile'), n.textContent]),
+              view: (document.querySelector('main#nv-main') || {})
+                .getAttribute('data-nv-view'),
+              text: (document.body.innerText || '').slice(0, 600)
+            })""")
+            self.fail("Die Entwurf-Kachel stieg nach dem Anlegen nicht "
+                      "auf 1; Diagnose: " + repr(diag))
+        self.assertEqual(
+            1, tile_now("done"),
+            "Die Erledigt-Kachel darf durch den Entwurf nicht steigen")
+        self.wait_until(
+            lambda: "B1" in last_entry_text(), timeout=30,
+            message="Die Zustands-Karte nennt den neuen Bug nicht als "
+                    "letztes Arbeitspaket: vorher %r, jetzt %r"
+                    % (last_before, last_entry_text()))
         self.assert_clean_page()
 
 

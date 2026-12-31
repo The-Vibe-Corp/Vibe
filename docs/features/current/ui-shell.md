@@ -364,6 +364,19 @@ without a static sidebar.
   existing dismiss control stays local (`nv-guide-dismissed`). Only the very
   first start (no progress file and no project) redirects to `#/setup`; the
   redirect marks the start as `seen` and never repeats.
+- Before the first `/api/setup` state with a step list arrives — including
+  direct loads of `#/setup/security` or `#/setup/finish` — the progress line
+  shows the localized loading text (*Lade Einrichtung …* / *Loading setup …*)
+  instead of a premature `0 von 6`. While a setup sync or refresh is running,
+  a status hint `[data-nv-setup-updating]` (*wird aktualisiert …* / *updating
+  …*) is visible and the last known progress value stays in place. A sync
+  requested during a running sync is queued as exactly one follow-up and is
+  not dropped (`GH-537`).
+- After a successful `select_model` response that carries `refresh: true`
+  without a full state, the OpenCode status shows the newly selected model
+  immediately while the model list reload hint is visible; the following
+  `GET /api/setup/opencode` remains authoritative and overwrites the
+  optimistic value (`GH-537`).
 - Entry points: a header button (`data-nv-setup-link`) and a quick action on
   the Home view. The step rail is a `tablist` with roving `tabindex`,
   Arrow/Home/End keys, and a visible focus; the layout works at 390 px without
@@ -573,6 +586,16 @@ without a static sidebar.
   attribute. An empty structured payload shows the localized
   `Kein Commit vorhanden` / `No commit available` text; the legacy `last`
   string is used only when `last_commit` is absent (`GH-461`).
+- The six overview tiles (`data-nv-tile`: open, progress, blocked, waiting,
+  done, draft) count all ticket-store entries — work packages, bugs, and
+  feedback — per displayed state; the tile tooltips name that scope, the
+  `open` tile explicitly excludes drafts, and the `draft` tile announces
+  *Noch nicht freigegebene Arbeitspakete, Bugs und Feedback*. A newly created
+  draft bug therefore increases the *Entwurf* tile and appears immediately as
+  the last work package without a manual reload. The Home project card labels
+  its non-done count explicitly as *Offene Arbeitspakete (inkl. Entwürfe)* /
+  *Open work items (incl. drafts)*; its value equals the sum of the five
+  non-done overview tiles (`GH-537`).
 - `GH-67` consolidated the shared sidebar and cleaned up the work view: one
   priority strip on mobile, localized labels, and a single card in the DOM.
   The binding design contracts are in the
@@ -641,7 +664,8 @@ Exact responsive breakpoints and visual styling were not verified here.
 - Language: [AP21](../AP21.md).
 - Work view: [F33](../F33.md), [F34](../F34.md), [GH-56](../GH-56.md),
   [GH-56-design-notes](../GH-56-design-notes.md), [GH-67](../GH-67.md),
-  [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md).
+  [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md),
+  [GH-537](../GH-537.md).
 - Visual style: [GH-94](../GH-94.md), [GH-88](../GH-88.md).
 - Central-agent warning: [GH-323](../GH-323.md).
 - Demo tour and Vibe assistant station: [GH-295](../GH-295.md),

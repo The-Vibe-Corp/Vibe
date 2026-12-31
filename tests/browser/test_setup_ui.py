@@ -2097,6 +2097,141 @@ class OpencodeStepUITest(SetupUIBase):
         )
         self.assert_no_page_errors()
 
+    def test_model_save_shows_new_model_and_server_state_wins_after_refresh(self):
+        """Vorbedingung: Zustand F ohne gewähltes Modell, DE.
+
+        Aktion: Ein Modell wählen; der ``select_model``-POST antwortet
+        schlank mit ``{ok: true, refresh: true}`` (``page.route``), das
+        nachfolgende GET ``/api/setup/opencode`` wird um 4 s verzögert
+        und liefert danach einen abweichenden Serverstand.
+        Erwartung: Sofort nach dem POST steht „Modell gespeichert.“, ein
+        sichtbarer Aktualisierungshinweis läuft („Modelle werden
+        geladen …“ bzw. ``[data-nv-setup-updating]``) und der Status
+        „Modell“ nennt bereits das neu gewählte Modell statt
+        „Kein Modell gewählt“; nach dem GET gilt der Serverstand.
+        Fehlerfall: Der Status zeigt bis zum GET das alte Modell.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        toggle = self.find("[data-nv-opencode-models-toggle]")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        selection = "[data-nv-opencode-select-model='%s']" % OC_FREE_MODEL
+        self.assertTrue(self.find(selection).is_visible(),
+                        "Das nutzbare Modell ist nicht wählbar")
+
+        def model_status_text():
+            item = self.page.locator(
+                "[data-nv-opencode-status-item='model']")
+            return (item.first.inner_text() or "") if item.count() else ""
+
+        self.assertIn("Kein Modell gewählt", model_status_text(),
+                      "Vorbedingung: kein Modell ist gewählt: "
+                      + repr(model_status_text()))
+
+        fresh = json.loads(json.dumps(self.opencode_state()))
+        fresh["model"]["selected"] = "opencode/extra-test"
+        posts = []
+        gets = []
+
+        def route_opencode(route):
+            request = route.request
+            if "/api/setup/opencode" not in request.url:
+                route.continue_()
+                return
+            if request.method == "POST":
+                try:
+                    payload = json.loads(request.post_data or "{}")
+                except ValueError:
+                    payload = {}
+                if payload.get("action") == "select_model":
+                    posts.append(payload)
+                    route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps({"ok": True, "refresh": True}))
+                    return
+                route.continue_()
+                return
+            if request.method == "GET":
+                gets.append(request.url)
+                if len(gets) == 1:
+                    time.sleep(4)
+                route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(fresh, ensure_ascii=False))
+                return
+            route.continue_()
+
+        self.page.route("**/api/setup/opencode", route_opencode)
+        self.page.evaluate("""() => {
+          window.__nvModelSamples = [];
+          const vis = n => !!n && n.getClientRects().length > 0;
+          const upd = () => document.querySelector(
+            '[data-nv-setup-updating]');
+          window.__nvModelTimer = setInterval(() => {
+            const panel = document.querySelector(
+              "[role='tabpanel'][data-nv-setup-panel]");
+            if (!panel) return;
+            const text = panel.innerText || '';
+            const item = panel.querySelector(
+              "[data-nv-opencode-status-item='model']");
+            const loading = panel.querySelector(
+              '[data-nv-opencode-models-loading]');
+            window.__nvModelSamples.push({
+              feedback: text.indexOf('Modell gespeichert.') !== -1,
+              updatingVisible: vis(upd()) || vis(loading),
+              updatingText: ((upd() && vis(upd())) ? (upd().innerText || '') : '')
+                + ((loading && vis(loading)) ? (loading.innerText || '') : ''),
+              modelStatus: item ? (item.innerText || '') : ''
+            });
+          }, 20);
+        }""")
+
+        def samples():
+            return self.page.evaluate("() => window.__nvModelSamples || []")
+
+        def updating_now():
+            return self.page.evaluate("""() => {
+              const vis = n => !!n && n.getClientRects().length > 0;
+              return vis(document.querySelector('[data-nv-setup-updating]'))
+                || vis(document.querySelector(
+                  '[data-nv-opencode-models-loading]'));
+            }""")
+
+        self.page.locator(selection).click()
+        self.wait_until(
+            lambda: any(
+                sample["feedback"] and sample["updatingVisible"]
+                and OC_FREE_MODEL in sample["modelStatus"]
+                for sample in samples()),
+            timeout=25,
+            message="Nach dem Speichern nennt der Modell-Status das neue "
+                    "Modell nicht, während aktualisiert wird; Proben: "
+                    + json.dumps(samples()[-5:] if samples() else [],
+                                 ensure_ascii=False))
+        self.assertEqual(
+            [{"action": "select_model", "model": OC_FREE_MODEL}], posts,
+            "Der schlanke select_model-POST fehlt: " + repr(posts))
+        self.assertTrue(gets, "Das GET nach dem Speichern fehlt")
+
+        self.wait_until(
+            lambda: "opencode/extra-test" in model_status_text()
+            and not updating_now(),
+            timeout=25,
+            message="Nach dem GET gilt der Serverstand nicht: "
+                    + repr(model_status_text()))
+        panel_text = self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text() or ""
+        self.assertIn("Modell gespeichert.", panel_text,
+                      "Die Erfolgsmeldung fehlt im Panel: " + repr(panel_text))
+        self.assert_no_page_errors()
+
     def test_model_choice_lists_deviating_agents_and_updates_all_on_one_click(self):
         """Vorbedingung: Zustand F, ein rollenloser globaler Agent
         ``lonely`` trägt ein altes Modell, DE.
@@ -5890,6 +6025,213 @@ class FinishMissingListUITest(SetupUIBase):
         self.assertEqual(
             "done", tab.get_attribute("data-state"),
             "Die Navigation zeigt OpenCode mit Zugang nicht als erledigt")
+        self.assert_no_page_errors()
+
+
+class SetupProgressUITest(SetupUIBase):
+    """Fortschrittszeile vor dem ersten State und während eines Syncs.
+
+    Die Antworten auf ``POST /api/setup`` (``action: "sync"``) werden
+    über ``page.route`` um wenige Sekunden verzögert; ein Sampler im
+    Browser hält die Fortschrittszeile alle 20 ms fest, damit auch kurze
+    Zwischenzustände (Ladezustand, „0 von 6“, Aktualisierungshinweis)
+    nach dem Abschluss geprüft werden können.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    @staticmethod
+    def _sync_payload(done):
+        steps = []
+        for index, step_id in enumerate(STEP_IDS):
+            finished = index < done
+            steps.append({
+                "id": step_id,
+                "state": "done" if finished else "open",
+                "code": "synthetic_%s" % step_id if finished else "",
+                "params": {}, "message": "", "hint": "", "updated": None,
+            })
+        return {"ok": True, "done": done, "total": len(STEP_IDS),
+                "steps": steps}
+
+    def _install_delayed_sync(self, payloads, delay=3.5):
+        """Verzögert jeden ``sync``-POST; liefert der Reihe nach ``payloads``."""
+        calls = []
+
+        def handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if (request.method == "POST" and url.endswith("/api/setup")):
+                try:
+                    body = json.loads(request.post_data or "{}")
+                except ValueError:
+                    body = {}
+                calls.append(body)
+                if body.get("action") == "sync":
+                    sync_index = len(
+                        [call for call in calls
+                         if call.get("action") == "sync"]) - 1
+                    payload = payloads[min(sync_index, len(payloads) - 1)]
+                    time.sleep(delay)
+                    route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps(payload, ensure_ascii=False))
+                    return
+            route.continue_()
+
+        self.page.route("**/api/setup*", handler)
+        return calls
+
+    def _install_progress_sampler(self, extra_js=""):
+        self.page.add_init_script("""(() => {
+          window.__nvProgressSamples = [];
+          const start = performance.now();
+          const vis = n => !!n && n.getClientRects().length > 0;
+          window.__nvProgressTimer = setInterval(() => {
+            const p = document.querySelector('[data-nv-setup-progress]');
+            const u = document.querySelector('[data-nv-setup-updating]');
+            const tab = document.querySelector(
+              "[role='tab'][data-nv-step='opencode']");
+            window.__nvProgressSamples.push({
+              t: Math.round(performance.now() - start),
+              progress: p ? (p.innerText || p.textContent || '') : null,
+              updatingVisible: vis(u),
+              updatingText: u ? (u.innerText || u.textContent || '') : null,
+              opencodeTabState: tab ? tab.getAttribute('data-state') : null
+            });
+          }, 20);
+        })()""" + extra_js)
+
+    def _progress_samples(self):
+        return self.page.evaluate("() => window.__nvProgressSamples || []")
+
+    def _direct_load(self, step):
+        self.page.goto("about:blank")
+        self.page.goto(self.base + "/#/setup/" + step)
+
+    def _assert_loading_before_first_state(self, samples, loading_texts,
+                                           wrong_texts):
+        bad = [sample for sample in samples
+               if sample.get("progress")
+               and any(text in sample["progress"] for text in wrong_texts)]
+        self.assertEqual(
+            [], bad,
+            "Vor dem ersten State stand ein falscher Fortschritt "
+            "(%r) in der Zeile: %s" % (wrong_texts, bad[:3]))
+        loading = [sample for sample in samples
+                   if sample.get("progress")
+                   and any(text in sample["progress"]
+                           for text in loading_texts)]
+        self.assertTrue(
+            loading,
+            "Vor dem ersten State fehlte der Ladezustand (%r); "
+            "letzte Proben: %s" % (loading_texts, samples[-5:]))
+
+    def _run_direct_subpage_load(self, language, step, done):
+        self.post_language(language)
+        self.boot()
+        payload = self._sync_payload(done)
+        self._install_delayed_sync([payload], delay=3.5)
+        self._install_progress_sampler()
+        self._direct_load(step)
+        if language == "de":
+            expected = "%d von 6 Schritten erledigt" % done
+            loading_texts = ("Lade Einrichtung",)
+            wrong_texts = ("0 von 6",)
+        else:
+            expected = "%d of 6 steps done" % done
+            loading_texts = ("Loading setup",)
+            wrong_texts = ("0 of 6",)
+        progress = self.page.locator("[data-nv-setup-progress]")
+        self.wait_until(
+            lambda: expected in (progress.inner_text() or ""),
+            timeout=25,
+            message="Die Fortschrittszeile zeigt nach dem Sync nicht %r: %r"
+                    % (expected, progress.inner_text() or ""))
+        self._assert_loading_before_first_state(
+            self._progress_samples(), loading_texts, wrong_texts)
+        self.assert_no_page_errors()
+
+    def test_direct_security_page_shows_loading_until_first_state(self):
+        """Vorbedingung: DE, verzögerter erster Sync (3,5 s).
+
+        Aktion: ``#/setup/security`` direkt laden.
+        Erwartung: Vor dem ersten State mit ``steps`` zeigt die
+        Fortschrittszeile den Ladezustand („Lade Einrichtung …“),
+        nie „0 von 6“; danach den Serverstand (2 von 6).
+        """
+        self._run_direct_subpage_load("de", "security", 2)
+
+    def test_direct_finish_page_shows_loading_until_first_state(self):
+        """Vorbedingung: EN, verzögerter erster Sync (3,5 s).
+
+        Aktion: ``#/setup/finish`` direkt laden.
+        Erwartung: Vor dem ersten State mit ``steps`` zeigt die
+        Fortschrittszeile „Loading setup …“, nie „0 of 6“; ein bereits
+        als erledigt angezeigter OpenCode-Tab widerspricht dem nicht,
+        solange die Zeile lädt; danach den Serverstand (3 von 6).
+        """
+        self._run_direct_subpage_load("en", "finish", 3)
+
+    def test_running_sync_shows_updating_hint_and_followup_is_not_dropped(self):
+        """Vorbedingung: DE, jeder Sync um 3,5 s verzögert; während des
+        ersten Syncs wird die Ansicht zweimal „sichtbar“ gemeldet
+        (Timer im Init-Skript).
+
+        Aktion: ``#/setup/security`` direkt laden.
+        Erwartung: Während des ersten Syncs kein „0 von 6“, sondern der
+        Ladezustand; während des (genau einen) Folge-Syncs bleibt der
+        Fortschritt stehen (1 von 6) und ein sichtbarer Hinweis
+        ``[data-nv-setup-updating]`` („wird aktualisiert …“) läuft;
+        danach ist er ausgeblendet, der frische State (4 von 6) ist
+        gerendert und es liefen genau zwei Sync-POSTs.
+        Fehlerfall: Der Folge-Sync wird verworfen oder der Fortschritt
+        fällt auf 0 zurück.
+        """
+        self.post_language("de")
+        self.boot()
+        calls = self._install_delayed_sync(
+            [self._sync_payload(1), self._sync_payload(4)], delay=3.5)
+        self._install_progress_sampler(
+            extra_js=""";(() => {
+              const fire = () => document.dispatchEvent(
+                new Event('visibilitychange'));
+              setTimeout(fire, 1200);
+              setTimeout(fire, 2200);
+            })()""")
+        self._direct_load("security")
+        progress = self.page.locator("[data-nv-setup-progress]")
+        self.wait_until(
+            lambda: "4 von 6 Schritten erledigt" in (progress.inner_text() or ""),
+            timeout=30,
+            message="Der frische State des Folge-Syncs wurde nicht "
+                    "gerendert")
+        samples = self._progress_samples()
+        self._assert_loading_before_first_state(
+            samples, ("Lade Einrichtung",), ("0 von 6",))
+        kept = [sample for sample in samples
+                if sample.get("progress")
+                and "1 von 6" in sample["progress"]
+                and sample.get("updatingVisible")
+                and "aktualisiert" in (sample.get("updatingText") or "")]
+        self.assertTrue(
+            kept,
+            "Während des Folge-Syncs fehlte der Aktualisierungshinweis "
+            "bei stehen gebliebenem Fortschritt (1 von 6); Proben: %s"
+            % ([s for s in samples if s.get('progress')][-8:],))
+        self.assertTrue(
+            samples and not samples[-1].get("updatingVisible"),
+            "Der Aktualisierungshinweis blieb nach dem Sync sichtbar")
+        syncs = [call for call in calls if call.get("action") == "sync"]
+        self.assertEqual(
+            2, len(syncs),
+            "Es liefen nicht genau zwei Syncs (erster + ein Folge-Sync): "
+            + repr(syncs))
         self.assert_no_page_errors()
 
 
