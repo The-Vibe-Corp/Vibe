@@ -2774,6 +2774,31 @@ h2.nv-chat-heading { font-size: 1.1rem; }
     border-radius: 0;
   }
 }
+/* GH-541: Bei geöffnetem Kontext-Panel (Ticket-Details) darf der schwebende
+   Assistent dessen Bedienelemente nicht verdecken. Wo genug Platz ist, rückt
+   der Assistent neben das rechte Panel; auf schmalen Viewports liegt das
+   offene Chatfenster hinter dem Panel (aber weiter über der Edit-View,
+   z-index 68 > 67), und der Launcher bekommt im Panel unten Platz. */
+@media (min-width: 600px) {
+  body[data-nv-context-open="true"] .nv-chat:not([data-nv-chat-side="left"]):not([data-nv-chat-state="open"]) {
+    right: calc(var(--nv-toast-context, 0px) + var(--nv-space-4, 16px));
+  }
+}
+@media (min-width: 880px) {
+  body[data-nv-context-open="true"] .nv-chat[data-nv-chat-state="open"][data-nv-chat-size="window"]:not([data-nv-chat-side="left"]) {
+    right: calc(var(--nv-toast-context, 0px) + var(--nv-space-4, 16px));
+  }
+}
+@media (max-width: 879px) {
+  body[data-nv-context-open="true"] .nv-chat[data-nv-chat-state="open"][data-nv-chat-size="window"] {
+    z-index: 68;
+  }
+}
+@media (max-width: 599px) {
+  body[data-nv-context-open="true"] .nv-context {
+    padding-bottom: calc(var(--nv-space-4) + 3.5rem);
+  }
+}
 html[data-animations="on"] .nv-chat-launcher {
   transition: border-color var(--nv-speed), background var(--nv-speed);
 }

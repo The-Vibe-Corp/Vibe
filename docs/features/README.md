@@ -293,6 +293,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
 - [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors
+- [GH-541.md](GH-541.md) — assistant launcher no longer covers the ticket detail delete button
 - [GH-547.md](GH-547.md) — Home view renders project content without waiting for setup probes; guide card and fresh-install redirect follow asynchronously
 
 ### Cross-cutting and internal work
