@@ -1,6 +1,37 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-548",
+   "dateien": [
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_remote.py",
+    "tests/unit/test_runner_package_gates.py",
+    "docs/features/GH-548.md",
+    "docs/features/GH-501.md",
+    "docs/features/current/runner.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-548-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-548 (Aufraeumen wiederhergestellter squash-gemergter Paketbranches): recover_blocked_pending_packages markiert den rekonstruierten Paketzustand als verified_squash, weil der closed-pending-Marker nur nach erfolgreichem Merge gesetzt wird; dadurch entfernt cleanup einen per Squash gemergten Branch mit git branch -D statt einer Warnung. Erfolgreiches erzwungenes Loeschen erzeugt keine Warnung mehr; die Schutzpruefungen fuer in anderen Arbeitskopien ausgecheckte und nicht gemergte Branches bleiben erhalten. Doku und Manifest-Groessen/SHA-256 aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-496",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_setup_opencode.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-496.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-496-review-2.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-496 (Restproblem nach #508: Speichern und Schluesselpruefung serialisieren): bin/web/nova-setup.js gibt openCodePost bei laufender OpenCode-Aktion ein eigenes Skip-Ergebnis statt null zurueck und behandelt es in allen Aufrufern als No-op; runKeyCheck wertet einen wegen opencodeBusy uebersprungenen check_key nicht mehr als Prueffehler, setzt keinen roten Fehlerzustand und rendert nach Freigabe von keyCheckActive den Endzustand. maybeAutoCheckKey, scheduleKeyCheck und requestKeyCheck starten waehrend laufendem add_key/select_key keinen Check; nach Abschluss laeuft genau ein check_key. openCodeKeyCheckRunning zeigt den ruhigen Pending-Status auch waehrend Schluessel-Schreibvorgang und aktiver Pruefung (vorrangig vor altem rejected/unchecked) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus. Abgelehnte Schluessel behalten den role=alert und erhalten den Erneut-pruefen-Knopf mit Retry. Browser-Tests decken verzoegertes add_key mit zwischenzeitlichem pending-Poll bis Connected/Reachable/Ready sowie Ablehnung mit Retry ab; der Unit-Test bestaetigt pending vor dem Sync fuer add_key und select_key. Groesse und SHA-256 von bin/web/nova-setup.js erneuert."
+  },
+  {
    "arbeitspaket": "GH-517",
    "dateien": [
     "docs/features/GH-415.md",
@@ -5082,9 +5113,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 329221,
+   "bytes": 330454,
    "path": "bin/web/nova-setup.js",
-   "sha256": "56288b920aac491b4f2a2fbabf0b3349e38a3628ed116612f98cc9b93f3467ac"
+   "sha256": "0ab783605865c081c804bebbf867c52b25383cbc6170e44f505d9aa7b4136cbf"
   },
   {
    "bytes": 48193,
@@ -5352,9 +5383,9 @@
    "sha256": "1c26d0079c21356fc0fab2e1eacdec83e95ddd43db43ab7ce03d757e63557288"
   },
   {
-   "bytes": 38405,
+   "bytes": 38197,
    "path": "src/vibe/vibe_remote.py",
-   "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
+   "sha256": "79fcd6caea193c57f5a4cb2014c44836e01183a8f60ee86817b0a87c17cbfb07"
   },
   {
    "bytes": 27626,
@@ -5362,9 +5393,9 @@
    "sha256": "d0bbc9bdb803558b48cf1f67b96c2181214de47aad2d5925a2b765be7dabd106"
   },
   {
-   "bytes": 180561,
+   "bytes": 180803,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "6045386e223b28c7fd670720030f6bf49f560af5456501f4e6e1f855044d9305"
+   "sha256": "29e3d701a3dda54ecdd3b4e6bcac250ffeb9e6202dec61134568cfb53091a950"
   },
   {
    "bytes": 5287,

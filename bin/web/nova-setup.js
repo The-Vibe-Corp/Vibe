@@ -1723,6 +1723,9 @@ NV.views.setup = function setup(context, token) {
 
   function openCodeKeyCheckRunning(data) {
     if (keyCheckError) return false;
+    if (keyCheckActive) return true;
+    if (opencodeBusy && (opencodeBusyAction === 'add_key'
+        || opencodeBusyAction === 'select_key')) return true;
     return openCodeCheckResult(data) === 'pending';
   }
 
@@ -1750,7 +1753,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   function retryKeyCheck() {
-    if (keyCheckActive || NV.stale(token)) return;
+    if (keyCheckActive || opencodeBusy || NV.stale(token)) return;
     keyCheckAttempted = '';
     if (requestKeyCheck() && selected === 'opencode') renderOpenCodePanel();
   }
@@ -1765,11 +1768,20 @@ NV.views.setup = function setup(context, token) {
           on: {click: function () { retryKeyCheck(); }}},
           tr('Erneut prüfen')));
     }
+    if (openCodeKeyCheckRunning(data)) {
+      return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-pending nv-muted',
+        'data-nv-opencode-key-check': 'pending', role: 'status'},
+        tr('Prüfung läuft – das kann bis zu einer Minute dauern.'));
+    }
     var result = openCodeCheckResult(data);
     if (result === 'rejected') {
       return el('div', {class: 'nv-opencode-key-check nv-opencode-key-check-rejected',
         'data-nv-opencode-key-check': 'rejected', role: 'alert'},
-        el('p', {}, tr('Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.')));
+        el('p', {}, tr('Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.')),
+        el('button', {class: 'nv-btn', type: 'button',
+          'data-nv-opencode-key-check-retry': '',
+          on: {click: function () { retryKeyCheck(); }}},
+          tr('Erneut prüfen')));
     }
     if (result === 'unchecked') {
       var check = openCodeExtractCheck(data) || {};
@@ -1781,11 +1793,6 @@ NV.views.setup = function setup(context, token) {
       return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-unchecked',
         'data-nv-opencode-key-check': 'unchecked', role: 'alert'},
         uncheckedText);
-    }
-    if (openCodeKeyCheckRunning(data)) {
-      return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-pending nv-muted',
-        'data-nv-opencode-key-check': 'pending', role: 'status'},
-        tr('Prüfung läuft – das kann bis zu einer Minute dauern.'));
     }
     return null;
   }
@@ -3088,6 +3095,7 @@ NV.views.setup = function setup(context, token) {
 
   function maybeAutoCheckKey() {
     if (!opencode || selected !== 'opencode' || NV.stale(token)) return;
+    if (opencodeBusy) return;
     var check = openCodeExtractCheck(opencode);
     if (!check || String(check.result || '') !== 'pending') return;
     var signature = keyCheckRecordSignature(check);
@@ -3112,10 +3120,15 @@ NV.views.setup = function setup(context, token) {
   }
 
   function scheduleKeyCheck(signature) {
-    if (keyCheckTimer !== null || keyCheckActive || NV.stale(token)) return;
+    if (keyCheckTimer !== null || keyCheckActive || opencodeBusy
+        || NV.stale(token)) return;
     keyCheckTimer = setTimeout(function () {
       keyCheckTimer = null;
       if (NV.stale(token) || keyCheckActive) return;
+      if (opencodeBusy) {
+        keyCheckAttempted = '';
+        return;
+      }
       var check = openCodeExtractCheck(opencode);
       if (!check || String(check.result || '') !== 'pending') return;
       if (keyCheckRecordSignature(check) !== signature) return;
@@ -3125,7 +3138,7 @@ NV.views.setup = function setup(context, token) {
 
   function requestKeyCheck() {
     clearKeyCheckTimer();
-    if (keyCheckActive || NV.stale(token)) return false;
+    if (keyCheckActive || opencodeBusy || NV.stale(token)) return false;
     keyCheckError = '';
     keyCheckActive = true;
     Promise.resolve().then(runKeyCheck);
@@ -3137,6 +3150,10 @@ NV.views.setup = function setup(context, token) {
       if (NV.stale(token)) return null;
       var answer = await openCodePost({action: 'check_key', consent: true});
       if (NV.stale(token)) return null;
+      if (openCodePostSkipped(answer)) {
+        keyCheckAttempted = '';
+        return null;
+      }
       if (!answer) {
         opencodeModelsLoading = false;
         if (!keyCheckError) {
@@ -3184,6 +3201,7 @@ NV.views.setup = function setup(context, token) {
       return null;
     } finally {
       keyCheckActive = false;
+      if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
     }
   }
 
@@ -3214,8 +3232,13 @@ NV.views.setup = function setup(context, token) {
     return true;
   }
 
+  function openCodePostSkipped(answer) {
+    return !!(answer && typeof answer === 'object' && answer.skipped === true);
+  }
+
   async function openCodePost(body) {
-    if (opencodeBusy || NV.stale(token)) return null;
+    if (NV.stale(token)) return null;
+    if (opencodeBusy) return {skipped: true, reason: 'busy'};
     opencodeBusy = true;
     var action = String((body && body.action) || '');
     opencodeBusyAction = action;
@@ -3313,6 +3336,7 @@ NV.views.setup = function setup(context, token) {
 
   async function installOpenCode() {
     var answer = await openCodePost({action: 'install', consent: true});
+    if (openCodePostSkipped(answer)) return;
     installConsentOpen = false;
     if (answer) {
       opencodeFeedback = {kind: 'install',
@@ -3324,6 +3348,7 @@ NV.views.setup = function setup(context, token) {
 
   async function installOpenCodeLocal() {
     var answer = await openCodePost({action: 'install_local', consent: true});
+    if (openCodePostSkipped(answer)) return;
     installLocalConsentOpen = false;
     if (answer) {
       opencodeFeedback = {kind: 'install',
@@ -3361,6 +3386,7 @@ NV.views.setup = function setup(context, token) {
     }
     var answer = await openCodePost({action: 'add_key', provider: provider,
       secret: secret});
+    if (openCodePostSkipped(answer)) return;
     if (!answer) return;
     /* GH-419: Ein während des POST neu eingetippter Schlüssel eines anderen
        Anbieters darf durch die Antwort nicht geleert werden. */
@@ -3380,6 +3406,7 @@ NV.views.setup = function setup(context, token) {
 
   async function createVaultKey() {
     var answer = await openCodePost({action: 'create_vault_key'});
+    if (openCodePostSkipped(answer)) return;
     if (!answer) return;
     opencodeFeedback = {kind: 'key',
       message: tr(answer.source === 'existing'
@@ -3392,6 +3419,7 @@ NV.views.setup = function setup(context, token) {
   async function chooseOpenCodeKey(name) {
     keyCheckError = '';
     var answer = await openCodePost({action: 'select_key', name: name});
+    if (openCodePostSkipped(answer)) return;
     if (!answer) return;
     markProviderGuideDone();
     var syncWarning = openCodeSyncWarning(answer);
@@ -3409,6 +3437,7 @@ NV.views.setup = function setup(context, token) {
     var body = {action: 'select_model', model: model};
     if (applyAll) body.all = true;
     var answer = await openCodePost(body);
+    if (openCodePostSkipped(answer)) return;
     if (!answer) return;
     var updated = Array.isArray(answer.updated) ? answer.updated : [];
     var deviating = Array.isArray(answer.deviating_agents)
@@ -3433,6 +3462,7 @@ NV.views.setup = function setup(context, token) {
 
   async function testOpenCodeAuth() {
     var answer = await openCodePost({action: 'test_auth'});
+    if (openCodePostSkipped(answer)) return;
     if (!answer) return;
     opencodeFeedback = {kind: 'auth', authenticated: !!answer.authenticated,
       providers: Array.isArray(answer.providers) ? answer.providers : [],
@@ -3444,6 +3474,7 @@ NV.views.setup = function setup(context, token) {
     var body = {action: 'test_request', consent: true};
     if (model) body.model = String(model);
     var answer = await openCodePost(body);
+    if (openCodePostSkipped(answer)) return;
     testConsentOpen = false;
     testConsentModel = '';
     if (answer) {
