@@ -940,7 +940,7 @@ def _preflight_check(
         )
 
     # Dieselbe Regel wie die Verifikationsansicht im Dashboard (GH-272/422):
-    # TODO bleibt auf jeder der drei Stufen ein Platzhalter und blockiert mit
+    # Ein Platzhalter bleibt auf jeder der drei Stufen ein solcher und blockiert mit
     # eigener Meldung; die Präsenzmeldung gilt nur, wenn weder VERIFY_PACKAGE
     # noch VERIFY_FULL gesetzt ist.
     verify_scripts = {

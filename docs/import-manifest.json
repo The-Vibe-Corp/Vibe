@@ -1,6 +1,19 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-515",
+   "dateien": [
+    "src/vibe/vibe_packages.py",
+    "tests/verify-baseline.json",
+    "docs/features/GH-515.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-515-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-515 (pylint-FIXME in vibe_packages.py bereinigt): Der Kommentar zur Pruefskript-Regel in _preflight_check verwendet statt des pylint-FIXME-Schluesselworts TODO die Formulierung Ein Platzhalter bleibt auf jeder der drei Stufen ein solcher; die fachliche Aussage (Platzhalter-Regel, gleiche Regel wie die Verifikationsansicht) und die Logik bleiben unveraendert. tests.unit.test_code_quality ist damit gruen; der Baseline-Eintrag fuer das Modul unter head_of_vibe wurde aus tests/verify-baseline.json entfernt. Manifestgroesse und SHA-256 von src/vibe/vibe_packages.py wurden erneuert."
+  },
+  {
    "arbeitspaket": "GH-514",
    "dateien": [
     "scripts/vibe_starter.py",
@@ -5189,9 +5202,9 @@
    "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
-   "bytes": 99166,
+   "bytes": 99173,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "d546e958b856a0dd6bf31897f46e8e2fd37121f40aac92d66c967485c86cafc0"
+   "sha256": "ddefd16dbe4e36ae96c05db146aec22d0b37a0690563c541be964e5e4637ec8d"
   },
   {
    "bytes": 30036,

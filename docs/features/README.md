@@ -169,6 +169,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-511.md](GH-511.md) — bounded retry for post-kill tmux teardown so managed stop reports absence reliably under load
 - [GH-513.md](GH-513.md) — document `GET /api/verify` in the baseline inventory and drop its resolved baseline entry
 - [GH-514.md](GH-514.md) — decouple Bazzite starter tests from host `xdg-open` via injectable `which`
+- [GH-515.md](GH-515.md) — pylint fixme in `vibe_packages.py` removed; `test_code_quality` baseline entry retired
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched

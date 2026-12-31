@@ -34,11 +34,6 @@
     "head_of_vibe": {
       "failures": [
         {
-          "module": "tests.unit.test_code_quality",
-          "class": "AssertionError",
-          "signature": "sha256:a28ce76894a68cabcaf85082bf604f57c7b0181dd7213405d984b48db7c977ad"
-        },
-        {
           "module": "tests.unit.test_release",
           "class": "AssertionError",
           "signature": "sha256:364e4f62267e89985be85222c9e27fc3f3fcda9a0d9149a63590121eeef77ddd"
