@@ -26,6 +26,8 @@ from vibe import vibe_agents, vibe_storage
 SESSION_LIMIT = 5
 MAX_TEXT = 8000
 JOB_TIMEOUT = 300
+STOP_GRACE = 1.0
+STOP_POLL = 0.02
 SESSION_ID_RE = re.compile(r"^c[0-9a-f]{12}$")
 MAX_TITLE = 60
 
@@ -35,6 +37,9 @@ JOBS = {}
 JOBS_LOCK = threading.Lock()
 # Kurze Sperre nur für lesend-ändernde Schreibvorgänge an Sitzungsdateien.
 STORE_LOCK = threading.Lock()
+# Pro Prozessbild neu; nach einem execv-Start (gleiche PID, neue Imports)
+# unterscheidet sich die Kennung vom zuvor persistierten Besitzer.
+OWNER_INSTANCE = uuid.uuid4().hex
 
 
 # ---------- Sitzungsspeicher ----------
@@ -56,6 +61,36 @@ def _session_path(runtime, sid):
     if not _valid_sid(sid):
         raise ValueError("Ungültige Chat-Session-ID: " + str(sid)[:60])
     return os.path.join(chat_dir(runtime), sid + ".json")
+
+
+def jobs_dir(runtime):
+    """Ordner der persistierten Auftragszustände im Laufzeitbereich."""
+    return os.path.join(chat_dir(runtime), "jobs")
+
+
+def _job_path(runtime, sid):
+    if not _valid_sid(sid):
+        raise ValueError("Ungültige Chat-Session-ID: " + str(sid)[:60])
+    return os.path.join(jobs_dir(runtime), sid + ".json")
+
+
+def _job_start_lock_path(runtime, sid):
+    """Eigener Sperrpfad für serielle Startversuche je Sitzung.
+
+    Bewusst nicht die Auftragsdatei selbst: deren Schreibsperre wird in
+    ``vibe_storage.write_text`` bereits gehalten und darf nicht verschachtelt
+    werden.
+    """
+    if not _valid_sid(sid):
+        raise ValueError("Ungültige Chat-Session-ID: " + str(sid)[:60])
+    return os.path.join(jobs_dir(runtime), sid + ".start.lock")
+
+
+def _job_write_lock_path(runtime, sid):
+    """Eigener Sperrpfad für geordnete Auftragsschreibvorgänge je Sitzung."""
+    if not _valid_sid(sid):
+        raise ValueError("Ungültige Chat-Session-ID: " + str(sid)[:60])
+    return os.path.join(jobs_dir(runtime), sid + ".write.lock")
 
 
 def _stamp(now=None):
@@ -139,7 +174,7 @@ def _entries(runtime):
 
 
 def prune(runtime):
-    """Löscht alle Sitzungen außer den neuesten ``SESSION_LIMIT``."""
+    """Löscht alle Sitzungen außer den neuesten ``SESSION_LIMIT`` samt Auftrag."""
     removed = []
     for _mtime, sid, path in _entries(runtime)[SESSION_LIMIT:]:
         try:
@@ -151,6 +186,11 @@ def prune(runtime):
             # nicht verhindern; sie bleibt beim nächsten Aufruf erneut Kandidat.
             continue
         removed.append(sid)
+        try:
+            os.remove(_job_path(runtime, sid))
+        except OSError:
+            # Fehlt die Auftragsdatei bereits, ist das Ziel schon erreicht.
+            pass
     return removed
 
 
@@ -339,50 +379,427 @@ def event_parts(line):
 
 
 # ---------- Aufträge ----------
-def _public(job):
-    """Öffentliche Auftragssicht mit stabilem ``code`` und ``params`` für die UI."""
+def _generation_number(value):
+    """Persistierte Generation als nichtnegative Ganzzahl; Ungültiges zählt als 0."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if number > 0 else 0
+
+
+def _owner_pid(value):
+    """Besitzer-PID als Ganzzahl; fehlend/unbekannt bedeutet 0."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        pid = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return pid if pid > 0 else 0
+
+
+def _timestamp_value(value):
+    """Zeitstempel als Zahl; fehlende oder ungültige Werte zählen als 0."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if number != number or number in (float("inf"), float("-inf")):
+        return 0.0
+    return number
+
+
+def _job_generation(job):
+    if not isinstance(job, dict):
+        return 0
+    return _generation_number(job.get("generation"))
+
+
+def _job_record(job):
+    """Persistierbare Auftragsmetadaten ohne Prozess- oder Laufzeitobjekte."""
+    params = job.get("params")
     return {
-        "id": job["id"],
-        "state": job["state"],
-        "session": job["session"],
-        "message": job["message"],
-        "code": job.get("code", ""),
-        "params": dict(job.get("params") or {}),
+        "id": str(job.get("id") or ""),
+        "chat": str(job.get("chat") or ""),
+        "state": str(job.get("state") or ""),
+        "session": str(job.get("session") or ""),
+        "message": str(job.get("message") or ""),
+        "code": str(job.get("code") or ""),
+        "params": dict(params) if isinstance(params, dict) else {},
+        "timeout": job.get("timeout", 0),
+        "started": job.get("started", 0),
+        "ended": job.get("ended", 0),
+        "generation": _job_generation(job),
+        "owner_pid": _owner_pid(job.get("owner_pid")),
+        "owner_instance": str(job.get("owner_instance") or ""),
+        "agent_pid": _owner_pid(job.get("agent_pid")),
+        "agent_pgid": _owner_pid(job.get("agent_pgid")),
     }
 
 
-def _stop(proc):
-    """Beendet den Agenten samt Prozessgruppe, ohne fremde Prozesse zu treffen."""
-    pid = getattr(proc, "pid", None)
-    if os.name == "posix" and pid:
+def _should_replace(current, candidate):
+    """Wahr, wenn ``candidate`` den persistierten Stand ``current`` ersetzen darf.
+
+    Höhere Generation gewinnt. Bei gleicher Generation entscheidet nur bei
+    derselben Auftragskennung die spätere Endzeit; verschiedene Aufträge mit
+    gleicher Generation werden nicht über ``ended`` gegeneinander geordnet.
+    """
+    current_generation = _job_generation(current)
+    candidate_generation = _job_generation(candidate)
+    if candidate_generation != current_generation:
+        return candidate_generation > current_generation
+    if candidate.get("id") != current.get("id"):
+        return False
+    return _timestamp_value(candidate.get("ended")) >= _timestamp_value(current.get("ended"))
+
+
+def _persist_record(runtime, sid, record):
+    """Schreibt ``record`` geordnet; ältere Stände überschreiben nichts Neueres."""
+    if not runtime or not _valid_sid(sid):
+        return False
+    try:
+        with STORE_LOCK:
+            with vibe_storage.locked(_job_write_lock_path(runtime, sid)):
+                current = _read_job(runtime, sid)
+                if current is not None and not _should_replace(current, record):
+                    return False
+                payload = json.dumps(record, ensure_ascii=False, indent=1) + "\n"
+                vibe_storage.write_text(_job_path(runtime, sid), payload, mode=0o600)
+                return True
+    except OSError:
+        # Ein nicht schreibbarer Laufzeitordner darf den Auftrag nicht
+        # anhalten; der Speicherzustand bleibt maßgeblich.
+        return False
+
+
+def _persist_job(job):
+    """Schreibt den aktuellen Auftragszustand geordnet unter ``STORE_LOCK``.
+
+    Der Aufrufer hält bereits ``JOBS_LOCK``. Die Sperrreihenfolge ist damit
+    stets ``JOBS_LOCK`` vor ``STORE_LOCK`` vor der Schreibsperre; keine Stelle
+    nimmt ``JOBS_LOCK`` bei gehaltenem ``STORE_LOCK``. Ein älterer Schreiber
+    wird gegen den aktuellen Dateistand abgelehnt.
+    """
+    runtime = job.get("runtime")
+    sid = str(job.get("chat") or "")
+    if not runtime or not _valid_sid(sid):
+        return False
+    return _persist_record(runtime, sid, _job_record(job))
+
+
+def _read_job(runtime, sid):
+    """Persistierter Auftrag oder ``None``; fehlende Felder erhalten Defaults."""
+    if not _valid_sid(sid):
+        return None
+    try:
+        with open(_job_path(runtime, sid), encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    params = record.get("params")
+    return {
+        "id": str(record.get("id") or ""),
+        "chat": str(record.get("chat") or sid),
+        "state": str(record.get("state") or ""),
+        "session": str(record.get("session") or ""),
+        "message": str(record.get("message") or ""),
+        "code": str(record.get("code") or ""),
+        "params": dict(params) if isinstance(params, dict) else {},
+        "timeout": record.get("timeout", 0),
+        "started": record.get("started", 0),
+        "ended": record.get("ended", 0),
+        "generation": _generation_number(record.get("generation")),
+        "owner_pid": _owner_pid(record.get("owner_pid")),
+        "owner_instance": str(record.get("owner_instance") or ""),
+        "agent_pid": _owner_pid(record.get("agent_pid")),
+        "agent_pgid": _owner_pid(record.get("agent_pgid")),
+    }
+
+
+def _public(job):
+    """Öffentliche Auftragssicht mit stabilem ``code`` und ``params`` für die UI."""
+    params = job.get("params")
+    return {
+        "id": job.get("id", ""),
+        "state": job.get("state", ""),
+        "session": job.get("session", "") or "",
+        "message": job.get("message", "") or "",
+        "code": job.get("code", "") or "",
+        "params": dict(params) if isinstance(params, dict) else {},
+    }
+
+
+def _pid_alive(pid):
+    """PID-Lebendprüfung; unbekannte Fehler gelten vorsichtig als lebendig."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
+def _is_zombie(pid):
+    """Liest auf Linux den Prozesszustand ``Z`` aus ``/proc/<pid>/stat``."""
+    try:
+        with open("/proc/" + str(pid) + "/stat", encoding="utf-8", errors="replace") as handle:
+            stat_text = handle.read()
+    except OSError:
+        return False
+    end = stat_text.rfind(")")
+    if end < 0 or end + 2 >= len(stat_text):
+        return False
+    return stat_text[end + 2 : end + 3] == "Z"
+
+
+def _group_alive(pgid):
+    """Wahr, wenn die POSIX-Prozessgruppe noch existiert."""
+    pgid = _owner_pid(pgid)
+    if os.name != "posix" or pgid <= 0:
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
+def _agent_alive(pid, pgid=0):
+    """Agent gilt als lebendig, solange Führer oder POSIX-Gruppe existiert.
+
+    Ein bereits beendeter, aber noch nicht geernteter Kindprozess (Zombie)
+    zählt nicht als lebendig; auf POSIX wird er, falls es unser Kind ist,
+    direkt geerntet. Auch nach dem Ende des Führers bleibt der Agent lebendig,
+    solange Mitglieder seiner Prozessgruppe existieren.
+    """
+    pid = _owner_pid(pid)
+    if pid <= 0:
+        return False
+    if os.name == "posix":
         try:
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
-            return
-        except (OSError, ProcessLookupError):
-            pass
+            waited, _status = os.waitpid(pid, os.WNOHANG)
+        except (ChildProcessError, OSError):
+            waited = 0
+        leader_dead = waited == pid or _is_zombie(pid)
+        if not leader_dead and _pid_alive(pid):
+            return True
+        group = _owner_pid(pgid) or pid
+        return _group_alive(group)
+    return _pid_alive(pid)
+
+
+def _reconcile_orphan(runtime, record):
+    """Wandelt einen verwaisten laufenden Auftrag in terminal ``job.failed``.
+
+    Eine laufende Instanz desselben Prozessbilds wird nie abgeglichen. Eine
+    andere Besitzerinstanz (auch bei gleicher PID nach ``execv``) oder ein
+    nachweislich toter Altbesitzer wird nur dann abgeglichen, wenn auch der
+    Agent nicht mehr lebt; ein überlebendes Kind blockiert weiter.
+    """
+    if not isinstance(record, dict) or record.get("state") != "running":
+        return record
+    owner_instance = str(record.get("owner_instance") or "")
+    if owner_instance == OWNER_INSTANCE:
+        return record
+    if not owner_instance:
+        owner_pid = _owner_pid(record.get("owner_pid"))
+        if owner_pid <= 0 or _pid_alive(owner_pid):
+            return record
+    if _agent_alive(record.get("agent_pid"), record.get("agent_pgid")):
+        return record
+    reconciled = dict(record)
+    reconciled["state"] = "error"
+    reconciled["message"] = "Der Besitzerprozess des Auftrags ist beendet."
+    reconciled["code"] = "job.failed"
+    reconciled["params"] = {"detail": "owner exited"}
+    reconciled["ended"] = time.time()
+    sid = str(reconciled.get("chat") or "")
+    if _persist_record(runtime, sid, reconciled):
+        return reconciled
+    current = _read_job(runtime, sid)
+    return current if current is not None else reconciled
+
+
+def _choose_job(local, persisted):
+    """Wählt zwischen lokalem und persistiertem Auftrag nach Generation/Version."""
+    if local is None:
+        return persisted
+    if persisted is None:
+        return local
+    local_generation = _job_generation(local)
+    persisted_generation = _job_generation(persisted)
+    if persisted_generation != local_generation:
+        return persisted if persisted_generation > local_generation else local
+    if persisted.get("id") != local.get("id"):
+        return local
+    if _timestamp_value(persisted.get("ended")) > _timestamp_value(local.get("ended")):
+        return persisted
+    return local
+
+
+def _effective_job(runtime, sid):
+    """Neuerer Auftrag aus lokalem Speicher oder Auftragsdatei, sonst ``None``.
+
+    ``JOBS_LOCK`` wird nur für den lokalen Schnappschuss gehalten, nicht
+    während des Dateizugriffs. Ein verwaister laufender Auftrag mit totem
+    Besitzer wird beim Lesen als terminaler Fehler abgeglichen.
+    """
+    sid = str(sid)
+    with JOBS_LOCK:
+        local = dict(JOBS[sid]) if sid in JOBS else None
+    persisted = _read_job(runtime, sid)
+    if persisted is not None:
+        persisted = _reconcile_orphan(runtime, persisted)
+    chosen = _choose_job(local, persisted)
+    return _public(chosen) if chosen is not None else None
+
+
+def _next_generation(runtime, sid):
+    """Nächste monotone Generation je Sitzung (max lokal/persistiert + 1)."""
+    with JOBS_LOCK:
+        local = JOBS.get(str(sid))
+        local_generation = _job_generation(local) if local is not None else 0
+    persisted = _read_job(runtime, sid)
+    persisted_generation = _job_generation(persisted) if persisted is not None else 0
+    return max(local_generation, persisted_generation) + 1
+
+
+def _running_job(runtime, sid):
+    """Wahr, wenn lokal oder wirksam persistiert ein Auftrag läuft."""
+    with JOBS_LOCK:
+        local = JOBS.get(str(sid))
+        local_running = local is not None and local.get("state") == "running"
+    if local_running:
+        return True
+    effective = _effective_job(runtime, sid)
+    return effective is not None and effective.get("state") == "running"
+
+
+def _stop(proc, pgid=0):
+    """Beendet Führer und Prozessgruppe per SIGTERM/``terminate``."""
+    pid = _owner_pid(getattr(proc, "pid", 0) or 0)
+    group = _owner_pid(pgid) or pid
+    if os.name == "posix" and (group > 0 or pid > 0):
+        if group > 0:
+            try:
+                os.killpg(group, signal.SIGTERM)
+            except (OSError, ProcessLookupError):
+                pass
+        if pid > 0:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except (OSError, ProcessLookupError):
+                pass
+        return
     try:
         proc.terminate()
     except (OSError, ProcessLookupError):
         pass
 
 
-def _finish(job, state, message, code="", params=None):
-    """Setzt Endzustand samt maschinenlesbarem ``code`` und ``params``."""
+def _kill(proc, pgid=0):
+    """Eskaliert auf SIGKILL für Prozessgruppe/PID auf POSIX, sonst ``kill``."""
+    pid = _owner_pid(getattr(proc, "pid", 0) or 0)
+    group = _owner_pid(pgid) or pid
+    if os.name == "posix" and (group > 0 or pid > 0):
+        if group > 0:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                pass
+        if pid > 0:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                pass
+        return
+    try:
+        proc.kill()
+    except (AttributeError, OSError, ProcessLookupError):
+        pass
+
+
+def _process_exited(proc):
+    """Bestätigt das Prozessende über ``poll()`` (reapt echte Kinder)."""
+    poll = getattr(proc, "poll", None)
+    if callable(poll):
+        try:
+            return poll() is not None
+        except (OSError, ValueError):
+            return False
+    return getattr(proc, "returncode", None) is not None
+
+
+def _wait_stopped(proc, pgid, timeout):
+    """Wartet bis Führer beendet und POSIX-Gruppe fort; echte monotone Uhr."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    group = _owner_pid(pgid) or _owner_pid(getattr(proc, "pid", 0) or 0)
+    while True:
+        exited = _process_exited(proc)
+        if exited and not _group_alive(group):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(STOP_POLL, remaining))
+
+
+def _stop_confirmed(proc, pgid=0, grace=None):
+    """Beendet ``proc`` samt Gruppe und bestätigt den Tod mit Eskalation."""
+    if proc is None:
+        return True
+    grace = STOP_GRACE if grace is None else grace
+    _stop(proc, pgid)
+    if _wait_stopped(proc, pgid, grace):
+        return True
+    _kill(proc, pgid)
+    return _wait_stopped(proc, pgid, grace)
+
+
+def _finish(job, state, message, code="", params=None, allow_pending=False):
+    """Setzt Endzustand samt maschinenlesbarem ``code`` und ``params``.
+
+    Solange ein Abbruch läuft (``cancel_pending``), darf der Monitor-Thread
+    keinen Endzustand setzen; nur ``cancel_job`` schließt nach bestätigtem
+    Prozessende mit ``allow_pending`` ab.
+    """
     with JOBS_LOCK:
         if job["state"] != "running":
-            return
+            return False
+        if not allow_pending and job.get("cancel_pending"):
+            return False
         job["state"] = state
         job["message"] = message
         job["code"] = code
         job["params"] = dict(params or {})
         job["ended"] = time.time()
+        job["cancel_pending"] = False
+        _persist_job(job)
+        return True
 
 
 def _capture_session(job, oc_sid):
     with JOBS_LOCK:
+        if job.get("state") != "running":
+            return
         if job["session"] or not oc_sid:
             return
         job["session"] = oc_sid
+        _persist_job(job)
     try:
         set_opencode_session(job["runtime"], job["chat"], oc_sid)
     except (OSError, ValueError):
@@ -403,7 +820,7 @@ def _wait(proc):
     if callable(wait):
         try:
             return wait()
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             pass
     return getattr(proc, "returncode", 0)
 
@@ -491,7 +908,7 @@ def _monitor(job):
                 elif kind == "text":
                     _persist(job, text)
         code = _wait(proc)
-    except (OSError, ValueError, AttributeError) as error:
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
         _finish(
             job,
             "error",
@@ -499,6 +916,10 @@ def _monitor(job):
             code="job.failed",
             params={"detail": str(error)},
         )
+        return
+    if code is None:
+        # Kein bestätigtes Prozessende (z. B. nicht bestätigbare Beendigung):
+        # der Auftrag bleibt laufend, statt fälschlich ``done`` zu melden.
         return
     if job.get("cancelled"):
         _finish(job, "cancelled", "Abgebrochen.", code="job.cancelled")
@@ -625,70 +1046,109 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
     record = load_session(runtime, sid)
     if record is None:
         raise ValueError("Chat-Session nicht gefunden: " + str(sid))
-    with JOBS_LOCK:
-        existing = JOBS.get(sid)
-        if existing is not None and existing["state"] == "running":
+    with vibe_storage.locked(_job_start_lock_path(runtime, sid)):
+        if _running_job(runtime, sid):
             raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
-    agent_status = agent_view()
-    model = str(agent_status.get("model") or "")
-    argv = _command(
-        vibe_agents.vibe_agent_name(),
-        model,
-        record.get("opencode_session") or "",
-        _capability_hint(runtime) + "\n\n" + str(prompt),
-    )
-    limit = max(0.05, float(JOB_TIMEOUT if timeout is None else timeout))
-    job = {
-        "id": "cj_" + uuid.uuid4().hex[:12],
-        "chat": sid,
-        "runtime": os.fspath(runtime),
-        "state": "running",
-        "session": "",
-        "message": "",
-        "code": "",
-        "params": {},
-        "cancelled": False,
-        "timeout": limit,
-        "started": time.time(),
-        "ended": 0,
-        "proc": None,
-    }
-    try:
-        argv = _assistant_argv(argv, os.fspath(runtime))
-        job["proc"] = _spawn(argv, os.fspath(runtime), popen)
-    except (OSError, ValueError) as error:
-        job["state"] = "error"
-        job["message"] = "Der Agent konnte nicht gestartet werden: " + str(error)
-        job["code"] = "job.failed"
-        job["params"] = {"detail": str(error)}
-        job["ended"] = time.time()
+        generation = _next_generation(runtime, sid)
+        agent_status = agent_view()
+        model = str(agent_status.get("model") or "")
+        argv = _command(
+            vibe_agents.vibe_agent_name(),
+            model,
+            record.get("opencode_session") or "",
+            _capability_hint(runtime) + "\n\n" + str(prompt),
+        )
+        limit = max(0.05, float(JOB_TIMEOUT if timeout is None else timeout))
+        job = {
+            "id": "cj_" + uuid.uuid4().hex[:12],
+            "chat": sid,
+            "runtime": os.fspath(runtime),
+            "state": "running",
+            "session": "",
+            "message": "",
+            "code": "",
+            "params": {},
+            "cancelled": False,
+            "timeout": limit,
+            "started": time.time(),
+            "ended": 0,
+            "generation": generation,
+            "owner_pid": os.getpid(),
+            "owner_instance": OWNER_INSTANCE,
+            "agent_pid": 0,
+            "agent_pgid": 0,
+            "proc": None,
+        }
+        try:
+            argv = _assistant_argv(argv, os.fspath(runtime))
+            job["proc"] = _spawn(argv, os.fspath(runtime), popen)
+            agent_pid = _owner_pid(getattr(job["proc"], "pid", 0) or 0)
+            job["agent_pid"] = agent_pid
+            if os.name == "posix" and agent_pid > 0:
+                try:
+                    job["agent_pgid"] = _owner_pid(os.getpgid(agent_pid)) or agent_pid
+                except (OSError, ProcessLookupError):
+                    job["agent_pgid"] = agent_pid
+            else:
+                job["agent_pgid"] = agent_pid
+        except (OSError, ValueError) as error:
+            job["state"] = "error"
+            job["message"] = "Der Agent konnte nicht gestartet werden: " + str(error)
+            job["code"] = "job.failed"
+            job["params"] = {"detail": str(error)}
+            job["ended"] = time.time()
+            with JOBS_LOCK:
+                existing = JOBS.get(sid)
+                if existing is not None and existing["state"] == "running":
+                    raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.") from error
+                JOBS[sid] = job
+                _persist_job(job)
+            return _public(job)
+        persisted = True
         with JOBS_LOCK:
             existing = JOBS.get(sid)
             if existing is not None and existing["state"] == "running":
-                raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.") from error
+                _stop(job["proc"])
+                raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
             JOBS[sid] = job
-        return _public(job)
-    with JOBS_LOCK:
-        existing = JOBS.get(sid)
-        if existing is not None and existing["state"] == "running":
-            _stop(job["proc"])
-            raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
-        JOBS[sid] = job
+            persisted = _persist_job(job)
+        if not persisted:
+            # Fail closed: kein Prozess und keine Hintergrundthreads ohne
+            # persistierten Laufzustand weiterlaufen lassen. Erst ein
+            # bestätigtes Ende macht den Fehler wiederholbar; sonst bleibt
+            # der Auftrag blockierend laufend.
+            if _stop_confirmed(job["proc"], job.get("agent_pgid") or 0):
+                with JOBS_LOCK:
+                    job["state"] = "error"
+                    job["message"] = "Der Auftrag konnte nicht gespeichert werden."
+                    job["code"] = "job.failed"
+                    job["params"] = {"detail": "persist failed"}
+                    job["ended"] = time.time()
+                    _persist_job(job)
+            return _public(job)
     public = _public(job)
     threading.Thread(target=_monitor, args=(job,), daemon=True).start()
     threading.Thread(target=_watchdog, args=(job,), daemon=True).start()
     return public
 
 
-def job_view(sid):
-    """Öffentlicher Zustand des letzten Auftrags einer Sitzung oder ``None``."""
-    with JOBS_LOCK:
-        job = JOBS.get(str(sid))
-        return _public(job) if job is not None else None
+def job_view(runtime, sid):
+    """Öffentlicher Zustand des letzten Auftrags einer Sitzung oder ``None``.
+
+    Maßgeblich ist die neuere Generation aus lokalem Speicher und persistierter
+    Datei unter ``<runtime>/chat/jobs/<sid>.json``. So bleibt ein Endzustand
+    nach einem Prozessneustart sichtbar und ein veralteter lokaler Eintrag
+    verdeckt keinen neueren persistierten Auftrag.
+    """
+    return _effective_job(runtime, sid)
 
 
 def cancel_job(sid):
-    """Bricht den laufenden Auftrag einer Sitzung ab und liefert seine Sicht."""
+    """Bricht den laufenden Auftrag nach bestätigtem Prozessende ab.
+
+    Bleibt die Beendigung von Führer und Prozessgruppe unbestätigt, bleibt der
+    Auftrag blockierend ``running``; es wird kein ``job.cancelled`` gesetzt.
+    """
     with JOBS_LOCK:
         job = JOBS.get(str(sid))
         if job is None:
@@ -696,8 +1156,10 @@ def cancel_job(sid):
         if job["state"] != "running":
             return _public(job)
         job["cancelled"] = True
+        job["cancel_pending"] = True
         proc = job["proc"]
-    _stop(proc)
-    _finish(job, "cancelled", "Abgebrochen.", code="job.cancelled")
+        pgid = job.get("agent_pgid") or 0
+    if _stop_confirmed(proc, pgid):
+        _finish(job, "cancelled", "Abgebrochen.", code="job.cancelled", allow_pending=True)
     with JOBS_LOCK:
         return _public(job)

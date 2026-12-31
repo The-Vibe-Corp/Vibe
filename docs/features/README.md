@@ -290,6 +290,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-459.md](GH-459.md) — browser locale as initial UI language; English-mode diagnostic/git/demo cleanup; localized SPEC.md headings
 - [GH-460.md](GH-460.md) — separate transient confirmation toasts from persistent bell notifications; prioritize important notices and completed verifications
 - [GH-462.md](GH-462.md) — finish missing-step separator, distinct save label for the test-suite editor, and chat reload recovery during a running answer
+- [GH-472.md](GH-472.md) — persisted chat job state and localized terminal status survive reload and dashboard restart
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
 - [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors

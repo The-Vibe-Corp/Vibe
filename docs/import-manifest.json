@@ -1,6 +1,24 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-472",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_chat.py",
+    "tests/unit/test_assistant_integration.py",
+    "tests/browser/test_chat_ui.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-472.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-472-review-1.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-472 (Chat-Auftragszustand persistent halten, inkl. Review-Runden 1 bis 5): src/vibe/vibe_chat.py persistiert Auftragsmetadaten (id, chat, state, session, message, code, params, timeout, started, ended, generation, owner_pid, owner_instance, agent_pid, agent_pgid, ohne Prozessobjekte) ueber vibe_storage.write_text mit Modus 0600 unter <runtime>/chat/jobs/<sid>.json; atomare Ersetzung, flock und Rechte sind dateisystemabhaengig (FUSE/NTFS nur best effort). Geschrieben wird unter STORE_LOCK bei Auftragsstart (running), beim Erfassen der opencode-Session nur im Zustand running und auf jedem Endpfad (_finish fuer done/error/cancelled/timeout/exit sowie der synchrone Startfehlerpfad). Jeder Auftrag erhaelt unter der Start-Sperre eine monotone Ganzzahl-Generation max(lokal, persistiert)+1; Altbestaende ohne Feld zaehlen als 0, sodass auch rueckwaerts laufende Uhrzeiten die Generation nicht senken. Geschriebene Staende werden unter einer eigenen Schreibsperre mit dem aktuellen Dateistand verglichen: hoehere Generation gewinnt, bei gleicher Generation ordnet nur dieselbe Auftragskennung anhand von ended; aeltere oder unklare Staende werden verworfen, sodass ein verspaeteter alter Schreiber keine neuere persistierte Fassung ueberschreibt. job_view(runtime, sid) waehlt zwischen lokalem und persistiertem Eintrag nach derselben Regel (hoehere Generation, gleiche Kennung nach ended, sonst lokal bevorzugt), sodass eine neuere persistierte Fassung einen veralteten lokalen Eintrag gewinnt (auch im Sendeschutz); fehlende/kaputte Dateien ergeben None, unvollstaendige Felder Defaults. start_job serialisiert Startversuche je Sitzung ueber vibe_storage.locked auf <sid>.start.lock ueber Pruefung, Generationenzuweisung, Spawn und erste Persistenz und prueft darin lokalen und wirksamen persistierten Laufzustand, ablehnend ohne Spawn; ein terminaler persistierter Auftrag bleibt ersetzbar. Nach erfolgreichem Spawn werden die Kind-PID als agent_pid und die Prozessgruppe als agent_pgid gesetzt (POSIX os.getpgid mit PID-Fallback, sonst PID); eine je Prozessbild frische OWNER_INSTANCE wird als owner_instance persistiert, sodass ein execv-Neustart mit gleicher PID als alte Besitzerinstanz gilt. Scheitert die erste Persistenz des running-Zustands, wird der gestartete Prozess samt Prozessgruppe begrenzt und bestaetigt beendet: SIGTERM an Gruppe und Fuehrer, monotone Gnadenfrist mit poll() und Gruppenpruefung, danach SIGKILL-Eskalation an Gruppe/PID auch nach Fuehrer-Ende (Enkelkinder werden getroffen), erneut poll() bis Fuehrer beendet und POSIX-Gruppe fort ist; kein Monitor/Watchdog wird gestartet. Nur nach bestaetigtem Ende von Fuehrer und Gruppe wird der lokale Auftrag terminal error/job.failed mit Meldung, Parametern und Endzeit gefuehrt (bestehender Schreibversuch, kein laufender Dateistand) und ein spaeterer Start darf erneut versuchen; bleibt das Ende unbestaetigt, bleibt der lokale Auftrag blockierend running ohne wiederholbaren Fehlercode und ein Folgestart wird abgewiesen. Die Wiederherstellung verwaister laufender Auftraege prueft Besitzerinstanz, Besitzer-PID und Agenten-PID bzw. auf POSIX die Prozessgruppe; die Agenten-Lebendpruefung ist zombie-bewusst (beendete, nicht geerntete Fuehrer zaehlen nicht als lebendig: waitpid(pid, WNOHANG) erntet eigene Kinder, /proc/<pid>/stat-Zustand Z erkennt fremde Zombies) und prueft zusaetzlich die Prozessgruppe agent_pgid (os.killpg); erst wenn Fuehrer und Gruppe fort sind, gilt der Agent als tot, sodass ein exec-Neustart mit gleicher PID und beendetem, ungeerntetem Agentenkind abgeglichen wird, ein ueberlebendes Enkelkind in der Gruppe aber weiter blockiert: dieselbe OWNER_INSTANCE wird nie abgeglichen; alte Besitzerinstanz oder toter Altbesitzer werden nur bei nicht mehr lebendigem Agenten mit gleicher Generation zu error/job.failed samt Meldung, Parametern und Endzeit abgeglichen und geordnet persistiert; ein ueberlebendes Agentenkind bleibt laufend und blockierend, ein Altbestand ohne Besitzer ebenfalls. prune entfernt die Auftragsdatei geloeschter Sitzungen. src/vibe/vibe_web.py nutzt job_view(runtime, sid) in _get_chat und _post_chat und liefert beim select den gespeicherten Auftrag mit. Das Sitzungsdateiformat bleibt unveraendert. support-chat.md beschreibt den persistierten Zustand, die monotone Generationenregel, geordnete Writes, ignorierte spaete Session-Erfassung, Besitzer-/Agentenidentitaet samt execv-Fall, ueberlebendes Agentenkind, Wiederherstellung toter Besitzer, blockierenden Altbestand ohne Besitzer, PID-Reuse-Grenze, Fail-closed bei erster Persistenz sowie Ein-Dashboard- und Dateisystemgrenzen. Tests decken Endzustaende, Neustart, Startfehler, laufenden Zustand, Generationen, Gleichstand/Tie-Breaker, fehlende Generationen, Uhrruecklauf, verspaetete alte Schreiber, Session-Erfassung nach Endzustand, verwaiste Besitzer, execv mit gleicher PID, ungeerntete Zombie-Agentenkinder, ueberlebende Agentenkinder, gleiche Besitzerinstanz, Fehler der ersten Persistenz mit bestaetigter Beendigung, SIGKILL-Eskalation, unbestaetigtem blockierendem Fall und Wiederholung, parallele Starts, kaputte/teilweise Dateien, prune, API-Sicht und Reload-Lokalisierung ab. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Der Abbruch (cancel_job) nutzt dieselbe bestaetigte Beendigung von Fuehrer und Prozessgruppe: ein internes cancel_pending-Flag verhindert, dass der Monitor-Thread vorzeitig cancelled oder einen anderen Endzustand setzt, waehrend job.cancelled die Leseschleife zuegig beendet; erst nach bestaetigtem Ende wird cancelled/job.cancelled gesetzt und persistiert. Bleibt die Beendigung unbestaetigt, bleibt der Auftrag laufend und blockierend, ohne job.cancelled zu persistieren, und ein Ersatzstart wird abgewiesen. Tests decken zusaetzlich ueberlebende Enkelkind-Gruppen bei Startfehler und verwaistem Auftrag sowie unbestaetigten Abbruch mit blockierendem Zustand ab."
+  },
+  {
    "arbeitspaket": "GH-541",
    "dateien": [
     "bin/web/nova.css",
@@ -5324,9 +5342,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 23117,
+   "bytes": 40627,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
+   "sha256": "1335cac306a85dc90d1634c85108f2a435ec3ec78a274162e3b7d6e30930d638"
   },
   {
    "bytes": 139786,
@@ -5564,9 +5582,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 220439,
+   "bytes": 220521,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "c5d082c6df210cb08893ca7e2383b46bf0533b89f4d0737459cf901bc4bdaa2c"
+   "sha256": "61d55f47e9fe7e874479df3eeca80191a1116eb970b1d08844c0922803f0e44d"
   },
   {
    "bytes": 359,

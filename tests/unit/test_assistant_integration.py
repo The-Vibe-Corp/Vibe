@@ -218,11 +218,11 @@ def install_fake_proxy_opencode(path):
 def wait_for_job(test, sid, timeout=20):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        view = vibe_chat.job_view(sid)
+        view = vibe_chat.job_view(test.runtime, sid)
         if view is not None and view["state"] != "running":
             return view
         time.sleep(0.02)
-    test.fail("Auftrag nicht beendet: " + repr(vibe_chat.job_view(sid)))
+    test.fail("Auftrag nicht beendet: " + repr(vibe_chat.job_view(test.runtime, sid)))
 
 
 def exercise_proxy_chat_job(test, sid):
@@ -562,11 +562,16 @@ class AssistantChatTest(AssistantFixture):
     def wait_state(self, state, timeout=5):
         deadline = time.time() + timeout
         while time.time() < deadline:
-            view = vibe_chat.job_view(self.sid)
+            view = vibe_chat.job_view(self.runtime, self.sid)
             if view is not None and view["state"] == state:
                 return view
             time.sleep(0.01)
-        self.fail("Zustand " + state + " nicht erreicht: " + repr(vibe_chat.job_view(self.sid)))
+        self.fail(
+            "Zustand "
+            + state
+            + " nicht erreicht: "
+            + repr(vibe_chat.job_view(self.runtime, self.sid))
+        )
 
     def test_enabled_sandbox_wraps_the_opencode_argv_before_popen(self):
         with mock.patch.dict(os.environ, {"VIBE_ASSISTANT_SANDBOX": "on"}):

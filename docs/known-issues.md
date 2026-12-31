@@ -491,3 +491,23 @@ an accepted signature only for the named environment.
   default vs. explicit user choice) in its own package; GH-415 keeps the
   existing defaults unchanged. Translating the `bt()` Home/Start channel would
   be a separate change.
+
+## Chat jobs cannot be observed from a concurrent second dashboard (GH-472)
+
+- **Observation:** GH-472 asks for a chat job started on dashboard A to be
+  visible on dashboard B through `GET /api/chat?session=...` and for parallel
+  dashboard tests. The binding contract (`SPEC.md` start menu, GH-479) allows
+  only one dashboard per runtime and `vibe_web.prepare_runtime()` refuses a
+  direct second dashboard with an active owner.
+- **Impact:** A concurrent second dashboard cannot read persisted job state
+  until the single-dashboard rule is revised. The orchestrator scope decision
+  recorded in the ticket working copy and `docs/features/GH-472.md` revises the
+  acceptance evidence to restart/fresh-process persistence on the same runtime.
+- **Evidence:** `docs/features/GH-472.md` scope decision,
+  `docs/features/current/support-chat.md`, GH-479 owner guard in
+  `src/vibe/vibe_web.py`, and the restart test
+  `ChatApiEnvelopeTest.test_terminal_job_survives_a_dashboard_restart` in
+  `tests/unit/test_chat.py`.
+- **Next step:** If parallel dashboards become a product requirement, revise
+  the single-dashboard contract and owner guard in its own package and add a
+  real two-process dashboard visibility test.

@@ -2598,7 +2598,7 @@ class H(BaseHTTPRequestHandler):
                 "vibe_agent": vibe_chat.agent_view(),
                 "sessions": vibe_chat.list_sessions(runtime),
                 "session": vibe_chat.public_session(record),
-                "job": vibe_chat.job_view(sid) if sid else None,
+                "job": vibe_chat.job_view(runtime, sid) if sid else None,
             },
         )
 
@@ -3712,6 +3712,7 @@ class H(BaseHTTPRequestHandler):
                 ok, msg = True, "Chat-Session geladen."
                 extra["session"] = vibe_chat.public_session(record)
                 extra["sessions"] = vibe_chat.list_sessions(runtime)
+                extra["job"] = vibe_chat.job_view(runtime, sid)
             elif action == "send":
                 text = body.get("text")
                 if not vibe_chat.available():
@@ -3720,7 +3721,7 @@ class H(BaseHTTPRequestHandler):
                     return fail("chat.text_missing", "Nachricht fehlt.")
                 if len(text) > vibe_chat.MAX_TEXT:
                     return fail("chat.text_too_long", "Nachricht ist zu lang.")
-                current = vibe_chat.job_view(sid)
+                current = vibe_chat.job_view(runtime, sid)
                 if current is not None and current["state"] == "running":
                     return fail(
                         "chat.job_running",
