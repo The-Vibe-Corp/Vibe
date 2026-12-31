@@ -4694,6 +4694,19 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-496 (Schluesselpruefung zeigt widerspruechliche Warnungen waehrend der Pruefung): Waehrend eines pending-Schluesselpruefstatus zeigt der OpenCode-Einrichtungsschritt einen eigenen Pruefhinweis (Pruefung laeuft - das kann bis zu einer Minute dauern / The check is running ...) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus; Zugang zeigt Wird geprueft ... Der check_key-POST hat eine 90-Sekunden-Obergrenze per AbortController, und POST-, Netz- oder Refresh-Fehler zeigen eine Fehlermeldung mit Erneut-pruefen-Knopf statt eines dauerhaften Pruefzustands; unchecked erscheint als role=alert mit nicht geprueft und lokalisiertem Grund. nova-core-base.js reicht dafuer ein AbortSignal an api() durch, nova-setup.js enthaelt die deutschen und englischen Texte; Browser-Tests decken laufende, erfolgreiche, abgelehnte, ungepruefte und per POST-Fehler abgebrochene Pruefungen mit verzoegerter OpenCode-Attrappe ab. Groesse und SHA-256 der geaenderten Programmdateien erneuert."
+  },
+  {
+   "arbeitspaket": "GH-513",
+   "dateien": [
+    "docs/baseline.md",
+    "tests/verify-baseline.json",
+    "docs/features/GH-513.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-513-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-513 (GET /api/verify in docs/baseline.md dokumentieren): Die in src/vibe/vibe_web.py registrierte Route GET /api/verify (_get_verify) ist in der API-Tabelle von docs/baseline.md mit Status 'vorhanden und automatisiert geprüft' und Beleg (tests/unit/test_verify_result_api.py) nachgetragen; der aufgelöste Baseline-Eintrag für tests.unit.test_baseline_inventory (head_of_vibe) wurde aus tests/verify-baseline.json entfernt. Keine Manifest-Datei geändert, Größen und SHA-256 unverändert."
   }
  ],
  "files": [

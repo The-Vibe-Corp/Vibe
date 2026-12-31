@@ -166,6 +166,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-448.md](GH-448.md) — manual check result card in the Output tab (state, exit code, timestamps, log)
 - [GH-491.md](GH-491.md) — automatic final check writes the shared check state and is shown as a passed or failed result in the Output tab
 - [GH-510.md](GH-510.md) — stable doctor language test under parallel full load via deterministic disk usage in the fixture
+- [GH-513.md](GH-513.md) — document `GET /api/verify` in the baseline inventory and drop its resolved baseline entry
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched
