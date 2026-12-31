@@ -168,11 +168,12 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-510.md](GH-510.md) — stable doctor language test under parallel full load via deterministic disk usage in the fixture
 - [GH-511.md](GH-511.md) — bounded retry for post-kill tmux teardown so managed stop reports absence reliably under load
 - [GH-513.md](GH-513.md) — document `GET /api/verify` in the baseline inventory and drop its resolved baseline entry
-- [GH-514.md](GH-514.md) — decouple Bazzite starter tests from host `xdg-open` via injectable `which`
+- [GH-514.md](GH-514.md) — decouple starter tests from host `xdg-open` via injectable `which`
 - [GH-515.md](GH-515.md) — pylint fixme in `vibe_packages.py` removed; `test_code_quality` baseline entry retired
 - [GH-516.md](GH-516.md) — `ruff format` for `src/vibe` already applied by GH-512; `test_core_cleanup` and formatter check green, baseline entry already retired
 - [GH-517.md](GH-517.md) — personal home paths in historical docs replaced with the `/home/nutzer` placeholder; `test_release` and `test_repository_hygiene` green, baseline entries retired
 - [GH-518.md](GH-518.md) — `ToastLanguageTest` uses the complete path helper and a real `proj` directory; `test_ui_language_consistency` green (57 tests), baseline entry retired
+- [GH-530.md](GH-530.md) — host-neutral guides, module names, and manual acceptance; no host-specific assumptions
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched
@@ -215,7 +216,7 @@ Living documentation: [Installation, update, and release](current/install-releas
 - [GH-413.md](GH-413.md) — clone names dev branch, headless/remote VM access, token and password recovery
 - [REPO-CLEANUP-GITHUB.md](REPO-CLEANUP-GITHUB.md) — clean repository for GitHub publication
 - [V-006.md](V-006.md) — separate source, install, runtime paths
-- [V-017.md](V-017.md) — production-ready Bazzite starter
+- [V-017.md](V-017.md) — production-ready starter and desktop entry
 - [V-018.md](V-018.md) — install, update, rollback
 - [V-020.md](V-020.md) — browser acceptance, documentation, release base
 - [V-021.md](V-021.md) — install completeness and cleanup rules
@@ -339,7 +340,7 @@ The following points were checked against the current implementation while build
 - [`docs/compatibility.md`](../compatibility.md) — harness and environment compatibility.
 - [`docs/checkliste.md`](../checkliste.md) — acceptance checklist with versions and results.
 - [`docs/baseline.md`](../baseline.md) — verification baseline.
-- [`docs/abnahme-bazzite.md`](../abnahme-bazzite.md) — documented manual Bazzite check.
+- [`docs/abnahme.md`](../abnahme.md) — documented host-neutral manual check.
 - [`docs/verification-baselines.md`](../verification-baselines.md) — baseline exceptions and handling.
 - [`docs/trilium-index.md`](../trilium-index.md) — mapping of records to Trilium notes.
 

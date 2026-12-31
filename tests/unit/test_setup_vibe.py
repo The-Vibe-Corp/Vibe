@@ -299,15 +299,28 @@ class PlatformDetectionTest(unittest.TestCase):
         self.assertEqual(info["manager"], "dnf")
         self.assertFalse(info["immutable"])
 
-    def test_bazzite_is_immutable_and_needs_a_container(self):
+    def test_immutable_ostree_host_needs_a_container(self):
         info = platform_info(
-            os_release={"ID": "bazzite", "VERSION_ID": "41", "NAME": "Bazzite"},
+            os_release={"ID": "fedora", "VARIANT_ID": "workstation"},
             exists=lambda path: path == "/run/ostree-booted",
         )
-        self.assertEqual(info["distro"], "bazzite")
+        self.assertEqual(info["distro"], "fedora")
         self.assertEqual(info["family"], "fedora")
         self.assertTrue(info["immutable"])
         self.assertIsNone(info["manager"])
+
+    def test_ostree_token_marks_a_host_immutable(self):
+        cases = (
+            {"ID": "fedora", "VARIANT_ID": "ostree"},
+            {"ID": "fedora", "ID_LIKE": "ostree"},
+            {"ID": "ostree", "ID_LIKE": "fedora"},
+        )
+        for release in cases:
+            with self.subTest(release=release):
+                info = platform_info(os_release=release)
+                self.assertTrue(info["immutable"])
+                self.assertEqual(info["family"], "fedora")
+                self.assertIsNone(info["manager"])
 
     def test_docker_container_is_detected_but_keeps_its_family(self):
         info = platform_info(
@@ -485,9 +498,9 @@ class DependencyPlanTest(unittest.TestCase):
             ],
         )
 
-    def test_bazzite_host_is_not_layered_but_points_to_distrobox(self):
+    def test_immutable_host_is_not_layered_but_points_to_distrobox(self):
         info = platform_info(
-            os_release={"ID": "bazzite"},
+            os_release={"ID": "fedora", "VARIANT_ID": "workstation"},
             exists=lambda path: path == "/run/ostree-booted",
         )
         report = self.report(info, present=False)
@@ -497,9 +510,9 @@ class DependencyPlanTest(unittest.TestCase):
         self.assertNotIn("setup-vibe.sh", report["tmux"]["hint"])
         self.assertEqual(setup.install_commands(info, ["tmux"], ["sudo"]), [])
 
-    def test_bazzite_hint_names_an_existing_setup_script(self):
+    def test_immutable_hint_names_an_existing_setup_script(self):
         info = platform_info(
-            os_release={"ID": "bazzite"},
+            os_release={"ID": "fedora", "VARIANT_ID": "workstation"},
             exists=lambda path: path == "/run/ostree-booted",
         )
         hint = self.report(info, present=False)["tmux"]["hint"]

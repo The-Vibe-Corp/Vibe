@@ -264,7 +264,7 @@ Details (Exitcodes, Baseline-Schema, Befüllungs-Workflow): `docs/features/AP7-K
 - `docs/handbuch.md` — Bedienung.
 - `docs/grenzen.md` — bekannte Grenzen.
 - `docs/checkliste.md` — Abnahmecheckliste mit Versionen und Ergebnissen.
-- `docs/abnahme-bazzite.md` — manuelle Bazzite-Prüfung.
+- `docs/abnahme.md` — manuelle Abnahme des Starters.
 - `docs/compatibility.md` — opencode-Kompatibilität.
 - `docs/features/V-018.md` — Installationslebenszyklus.
 - `docs/features/V-020.md` — dieses Arbeitspaket.

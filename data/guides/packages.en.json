@@ -47,7 +47,7 @@
     },
     {
       "title": "Immutable system",
-      "text": "On Bazzite and similar systems use Toolbx or Distrobox instead of dnf on the root file system."
+      "text": "On immutable systems use Toolbx or Distrobox instead of dnf on the root file system."
     }
   ],
   "skip": {
@@ -92,7 +92,7 @@
       "note": "Uses zypper. Administrator rights are requested in the terminal."
     },
     "linux-immutable": {
-      "label": "Immutable Linux (for example Bazzite)",
+      "label": "Immutable Linux",
       "terminal": "Host terminal",
       "note": "Use Toolbx or Distrobox inside a container. Vibe shows no dnf command for the root file system."
     },

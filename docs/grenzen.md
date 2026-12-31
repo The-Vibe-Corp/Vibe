@@ -49,10 +49,10 @@ Alles hier Genannte ist bewusst nicht zugesagt, bis ein Ticket es ändert.
   visuelle oder barrierefreie Konformität.
 - Screenshots in `docs/features/` sind Nachweise einzelner Läufe, keine
   fortlaufend aktualisierte Bilddokumentation.
-- Die manuelle Bazzite-Abnahme (Starter, Container aus/an, Fremddienst,
-  Doppelklick, Tokenwechsel) ist in `docs/abnahme-bazzite.md` dokumentiert.
+- Die manuelle Abnahme (Starter, Container aus/an, Fremddienst,
+  Doppelklick, Tokenwechsel) ist in `docs/abnahme.md` dokumentiert.
   Sie verwendet Attrappen für Browser und Notifier; ein echter Klick im
-  GNOME-Menü wurde nicht ausgeführt.
+  Startmenü wurde nicht ausgeführt.
 
 ## Plattformen und Dateisysteme
 
@@ -65,7 +65,7 @@ Alles hier Genannte ist bewusst nicht zugesagt, bis ein Ticket es ändert.
 - Die Shell-Sandbox benötigt `bubblewrap`. Ist sie nicht verfügbar oder nicht
   wirksam, meldet die Sandbox das; ein sandboxed Lauf ist kein vollständiger
   Schutz gegen einen kompromittierten Agenten.
-- Der Bazzite-Starter prüft den Port als Momentaufnahme. Zwischen
+- Der Starter prüft den Port als Momentaufnahme. Zwischen
   Health-Prüfung und Browseröffnung kann ein anderer Prozess den Port belegen.
 
 ## MCP

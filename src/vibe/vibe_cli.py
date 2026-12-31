@@ -3678,17 +3678,22 @@ def menu():
 
 
 def _main():
-    vibe_paths.current()
-    if not in_container() and not os.environ.get("VIBE_NO_CONTAINER") and shutil.which("distrobox"):
+    paths = vibe_paths.current()
+    if (
+        paths.container
+        and not in_container()
+        and not os.environ.get("VIBE_NO_CONTAINER")
+        and shutil.which("distrobox")
+    ):
         os.execvp(
             "distrobox",
             [
                 "distrobox",
                 "enter",
-                vibe_paths.current().container,
+                paths.container,
                 "--",
                 "python3",
-                os.path.join(vibe_paths.current().code_bin, "vibe"),
+                os.path.join(paths.code_bin, "vibe"),
             ]
             + sys.argv[1:],
         )

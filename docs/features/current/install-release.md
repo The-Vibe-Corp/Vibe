@@ -167,12 +167,14 @@ A version bump is a manual change:
 - No test changes are required; `bash scripts/verify.sh quick` and
   `bash scripts/verify.sh full` stay green.
 
-## Bazzite starter and desktop entry
+## Starter and desktop entry
 
-- `scripts/vibe_starter.py start|stop|status` enters the container if needed,
-  starts the dashboard, waits for `/api/health`, and opens the browser. A file
-  lock prevents duplicate dashboards, and a foreign service on the port is not
-  adopted as Vibe.
+- `scripts/vibe_starter.py start|stop|status` enters the explicitly configured
+  container (`container` config key or `VIBE_CONTAINER`) when not already
+  inside, starts the dashboard, waits for `/api/health`, and opens the browser.
+  Without container configuration it runs directly in the current environment.
+  A file lock prevents duplicate dashboards, and a foreign service on the port
+  is not adopted as Vibe.
 - `scripts/vibe-desktop.py install|uninstall|status` installs or removes the
   per-user menu entry, starter, and icon. Uninstall removes only files whose
   checksum still matches its install manifest.
@@ -196,7 +198,7 @@ A version bump is a manual change:
 - [F6](../F6.md) — universal setup process
 - [REPO-CLEANUP-GITHUB](../REPO-CLEANUP-GITHUB.md) — repository cleanup for publication
 - [V-006](../V-006.md) — separate source, installation, and runtime paths
-- [V-017](../V-017.md) — production-ready Bazzite starter
+- [V-017](../V-017.md) — production-ready starter and desktop entry
 - [V-018](../V-018.md) — install, update, and rollback
 - [V-020](../V-020.md) — browser acceptance, documentation, release base
 - [V-021](../V-021.md) — install completeness and cleanup rules

@@ -56,7 +56,7 @@ PROFILES = ("prod", "dev")
 PROFILE_UI_PORTS = {"prod": 8787, "dev": 8788}
 PROFILE_OPENCODE_PORTS = {"prod": 4096, "dev": 4097}
 DEFAULT_UI_BIND = "127.0.0.1"
-DEFAULT_CONTAINER = "android-dev"
+DEFAULT_CONTAINER = ""
 
 ENV_KEYS = {
     "workspace": "VIBE",
@@ -658,11 +658,10 @@ def _validate_settings(
         )
     )
     ui_bind = validate_bind(_pick("ui_bind", overrides, environ, layers.config, DEFAULT_UI_BIND))
-    container = str(
-        _pick("container", overrides, environ, layers.config, DEFAULT_CONTAINER)
-    ).strip()
-    if not container or any(char.isspace() for char in container):
-        raise ConfigError(f"Container-Name ist leer oder enthält Leerraum: {container!r}")
+    raw_container = _pick("container", overrides, environ, layers.config, DEFAULT_CONTAINER)
+    container = str(raw_container).strip()
+    if raw_container != "" and (not container or any(char.isspace() for char in container)):
+        raise ConfigError(f"Container-Name ist leer oder enthält Leerraum: {raw_container!r}")
     agents_default = os.path.join(home, ".config", "opencode", "agents")
     agents_dir = _path(
         _pick("agents_dir", overrides, environ, layers.config, agents_default),

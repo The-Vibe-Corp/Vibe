@@ -21,7 +21,7 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-12-11)
 | vibe | Features | V-014 MCP-Verbindungstests robust und begrenzt ausführen | `yNkNwN9tHGbU` |
 | vibe | Features | V-015 Agentenläufe und Projektprüfungen entkoppeln | `DqTH63j8L7qv` |
 | vibe | Features | V-016 Dashboard- und opencode-Lebenszyklus getrennt prüfen | `hv8eqCTudXhH` |
-| vibe | Features | V-017 Bazzite-Starter produktionsreif integrieren | `qB4ymeCudpPf` |
+| vibe | Features | V-017 Starter produktionsreif integrieren | `qB4ymeCudpPf` |
 | vibe | Features | V-018 Installation, Aktualisierung und Rollback | `DqlM21jFH8ET` |
 | vibe | Features | V-019 Frontend und Backend schrittweise modularisieren | `FM5vVshvuXzR` |
 | vibe | Features | V-020 Browserabnahme, Dokumentation und Releasebasis | `3IwzW6WLnBeU` |

@@ -5,7 +5,7 @@ Aufruf:
     python3 scripts/setup-vibe.py
     py -3 scripts\\setup-vibe.py            (Windows)
 
-Der Setup erkennt Linux (Ubuntu/Debian, Fedora, Bazzite, Arch), Container
+Der Setup erkennt Linux (Ubuntu/Debian, Fedora, Arch), Container
 (Docker/Podman/Toolbx/Distrobox) und Windows. Er prüft die benötigten
 Werkzeuge, bietet deren Installation über den vorhandenen Paketmanager an,
 installiert die vibe-Programmdateien und kann eine bestehende Installation
@@ -164,9 +164,8 @@ BAD_TARGETS = {
     "/media",
 }
 DEBIAN_IDS = {"ubuntu", "debian", "linuxmint", "pop", "elementary", "zorin", "kali", "neon"}
-FEDORA_IDS = {"fedora", "rhel", "centos", "rocky", "almalinux", "bazzite"}
+FEDORA_IDS = {"fedora", "rhel", "centos", "rocky", "almalinux"}
 ARCH_IDS = {"arch", "manjaro", "endeavouros", "cachyos", "garuda"}
-IMMUTABLE_IDS = {"bazzite", "silverblue", "kinoite", "coreos"}
 
 # GH-296: Sprache und dokumentierter Workspace-Standard.
 SUPPORTED_LANGUAGES = ("de", "en")
@@ -397,7 +396,7 @@ MESSAGES = {
             "Bitte offiziell installieren: " + OFFICIAL_OPENCODE + " (kein automatisches Netzskript)."
         ),
         "hint_immutable": (
-            "Bazzite/ostree: nicht auf dem Host schichten, sondern im "
+            "Unveränderliches System (ostree): nicht auf dem Host schichten, sondern im "
             "Container ausführen (im Quellordner: distrobox enter <name> -- "
             "python3 scripts/setup-vibe.py)."
         ),
@@ -650,7 +649,7 @@ MESSAGES = {
             "Please install officially: " + OFFICIAL_OPENCODE + " (no automatic network script)."
         ),
         "hint_immutable": (
-            "Bazzite/ostree: do not layer on the host; run inside the "
+            "Immutable system (ostree): do not layer on the host; run inside the "
             "container (in the source folder: distrobox enter <name> -- "
             "python3 scripts/setup-vibe.py)."
         ),
@@ -932,6 +931,16 @@ def _read_proc_version():
         return ""
 
 
+def _has_ostree_token(release):
+    """Erkennt das generische ``ostree``-Token in ``os-release``-Feldern."""
+    for key in ("ID", "VARIANT_ID"):
+        if str(release.get(key, "")).strip().lower() == "ostree":
+            return True
+    return any(
+        part.lower() == "ostree" for part in str(release.get("ID_LIKE", "")).split()
+    )
+
+
 def detect_platform(system=None, os_release=None, exists=None, env=None,
                     proc_version=None, which=None):
     """Erkennt Betriebssystem, Distribution, Container und Paketmanager."""
@@ -977,9 +986,7 @@ def detect_platform(system=None, os_release=None, exists=None, env=None,
         or "microsoft" in (version_text or "").lower()
     )
     immutable = bool(
-        exists("/run/ostree-booted")
-        or distro in IMMUTABLE_IDS
-        or release.get("VARIANT_ID", "").lower() in IMMUTABLE_IDS
+        exists("/run/ostree-booted") or _has_ostree_token(release)
     )
 
     manager = None

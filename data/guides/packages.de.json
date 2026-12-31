@@ -47,7 +47,7 @@
     },
     {
       "title": "Unveränderliches System",
-      "text": "Auf Bazzite und ähnlichen Systemen nutze Toolbx oder Distrobox statt dnf im Root-Dateisystem."
+      "text": "Auf unveränderlichen Systemen nutze Toolbx oder Distrobox statt dnf im Root-Dateisystem."
     }
   ],
   "skip": {
@@ -92,7 +92,7 @@
       "note": "Verwendet zypper. Administratorrechte werden im Terminal abgefragt."
     },
     "linux-immutable": {
-      "label": "Unveränderliches Linux (z. B. Bazzite)",
+      "label": "Unveränderliches Linux",
       "terminal": "Host-Terminal",
       "note": "Nutze Toolbx oder Distrobox in einem Container. Vibe zeigt keinen dnf-Befehl für das Root-Dateisystem."
     },
