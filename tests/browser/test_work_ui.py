@@ -5221,6 +5221,69 @@ class GH67WorkBrowserTest(unittest.TestCase):
         self.assertEqual("done", self.read_store()["AP4"]["state"],
                          "Ein erledigtes Ticket wurde automatisch geändert")
 
+    def test_done_ticket_detail_reopen_button_reopens_ticket(self):
+        """Erledigte Tickets bieten im Detail das Wiedereröffnen an.
+
+        Vorbedingung: erledigtes Ticket mit Nachweis, deutsche Oberfläche,
+        Projekt ohne GitHub-Verknüpfung. Aktion: „Erledigte anzeigen“,
+        Details öffnen, „Ticket wieder öffnen“ klicken. Erwartung: die
+        Nachweis-Pille ist sichtbar, es gibt keinen Bearbeiten-Knopf und
+        keine Felder, der Reopen-Knopf trägt die sichtbare Beschriftung
+        „Ticket wieder öffnen“; danach ist der Speicher ``open`` (Nachweis
+        erhalten) und die Karte steht als offene Karte in der Ready-Spalte.
+        """
+        self.write_store([
+            ticket("AP4", "Fertig", state="done", commit="abcdef1",
+                   test="test_ap4")])
+        self.goto_work()
+        self.set_lang("de")
+        self.show_done()
+        self.wait_until(lambda: self.card("AP4").is_visible(),
+                        message="Die erledigte Karte ist nicht einblendbar")
+        self.card("AP4").locator(
+            "button[data-nv-action='ticket-details']").first.click()
+        detail = self.page.locator("[data-nv-ticket-detail='AP4']").first
+        detail.wait_for(state="visible", timeout=5000)
+
+        notice = detail.locator("[data-nv-done-notice]")
+        self.assertEqual(1, notice.count(),
+                         "Dem erledigten Ticket fehlt die Nachweis-Pille")
+        self.assertTrue(notice.first.is_visible(),
+                        "Die Nachweis-Pille ist nicht sichtbar")
+        self.assertIn("Nachweis", notice.first.inner_text(),
+                      "Die Nachweis-Pille nennt den Nachweis nicht")
+        self.assertEqual(0, detail.locator(
+            "[data-nv-action='ticket-edit']").count(),
+            "Ein erledigtes Ticket bietet Bearbeiten an")
+        self.assertEqual(0, detail.locator("[data-nv-field]").count(),
+                         "Ein erledigtes Ticket enthält bearbeitbare Felder")
+
+        reopen = detail.locator("button[data-nv-action='ticket-reopen']")
+        self.assertEqual(1, reopen.count(),
+                         "Dem erledigten Ticket fehlt der Reopen-Knopf")
+        self.assertTrue(reopen.first.is_visible(),
+                        "Der Reopen-Knopf ist nicht sichtbar")
+        self.assertEqual("Ticket wieder öffnen",
+                         reopen.first.inner_text().strip(),
+                         "Der Reopen-Knopf trägt nicht die erwartete "
+                         "Beschriftung")
+        reopen.first.click()
+
+        self.wait_until(
+            lambda: self.read_store()["AP4"]["state"] == "open",
+            message="Das Ticket wurde durch den Reopen-Knopf nicht "
+                    "wieder geöffnet")
+        record = self.read_store()["AP4"]
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual("test_ap4", record["test"], record)
+        self.wait_until(
+            lambda: self.col("ready").locator(
+                "article[data-nv-ticket='AP4']").count() == 1
+            and self.card("AP4").get_attribute("data-nv-state") == "open",
+            message="Das wieder geöffnete Ticket steht nicht als offene "
+                    "Karte in der Ready-Spalte")
+        self.assert_clean_page()
+
 
 if __name__ == "__main__":
     unittest.main()

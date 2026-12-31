@@ -269,11 +269,16 @@ def sync_issues(project_path, config):
     Wirft bei einem Konflikt der Storage-Schicht ``ValueError`` (nie stilles
     Überschreiben) und bei REST-Fehlern ``vibe_github.GitHubError``.
 
-    Bewusste Entscheidung: Ein lokal bereits erledigtes Ticket bleibt
-    erledigt, auch wenn das zugehörige Issue auf GitHub wieder geöffnet
-    wurde (kein Text-/Zustandssync in keine Richtung). Der Textabgleich ist
-    bidirektional über ``gh_text``; bei beidseitiger Änderung oder fehlender
-    Basislinie mit unterschiedlichen Texten gewinnt die lokale Fassung.
+    Ein lokal erledigtes Ticket bleibt erledigt, solange das zugehörige Issue
+    offen bleibt (GH-48 Done-Schutz, kein Text-/Zustandssync). Hat der Sync
+    das Issue zuvor geschlossen beobachtet (Ticketfeld ``github_closed``) oder
+    trägt das Ticket noch den Closed-Sync-Marker als ``test`` (Altfall
+    GH-496), wird ein wieder geöffnetes Issue übernommen: der lokale Zustand
+    folgt den Remote-Labels (``in-progress`` > ``ready`` > ``draft``), der
+    Nachweis bleibt erhalten und Text wird in diesem Schritt nicht
+    synchronisiert. Der Textabgleich ist bidirektional über ``gh_text``; bei
+    beidseitiger Änderung oder fehlender Basislinie mit unterschiedlichen
+    Texten gewinnt die lokale Fassung.
 
     Mit ausdrücklichem Assignee-Filter werden nach dem Pull lokale, nicht
     erledigte Tickets mit GitHub-Bezug entfernt, deren Issue nicht mehr in
@@ -312,9 +317,9 @@ def sync_issues(project_path, config):
     tickets = vibe_tickets.load(project)
     by_github = {}
     for record in tickets:
-        number = record.get("github")
+        number = _ticket_number(record)
         if number is not None:
-            by_github[int(number)] = record
+            by_github[number] = record
 
     # Phase A (Pull): bestehende Tickets aktualisieren/schließen, neue anlegen.
     # Offene Remote-Issues mit Tombstone werden bewusst nicht neu angelegt.
@@ -338,17 +343,35 @@ def sync_issues(project_path, config):
                         confirm_done=True,
                         state="done",
                         test="GitHub-Issue #" + str(number) + " geschlossen",
+                        github_closed=True,
                     )
                     stats["closed"] += 1
+                elif not located.get("github_closed"):
+                    # GH-544: Beobachtete Schließung festhalten, damit ein
+                    # späteres Wiederöffnen erkannt werden kann (ohne Statistik).
+                    vibe_tickets.update(project, tid, github_closed=True)
                 continue
             if located.get("state") == "done":
-                # GH-48: Ein lokal erledigtes Ticket bleibt erledigt, auch
-                # wenn das Issue remote wieder geöffnet wurde (Done-Schutz).
+                marker = "GitHub-Issue #" + str(number) + " geschlossen"
+                if located.get("github_closed") or located.get("test") == marker:
+                    # GH-544: Remote wieder geöffnet (beobachtet oder Altfall
+                    # GH-496). Zustand aus den Labels übernehmen, Nachweis
+                    # erhalten, Text in diesem Schritt nicht abgleichen.
+                    vibe_tickets.update(project, tid, state=remote_state, github_closed=False)
+                    stats["updated"] += 1
+                # GH-48: Ohne beobachtete Schließung bleibt ein lokal
+                # erledigtes Ticket erledigt (Done-Schutz).
                 continue
             _sync_text(project, config, number, located, issue, stats)
-            if located.get("state") != remote_state:
-                vibe_tickets.update(project, tid, state=remote_state)
-                stats["updated"] += 1
+            state_changed = located.get("state") != remote_state
+            stale_closed = bool(located.get("github_closed"))
+            if state_changed or stale_closed:
+                fields = {"state": remote_state} if state_changed else {}
+                if stale_closed:
+                    fields["github_closed"] = False
+                vibe_tickets.update(project, tid, **fields)
+                if state_changed:
+                    stats["updated"] += 1
         elif issue_state != "closed":
             vibe_tickets._insert(
                 project,
@@ -370,10 +393,9 @@ def sync_issues(project_path, config):
     # Ticket wieder anlegen kann.
     if assignee:
         for record in vibe_tickets.load(project):
-            number = record.get("github")
+            number = _ticket_number(record)
             if number is None:
                 continue
-            number = int(number)
             if number in by_number or number in tombstones:
                 continue
             if record.get("state") == "done":
@@ -499,6 +521,52 @@ def set_issue_state(project_path, config, ticket_id, state):
     if record.get("state") != local_state:
         vibe_tickets.update(project, str(ticket_id), state=local_state)
     return number
+
+
+def reopen_ticket(project_path, config, ticket_id):
+    """Öffnet ein erledigtes Ticket wieder (``action: reopen``, GH-544).
+
+    Nur ``done``-Tickets dürfen wieder geöffnet werden. Ohne GitHub-Bezug
+    oder bei ausgeschaltetem Issues-Sync wird nur lokal ``open`` gesetzt.
+    Bei verknüpftem Issue werden zuerst dessen aktuelle Labels gelesen, der
+    Zielzustand daraus abgeleitet (``in-progress`` > ``ready`` > ``draft``)
+    und das Issue per PATCH auf ``state=open`` mit normalisierten Labels
+    gesetzt; erst danach folgt der lokale Zustand. Schlägt Lookup oder PATCH
+    fehl, bleibt das Ticket unverändert ``done`` (Fehler wird durchgereicht).
+    Nachweis-Felder (``commit``, ``test``, ``costs``, ``sessions``) bleiben
+    erhalten; die Beobachtung einer früheren Schließung wird gelöscht.
+    """
+    project = str(project_path)
+    tid = str(ticket_id or "").strip()
+    record = vibe_tickets.find(vibe_tickets.load(project), tid)
+    if record is None:
+        raise ValueError("Ticket nicht gefunden im Ticketspeicher: " + tid)
+    if record.get("state") != "done":
+        raise ValueError("Nur erledigte Tickets können wieder geöffnet werden: " + tid)
+
+    number = _ticket_number(record)
+    fields = {}
+    if record.get("github_closed"):
+        fields["github_closed"] = False
+    if number is None or not (config and config.get("issues_enabled")):
+        fields["state"] = "open"
+        vibe_tickets.update(project, tid, **fields)
+        return tid
+
+    issue = get_issue(config, project, number)
+    current = _label_names(issue)
+    in_progress = config["issues_in_progress_label"]
+    ready = config["issues_ready_label"]
+    target = _state_from_labels(current, in_progress, ready)
+    labels = [name for name in current if name not in (in_progress, ready)]
+    if target == "in-progress":
+        labels.append(in_progress)
+    elif target == "open":
+        labels.append(ready)
+    update_issue(config, project, number, {"state": "open", "labels": labels})
+    fields["state"] = target
+    vibe_tickets.update(project, tid, **fields)
+    return tid
 
 
 def delete_ticket_connected(project, config, ticket_id):
