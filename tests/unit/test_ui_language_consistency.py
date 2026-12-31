@@ -1895,6 +1895,9 @@ class ToastLanguageTest(UiLanguageConsistencyBase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # _post_run resolves "proj" via vibe.ppath under the workspace
+        # root; provide a real project directory there.
+        (cls.root / "proj" / ".vibe").mkdir(parents=True, exist_ok=True)
         cls.messages_by_lang = {
             lang: cls._handler_messages(lang) for lang in LANGS
         }
@@ -1907,7 +1910,8 @@ class ToastLanguageTest(UiLanguageConsistencyBase):
     def _handler_messages(cls, lang):
         option_text = _option_values("ASSIST_OPTIONS")[lang][0]
         handler = vibe_web.H
-        with _backend_language(lang, cls.state_dirs[lang]):
+        with _backend_language(lang, cls.state_dirs[lang],
+                               workspace=cls.root):
             with mock.patch.object(
                     vibe_web.vibe_demo, "is_demo_project",
                     return_value=False), \
@@ -1929,11 +1933,7 @@ class ToastLanguageTest(UiLanguageConsistencyBase):
                     return_value={"option_text": option_text, "text": ""}), \
                 mock.patch.object(
                     vibe_web.vibe_questions, "open_questions",
-                    return_value=[]), \
-                mock.patch.object(
-                    vibe_web.vibe_paths, "current",
-                    return_value=types.SimpleNamespace(
-                        runtime=str(cls.root))):
+                    return_value=[]):
                 messages = {}
                 messages["sandbox_off"] = handler._post_sandbox(
                     object(), {"name": "proj", "action": "off",

@@ -4825,6 +4825,20 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-513 (GET /api/verify in docs/baseline.md dokumentieren): Die in src/vibe/vibe_web.py registrierte Route GET /api/verify (_get_verify) ist in der API-Tabelle von docs/baseline.md mit Status 'vorhanden und automatisiert geprüft' und Beleg (tests/unit/test_verify_result_api.py) nachgetragen; der aufgelöste Baseline-Eintrag für tests.unit.test_baseline_inventory (head_of_vibe) wurde aus tests/verify-baseline.json entfernt. Keine Manifest-Datei geändert, Größen und SHA-256 unverändert."
+  },
+  {
+   "arbeitspaket": "GH-518",
+   "dateien": [
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/verify-baseline.json",
+    "docs/known-issues.md",
+    "docs/features/GH-518.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-518-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-518 (ToastLanguageTest-setUpClass an unvollstaendigem Path-Fake repariert): _handler_messages nutzt statt eines SimpleNamespace ohne workspace den vollstaendigen _FakePaths-Helper aus _backend_language mit workspace=cls.root und legt das Projektverzeichnis proj/.vibe unter cls.root an; alle Toast-Assertions bleiben unveraendert, das Modul tests.unit.test_ui_language_consistency ist mit 57 Tests gruen. Der Baseline-Eintrag (head_of_vibe, AttributeError) in tests/verify-baseline.json und der bekannte Fehler in docs/known-issues.md wurden entfernt. Keine Manifest-Datei geaendert, Groessen und SHA-256 unveraendert."
   }
  ],
  "files": [
