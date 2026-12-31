@@ -659,21 +659,16 @@ def validate_dependencies(project, tid, dependencies):
     Verstoß ``ValueError`` mit Klartext und schreibt nichts.
     """
     if not isinstance(dependencies, list):
-        raise ValueError(
-            "Ungültiges Feld dependencies: Liste von Ticket-IDs erwartet"
-        )
+        raise ValueError("Ungültiges Feld dependencies: Liste von Ticket-IDs erwartet")
     for dep in dependencies:
         if not isinstance(dep, str) or not _ID_RE.match(dep):
-            raise ValueError(
-                "Ungültige Abhängigkeits-ID in dependencies: " + repr(dep)
-            )
+            raise ValueError("Ungültige Abhängigkeits-ID in dependencies: " + repr(dep))
     tid = str(tid or "").strip()
     if tid:
         for dep in dependencies:
             if dep == tid:
                 raise ValueError(
-                    "Selbstabhängigkeit: Ticket " + tid
-                    + " kann nicht von sich selbst abhängen"
+                    "Selbstabhängigkeit: Ticket " + tid + " kann nicht von sich selbst abhängen"
                 )
     seen = set()
     for dep in dependencies:
@@ -682,9 +677,7 @@ def validate_dependencies(project, tid, dependencies):
         seen.add(dep)
     tickets = load(project)
     known = {
-        record.get("id")
-        for record in tickets
-        if isinstance(record, dict) and record.get("id")
+        record.get("id") for record in tickets if isinstance(record, dict) and record.get("id")
     }
     for dep in dependencies:
         if dep not in known:
@@ -716,7 +709,7 @@ def validate_dependencies(project, tid, dependencies):
         stack[-1] = (node, index + 1, path)
         state = color.get(nxt, 0)
         if state == 1:
-            cycle = path[path.index(nxt):] + [nxt] if nxt in path else path + [nxt]
+            cycle = path[path.index(nxt) :] + [nxt] if nxt in path else path + [nxt]
             raise ValueError("Zyklische Abhängigkeit: " + " → ".join(cycle))
         if state == 0 and nxt in graph:
             color[nxt] = 1
