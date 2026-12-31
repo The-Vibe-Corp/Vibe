@@ -49,11 +49,6 @@
           "signature": "sha256:d87cdceebf6ad23d9a1ffb831aca417c23d17f24b05f5cc9bc597b97efe3ed1b"
         },
         {
-          "module": "tests.unit.test_code_quality",
-          "class": "AssertionError",
-          "signature": "sha256:a28ce76894a68cabcaf85082bf604f57c7b0181dd7213405d984b48db7c977ad"
-        },
-        {
           "module": "tests.unit.test_core_cleanup",
           "class": "AssertionError",
           "signature": "sha256:e3f67f62dd56be10961bf1bc496d8973ce4dc311bc9585cde9e6b900397d55b6"
