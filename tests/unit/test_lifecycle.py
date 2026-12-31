@@ -1780,7 +1780,10 @@ class DashboardLifecycleTest(LifecycleFixture):
         # Das Dashboard aus setUp belegt den Port bereits; für den direkten
         # Prozess wird ein eigener Port verwendet.
         self.cli("ui", "stop")
-        self.assertTrue(wait_for(lambda: not self.session_exists("vibe-ui"), 10))
+        # wait_for pollt und kehrt bei Erfolg sofort zurück; grosszuegige
+        # Frist fuer Parallel-Last (8 Jobs), keine verschenkte Zeit im
+        # Normalfall.
+        self.assertTrue(wait_for(lambda: not self.session_exists("vibe-ui"), 60))
 
         port = free_port()
         env = dict(self.env)
@@ -1796,7 +1799,7 @@ class DashboardLifecycleTest(LifecycleFixture):
 
         def direct_health():
             try:
-                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 connection.request("GET", "/api/health")
                 response = connection.getresponse()
                 ok = response.status == 200
@@ -1806,13 +1809,16 @@ class DashboardLifecycleTest(LifecycleFixture):
             except OSError:
                 return False
 
-        self.assertTrue(wait_for(direct_health, 20))
+        # Der separate vibe-web-Prozess braucht unter Parallel-Last
+        # deutlich laenger als 20 s bis zur ersten gesunden Antwort;
+        # wait_for beendet sofort, sobald healthy.
+        self.assertTrue(wait_for(direct_health, 60))
         token = (self.runtime / "web.token").read_text(encoding="utf-8").strip()
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         connection.request(
             "GET", "/api/stream?name=proj&kind=run&t=" + quote(token)
         )
-        connection.sock.settimeout(10)
+        connection.sock.settimeout(30)
         response = connection.getresponse()
         self.assertEqual(response.status, 200)
         self.assertTrue(response.readline().startswith(b"data: "))
@@ -1820,7 +1826,7 @@ class DashboardLifecycleTest(LifecycleFixture):
         process.terminate()
         rest = self.read_stream_to_end(response)
         connection.close()
-        output = process.communicate(timeout=15)[0]
+        output = process.communicate(timeout=60)[0]
 
         self.assertEqual(process.returncode, 0, output)
         self.assertIn("vibe-web beendet.", output)

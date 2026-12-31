@@ -515,13 +515,15 @@ class BlockedPendingRecoveryTest(RunnerGateTestCase):
             [], json.loads(path.read_text(encoding="utf-8")),
             "Geschlossen-Marker wurde nicht geleert")
 
-    def prepare_blocked_pending_package(self, verify_full="true"):
+    def prepare_blocked_pending_package(self, verify_full="true", squash=False):
         """Legt den Legacy-Zustand eines blockierten, gemergten Pakets an.
 
         Ticket ``blocked`` mit dem alten Prüfgrund, ``closed-pending.json``
         nennt F1, die Arbeit ist nach ``main`` gemergt, die Arbeitskopie liegt
         auf dem Paketbranch und im Worktree-Register; ``TICKET-F1.json`` in
         der Arbeitskopie ist ``done`` mit gültigem Commit und Nachweis.
+        Mit ``squash=True`` gelangt die Arbeit als Squash-Commit nach ``main``;
+        der Branchspitzen-Commit ist dann kein Vorfahr des Integrationsstands.
         """
         self.write_project(
             env_text=(
@@ -576,9 +578,17 @@ class BlockedPendingRecoveryTest(RunnerGateTestCase):
         (worktree / "TICKET-F1.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
-        merged = support.git(
-            self.project, "merge", "--ff-only", "-q", "feature/test/f1")
-        self.assertEqual(0, merged.returncode, merged.stdout + merged.stderr)
+        if squash:
+            merged = support.git(
+                self.project, "merge", "--squash", "-q", "feature/test/f1")
+            self.assertEqual(0, merged.returncode,
+                             merged.stdout + merged.stderr)
+            support.commit_all(self.project, "F1: Squash-Merge")
+        else:
+            merged = support.git(
+                self.project, "merge", "--ff-only", "-q", "feature/test/f1")
+            self.assertEqual(0, merged.returncode,
+                             merged.stdout + merged.stderr)
         entry = self.worktree_registry().register(
             project=str(self.project), id="F1", branch="feature/test/f1",
             path=str(worktree), base_commit=old_head)
@@ -633,6 +643,30 @@ class BlockedPendingRecoveryTest(RunnerGateTestCase):
         self.assertEqual("failed", run["state"], run)
         self.assertEqual(result.returncode, run["exit_code"], run)
         self.assertEqual("verify", run.get("error_class"), run)
+
+    def test_normal_run_recovers_blocked_squash_merged_pending_ticket(self):
+        commit = self.prepare_blocked_pending_package(
+            verify_full="true", squash=True)
+        ancestor = support.git(
+            self.project, "merge-base", "--is-ancestor",
+            "feature/test/f1", "main")
+        self.assertNotEqual(
+            0, ancestor.returncode,
+            "Branchspitze ist entgegen dem Squash-Szenario Vorfahr von main")
+
+        result = self.run_runner()
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assert_recovered(commit)
+        combined = result.stdout + result.stderr + self.log()
+        self.assertNotIn(
+            "WARNUNG: Branch feature/test/f1", combined,
+            "Squash-gemergter Paketbranch hinterließ eine Branch-Warnung")
+        self.assertEqual([], self.call_lines(),
+                         "Recovery darf keinen Agenten starten")
+        run = self.latest_run()
+        self.assertEqual("finished", run["state"], run)
+        self.assertEqual(0, run["exit_code"], run)
 
     def test_explicit_resume_of_blocked_pending_package_keeps_agent_loop(self):
         commit = self.prepare_blocked_pending_package(verify_full="true")

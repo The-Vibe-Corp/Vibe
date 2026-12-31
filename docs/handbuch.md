@@ -330,7 +330,10 @@ mit gleichnamigen Knöpfen hinter einem offenen Dialog verwechselt werden.
   oben, erledigte und geschlossene nie. Beim Ziehen zeigt eine Einfügemarke die
   Zielposition, die neue Reihenfolge wird nach dem Ablegen sofort gespeichert.
 - Abgeschlossene Einträge bleiben als Nachweis erhalten und lassen sich nicht
-  löschen; offene bleiben löschbar.
+  löschen; offene bleiben löschbar. Im Detailpanel eines erledigten Eintrags
+  öffnet „Ticket wieder öffnen“ es erneut (Zustand offen; bei GitHub-Bezug mit
+  geöffnetem Issue und passenden Labels); die bisherigen Nachweise bleiben
+  erhalten.
 - Ein **Entwurf** ist noch nicht zur Bearbeitung freigegeben. **Ohne Nachweis**
   bedeutet, dass ein erledigter Eintrag weder Prüfung noch Commit vorweisen
   kann. Beides erklärt ein Tooltip direkt am Eintrag.
