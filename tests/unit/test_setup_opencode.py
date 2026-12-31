@@ -4030,14 +4030,18 @@ class KeySyncOnAddSelectTest(OpencodeFixture):
 
     def _sync_recorder(self, result):
         observed = []
+        observed_checks = []
 
         def sync(*args, **kwargs):
             selected = vibe_keys.selected_entry(self.paths.state)
             observed.append(selected["name"] if selected else None)
+            record = _read_check_file(self.paths)
+            observed_checks.append(record.get("result") if record else None)
             return result
 
         recorder = Recorder(sync)
         recorder.observed_selected = observed
+        recorder.observed_checks = observed_checks
         return recorder
 
     def _run_with_sync(self, name, body, sync):
@@ -4111,6 +4115,50 @@ class KeySyncOnAddSelectTest(OpencodeFixture):
                     result.get("sync"),
                 )
                 self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_add_and_select_write_pending_before_the_sync(self):
+        """GH-496: Der ``pending``-Stand steht schon, wenn der Sync läuft.
+
+        Vorbedingung: ein alter terminaler Datensatz (``rejected`` bzw.
+        ``ok``) in ``key_check.json``. Aktion: ``add_key`` bzw.
+        ``select_key`` mit aufgezeichnetem Sync. Erwartung: Der Sync sieht
+        bereits ``pending`` (ein Poll während des Syncs darf den Schlüssel
+        nie als verbunden oder mit altem Urteil zeigen), und der
+        geschriebene Datensatz bleibt ``pending`` für den neuen Eintrag.
+        Fehlerfall: pending wird erst nach dem Sync geschrieben oder das
+        alte Prüfergebnis überlebt die Auswahl.
+        """
+        sync = self._sync_recorder((True, "im opencode registriert"))
+        _write_check_file(self.paths, _check_record("rejected"))
+        result = self._run_with_sync(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            sync,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            ["pending"], sync.observed_checks,
+            "add_key synchronisierte, bevor pending geschrieben war")
+        stored = _read_check_file(self.paths)
+        self.assertEqual("pending", stored["result"])
+        self.assertEqual("opencode", stored["name"])
+        self.assertEqual("opencode", stored["provider"])
+
+        sync = self._sync_recorder((True, "im opencode registriert"))
+        _write_check_file(self.paths, _check_record("ok"))
+        result = self._run_with_sync(
+            "select_key",
+            {"action": "select_key", "name": "opencode"},
+            sync,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            ["pending"], sync.observed_checks,
+            "select_key synchronisierte, bevor pending geschrieben war")
+        stored = _read_check_file(self.paths)
+        self.assertEqual("pending", stored["result"])
+        self.assertEqual("opencode", stored["name"])
+        self.assertEqual("opencode", stored["provider"])
 
 
 class ModelsRefreshAfterSyncTest(OpencodeFixture):

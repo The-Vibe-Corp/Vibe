@@ -90,6 +90,17 @@ if [ "$1" = "auth" ]; then
         exit 0 ;;
     esac
     data=$(cat)
+    if [ -n "${VIBE_FAKE_AUTH_IMPORT_DELAY:-}" ] && [ -f "$VIBE_FAKE_AUTH_IMPORT_DELAY" ]; then
+      # GH-496: Einmalige Verzoegerung nur fuer den ersten echten Import.
+      # ``add_key``/``select_key`` schreiben vor dem Sync den ``pending``-
+      # Stand; der Import haelt den Schreibvorgang danach offen, waehrend
+      # die Anmeldeliste (GET/Poll) sofort antwortet. Der Marker wird
+      # verbraucht, damit die spaetere ``check_key``-Synchronisation und
+      # alle Polls schnell bleiben.
+      import_delay="$(cat "$VIBE_FAKE_AUTH_IMPORT_DELAY")"
+      rm -f "$VIBE_FAKE_AUTH_IMPORT_DELAY"
+      sleep "$import_delay"
+    fi
     if [ -n "${VIBE_FAKE_AUTH_IMPORT_FAIL:-}" ] && [ -f "$VIBE_FAKE_AUTH_IMPORT_FAIL" ]; then
       printf 'import failed\\n' >&2
       exit 1
@@ -347,6 +358,7 @@ class SetupUIBase(unittest.TestCase):
         cls.run_subscription_marker = cls.root / "opencode.run.subscription"
         cls.run_delay_marker = cls.root / "opencode.run.delay"
         cls.auth_delay_marker = cls.root / "opencode.auth.delay"
+        cls.auth_import_delay_marker = cls.root / "opencode.auth.import.delay"
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
         cls.models_extra_marker = cls.root / "opencode.models.extra"
@@ -389,6 +401,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_AUTH_EXTRA": str(cls.auth_extra_marker),
             "VIBE_FAKE_AUTH_IMPORT_FAIL": str(cls.import_fail_marker),
             "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
+            "VIBE_FAKE_AUTH_IMPORT_DELAY": str(cls.auth_import_delay_marker),
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
             "VIBE_FAKE_MODELS_EXTRA": str(cls.models_extra_marker),
@@ -471,6 +484,7 @@ class SetupUIBase(unittest.TestCase):
         self.import_fail_marker.unlink(missing_ok=True)
         self.store_file.unlink(missing_ok=True)
         self.auth_delay_marker.unlink(missing_ok=True)
+        self.auth_import_delay_marker.unlink(missing_ok=True)
         self.models_delay_marker.unlink(missing_ok=True)
         self.models_fail_marker.unlink(missing_ok=True)
         self.models_extra_marker.unlink(missing_ok=True)
@@ -3683,6 +3697,7 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         self.run_network_marker.unlink(missing_ok=True)
         self.run_delay_marker.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
+        self.auth_import_delay_marker.unlink(missing_ok=True)
 
     def panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
@@ -3694,6 +3709,18 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         ``reset_key_state`` und ``setUp`` entfernen ihn für alle anderen.
         """
         self.run_delay_marker.write_text(str(seconds), encoding="utf-8")
+
+    def set_auth_import_delay(self, seconds=4):
+        """Verzögert den ersten echten ``auth import`` der Attrappe.
+
+        ``add_key`` schreibt vor dem Sync den ``pending``-Stand; der
+        einmalige Import-Delay hält den Schreibvorgang danach offen,
+        während GET/Polls den ``pending``-Stand schon lesen können. Der
+        Marker wird von der Attrappe verbraucht, sodass die spätere
+        ``check_key``-Synchronisation nicht erneut wartet.
+        """
+        self.auth_import_delay_marker.write_text(
+            str(seconds), encoding="utf-8")
 
     @staticmethod
     def key_check_texts(language):
@@ -3713,6 +3740,7 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                 "reachable": "Erreichbar",
                 "ready": "OpenCode ist bereit.",
                 "rejected_alert": "abgelehnt",
+                "retry": "Erneut prüfen",
                 "not_checked": "nicht geprüft",
                 "timeout_alert": "zeitüberschreitung",
             }
@@ -3730,6 +3758,7 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             "reachable": "Reachable",
             "ready": "OpenCode is ready.",
             "rejected_alert": "rejected",
+            "retry": "Check again",
             "not_checked": "not checked",
             "timeout_alert": "timeout",
         }
@@ -3900,6 +3929,110 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             message="Nach dem Speichern wurde kein automatischer "
                     "check_key-POST mit consent: true gesendet")
         return posts
+
+    def save_key_with_delayed_add_key(self, language, secret,
+                                      rejected=False):
+        """Speichert einen Schlüssel, dessen ``add_key`` verzögert läuft.
+
+        Die Attrappe wartet im ersten ``auth import`` (also im Sync nach
+        dem serverseitigen ``pending``-Schreiben). Gewartet wird, bis der
+        Server den ``pending``-Stand meldet; danach stößt ein
+        ``visibilitychange`` einen Poll an, der den Stand rendert, während
+        ``add_key`` noch läuft. Zurückkommen die mitgeschnittenen POSTs.
+        """
+        self.reset_key_state()
+        if rejected:
+            self.run_rejected_marker.write_text("rejected", encoding="utf-8")
+        self.set_auth_import_delay(4)
+        self.post_language(language)
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        posts = self.capture_opencode_posts()
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Der Schlüsselbereich (Zustand D) erschien nicht")
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        self.wait_until(
+            lambda: self.check_record().get("result") == "pending",
+            timeout=15,
+            message="add_key schrieb keinen pending-Prüfdatensatz, "
+                    "während der Sync verzögert läuft")
+        self.assertEqual(
+            "visible",
+            self.page.evaluate("() => document.visibilityState"),
+            "Der Poll-Trigger visibilitychange braucht einen sichtbaren Tab")
+        # Derselbe Ladevorgang wie beim Rückkehr-Poll: frischer Zustand,
+        # Rendern bei Änderung, Auto-Check nur aus dem pending-Stand.
+        self.page.evaluate(
+            "() => document.dispatchEvent(new Event('visibilitychange'))")
+        return posts
+
+    def assert_quiet_while_add_key_runs(self, language, posts):
+        """Prüft den Zwischenzustand, bis der erste ``check_key`` startet.
+
+        Solange ``add_key`` noch läuft und der Poll den ``pending``-Stand
+        gerendert hat, muss der ruhige Prüfzustand sichtbar bleiben: keine
+        Warnung (role=alert), kein D-Banner und keine Gegenmeldung
+        „kein Anbieter verbunden“ — und noch kein ``check_key``-POST, weil
+        Speichern und Prüfung serialisiert laufen. Der erste
+        ``check_key``-POST beendet die Beobachtung; danach muss genau
+        dieser eine Lauf mit ``consent: true`` stehen.
+        """
+        texts = self.key_check_texts(language)
+        pending = self.panel().locator(
+            "[data-nv-opencode-key-check='pending']")
+        seen_pending = False
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            checks = self.posts_with(posts, "check_key")
+            if checks:
+                break
+            if pending.count() > 0 and pending.first.is_visible():
+                if not seen_pending:
+                    seen_pending = True
+                    pending_text = pending.first.inner_text() or ""
+                    for phrase in texts["running"]:
+                        self.assertIn(
+                            phrase, pending_text,
+                            "Der ruhige Zustand während add_key nennt %r "
+                            "nicht (%s): %r"
+                            % (phrase, language, pending_text))
+                panel_text = self.panel().inner_text() or ""
+                self.assertEqual(
+                    [], self.visible_alert_texts(),
+                    "Während add_key steht eine Fehlermeldung im Panel "
+                    "(%s): %r" % (language, panel_text))
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-banner='D']").count(),
+                    "Während add_key steht das D-Banner im Panel (%s): %r"
+                    % (language, panel_text))
+                for phrase in texts["forbidden"]:
+                    self.assertNotIn(
+                        phrase, panel_text,
+                        "Während add_key steht die Gegenmeldung %r (%s) "
+                        "weiter im Panel: %r" % (phrase, language, panel_text))
+            elif seen_pending:
+                self.fail(
+                    "Der ruhige Prüfzustand verschwand, während add_key "
+                    "noch lief (%s); Panel: %r"
+                    % (language, self.panel().inner_text() or ""))
+            self.page.wait_for_timeout(150)
+        self.assertTrue(
+            seen_pending,
+            "Während add_key wurde nie der ruhige Prüfzustand gerendert; "
+            "Panel: %r" % (self.panel().inner_text() or ""))
+        checks = self.posts_with(posts, "check_key")
+        self.assertEqual(
+            1, len(checks),
+            "Nach add_key startete nicht genau ein check_key (%s): %r"
+            % (language, posts))
+        self.assertIs(
+            True, checks[0].get("consent"),
+            "check_key ohne consent: true: " + repr(checks[0]))
 
     def assert_secret_nowhere(self, secret):
         self.assertNotIn(secret, self.panel().inner_text() or "")
@@ -4360,6 +4493,164 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             + repr(self.run_log_lines()))
         self.assert_secret_nowhere(secret)
         self.assert_no_page_errors()
+
+    def test_delayed_add_key_with_pending_poll_stays_quiet_then_connected(self):
+        """Vorbedingung: Zustand D; ``add_key`` wartet im Sync nach dem
+        serverseitigen ``pending``-Schreiben.
+
+        Aktion: Schlüssel speichern und während des laufenden ``add_key``
+        einen Poll mit dem ``pending``-Stand rendern lassen. Erwartung:
+        der ruhige Prüfzustand bleibt sichtbar — keine rote Fehlermeldung,
+        kein D-Banner und kein „Noch kein Modellanbieter verbunden“ /
+        „No model provider is connected yet“ — und kein ``check_key``
+        läuft parallel zum Speichern. Nach dem Abschluss von ``add_key``
+        startet genau ein ``check_key`` mit ``consent: true``; der
+        gültige Schlüssel endet in Verbunden/Erreichbar/Bereit
+        (Connected/Reachable/Ready) in beiden Sprachen.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                secret = "sk-" + "KeyCheck" + language + "SlowAdd1234"
+                posts = self.save_key_with_delayed_add_key(language, secret)
+                self.assert_quiet_while_add_key_runs(language, posts)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F"
+                    and self.check_record().get("result") == "ok",
+                    timeout=30,
+                    message="Nach dem verzögerten add_key wurde F/ok "
+                            "nicht erreicht")
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: all(
+                        phrase in (self.panel().inner_text() or "")
+                        for phrase in (texts["connected"],
+                                       texts["reachable"],
+                                       texts["ready"])),
+                    timeout=20,
+                    message="Verbunden/Erreichbar/Bereit fehlt nach der "
+                            "Prüfung in " + language)
+                self.assert_connected_ready_texts(language)
+                self.assert_no_pending_busy_or_loading(
+                    "nach der Prüfung mit verzögertem add_key")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "add_key")),
+                    "add_key lief nicht genau einmal: " + repr(posts))
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "check_key")),
+                    "check_key lief nicht genau einmal: " + repr(posts))
+                self.assert_check_posted_after_save(posts)
+                self.assertEqual(
+                    1, len(self.run_log_lines()),
+                    "Die Prüfung rief run nicht genau einmal auf: "
+                    + repr(self.run_log_lines()))
+                self.wait_until(
+                    lambda: self.guide_provider_state() == "done",
+                    timeout=20,
+                    message="Die Karte provider ist nach der Prüfung "
+                            "nicht erledigt")
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
+    def test_delayed_add_key_with_pending_poll_then_rejected_with_retry(self):
+        """Vorbedingung: wie oben, aber die Attrappe lehnt ``run`` ab.
+
+        Aktion: Schlüssel mit verzögertem ``add_key`` und zwischen-
+        zeitlichem ``pending``-Poll speichern. Erwartung: derselbe ruhige
+        Zwischenzustand ohne Fehlermeldung, D-Banner oder Gegenmeldung
+        und ohne paralleles ``check_key``; danach genau ein ``check_key``
+        mit ``consent: true`` und ein echter Prüffehler (Ablehnung,
+        role=alert) mit Retry-Knopf („Erneut prüfen“ / „Check again“).
+        Erneut prüfen nach Wegfall der Ablehnungs-Attrappe führt ohne
+        Neuladen zu F mit Verbunden/Erreichbar/Bereit.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                secret = "sk-" + "KeyCheck" + language + "SlowAddRej1234"
+                posts = self.save_key_with_delayed_add_key(
+                    language, secret, rejected=True)
+                self.assert_quiet_while_add_key_runs(language, posts)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "D"
+                    and self.check_record().get("result") == "rejected",
+                    timeout=30,
+                    message="Nach dem verzögerten add_key wurde "
+                            "D/rejected nicht erreicht")
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: any(
+                        texts["rejected_alert"] in alert.lower()
+                        for alert in self.visible_alert_texts()),
+                    timeout=20,
+                    message="Die Ablehnung zeigt keine sichtbare Warnung "
+                            "in " + language + ": "
+                            + repr(self.visible_alert_texts()))
+                self.assert_no_pending_busy_or_loading(
+                    "nach der Ablehnung mit verzögertem add_key")
+                panel_text = self.panel().inner_text() or ""
+                self.assertNotIn(
+                    texts["ready"], panel_text,
+                    "Abgelehnter Schlüssel gilt als bereit")
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-setup-badge='connected']").count(),
+                    "Abgelehnter Schlüssel trägt die Connected-Badge")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "check_key")),
+                    "Die abgelehnte Prüfung lief nicht genau einmal: "
+                    + repr(posts))
+                self.assertEqual(
+                    1, len(self.run_log_lines()),
+                    "Die Ablehnung rief run nicht genau einmal auf: "
+                    + repr(self.run_log_lines()))
+
+                retry = self.panel().locator(
+                    "[data-nv-opencode-key-check-retry]")
+                self.wait_until(
+                    lambda: retry.count() > 0 and retry.first.is_visible(),
+                    timeout=15,
+                    message="Die Ablehnung bietet keinen Retry-Knopf "
+                            "[data-nv-opencode-key-check-retry]")
+                self.assertIn(
+                    texts["retry"], retry.first.inner_text() or "",
+                    "Der Retry-Knopf heißt nicht %r (%s): %r"
+                    % (texts["retry"], language,
+                       retry.first.inner_text() or ""))
+
+                self.run_rejected_marker.unlink(missing_ok=True)
+                retry.first.click()
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F"
+                    and self.check_record().get("result") == "ok",
+                    timeout=30,
+                    message="Nach dem Retry wurde F/ok nicht erreicht")
+                self.wait_until(
+                    lambda: all(
+                        phrase in (self.panel().inner_text() or "")
+                        for phrase in (texts["connected"],
+                                       texts["reachable"],
+                                       texts["ready"])),
+                    timeout=20,
+                    message="Verbunden/Erreichbar/Bereit fehlt nach dem "
+                            "Retry in " + language)
+                self.assert_connected_ready_texts(language)
+                self.assert_no_pending_busy_or_loading("nach dem Retry")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "add_key")),
+                    "add_key lief nicht genau einmal: " + repr(posts))
+                self.assertEqual(
+                    2, len(self.posts_with(posts, "check_key")),
+                    "Ablehnung plus Retry müssen je einen check_key "
+                    "senden: " + repr(posts))
+                self.assert_check_posted_after_save(posts)
+                self.assertEqual(
+                    2, len(self.run_log_lines()),
+                    "Ablehnung und Retry müssen je einmal run rufen: "
+                    + repr(self.run_log_lines()))
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
 
 
 class ProviderModelCheckUITest(SetupUIBase):

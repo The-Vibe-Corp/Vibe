@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-496",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_setup_opencode.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-496.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-496-review-2.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-496 (Restproblem nach #508: Speichern und Schluesselpruefung serialisieren): bin/web/nova-setup.js gibt openCodePost bei laufender OpenCode-Aktion ein eigenes Skip-Ergebnis statt null zurueck und behandelt es in allen Aufrufern als No-op; runKeyCheck wertet einen wegen opencodeBusy uebersprungenen check_key nicht mehr als Prueffehler, setzt keinen roten Fehlerzustand und rendert nach Freigabe von keyCheckActive den Endzustand. maybeAutoCheckKey, scheduleKeyCheck und requestKeyCheck starten waehrend laufendem add_key/select_key keinen Check; nach Abschluss laeuft genau ein check_key. openCodeKeyCheckRunning zeigt den ruhigen Pending-Status auch waehrend Schluessel-Schreibvorgang und aktiver Pruefung (vorrangig vor altem rejected/unchecked) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus. Abgelehnte Schluessel behalten den role=alert und erhalten den Erneut-pruefen-Knopf mit Retry. Browser-Tests decken verzoegertes add_key mit zwischenzeitlichem pending-Poll bis Connected/Reachable/Ready sowie Ablehnung mit Retry ab; der Unit-Test bestaetigt pending vor dem Sync fuer add_key und select_key. Groesse und SHA-256 von bin/web/nova-setup.js erneuert."
+  },
+  {
    "arbeitspaket": "GH-517",
    "dateien": [
     "docs/features/GH-415.md",
@@ -5057,9 +5072,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 326724,
+   "bytes": 327957,
    "path": "bin/web/nova-setup.js",
-   "sha256": "529c2570aef7fe1757b2df091e2ae304ac26dcd62b92ef56ba4d177dc1a6169c"
+   "sha256": "a3161e187c5910fd5e6c059ec063e26bf0f427bf2aae933ddaaf833e0cc5ce9b"
   },
   {
    "bytes": 48193,
