@@ -4924,6 +4924,31 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-530 (Bazzite- und Host-spezifische Inhalte aus Vibe entfernt): Bazzite-Namen und -Sonderfälle aus Starter, Setup, Distro-/Guide-Erkennung, mitgelieferten Guides, Tests und lebender Dokumentation entfernt; unveränderliche Systeme werden generisch über /run/ostree-booted und das ostree-Token in ID/ID_LIKE/VARIANT_ID erkannt. Der host-spezifische Standardcontainer android-dev wurde durch einen leeren Standard ersetzt: ohne Konfiguration (VIBE_CONTAINER oder config container) nimmt der Starter keinen Container an und die CLI betritt keinen Distrobox-Container. Die host-gebundene Abnahmeanleitung wurde durch die hostneutrale docs/abnahme.md ersetzt; Tests, Doku und Größen/SHA-256 der geänderten Programmdateien sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-537",
+   "dateien": [
+    "bin/web/nova-home.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-setup.js",
+    "docs/features/GH-537.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-537-review-1.md",
+    "docs/reviews/GH-537-review-2.md",
+    "tests/browser/test_home_ui.py",
+    "tests/browser/test_project_ui.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_github_issues.py",
+    "tests/unit/test_lifecycle.py",
+    "tests/unit/test_output_view_api.py",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_work_packages.py",
+    "tests/verify-baseline.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-537 (Statusanzeigen nach Aktionen/Reload sofort und widerspruchsfrei aktualisieren): nova-setup.js zeigt vor dem ersten /api/setup-State einen Ladezustand statt 0 von 6, blendet während Sync/Refresh einen Aktualisierungshinweis ein, reiht einen währenddessen ausgelösten Sync als genau einen Nachlauf ein und stellt nach select_model mit refresh:true das gewählte Modell optimistisch dar, bis GET /api/setup/opencode den Serverstand liefert. nova-project.js zählt alle sechs Übersichtskacheln über Arbeitspakete, Bugs und Feedback (inkl. Entwürfe) mit präzisierten Titeln; nova-home.js beschriftet die Kachel ausdrücklich als Offene Arbeitspakete (inkl. Entwürfe). Browser-Tests mit verzögerten Antworten und ein Unit-Test zur Zählweise decken die Zwischenzustände ab; tests/verify-baseline.json entfernt den inzwischen grünen test_runner_package_gates-Eintrag (head_of_vibe). Größen/SHA-256 der geänderten Web-Dateien sind aktualisiert; nach dem Runner-Full-Lauf wurden die drei lastabhängigen Alt-Tests gehärtet (test_lifecycle: Start-/Stream-Fristen, test_output_view_api: ignore_cleanup_errors im Fixture, test_setup: Start-Deadline und HTTP-Timeout für /api/setup), statt sie zu baselinigen."
   }
  ],
  "files": [
@@ -5038,9 +5063,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 23888,
+   "bytes": 24525,
    "path": "bin/web/nova-home.js",
-   "sha256": "d87bf0f371b6199359ce186f6f7bc630a55152ff31ead7b6e82374e28eebb117"
+   "sha256": "1417de62ad6066ce15f7b536e16bf94d67cbc03f656bb27526d7c88b5143819c"
   },
   {
    "bytes": 10123,
@@ -5083,9 +5108,9 @@
    "sha256": "ee2fadb59a211e77c0ee84766c7869e65de76d98e3d81bb139caed625ae2b362"
   },
   {
-   "bytes": 52490,
+   "bytes": 55464,
    "path": "bin/web/nova-project.js",
-   "sha256": "fabd7dc58fe5226a4ea11c846cc1e16fc514681e10981b1fa62b187260e6f9f8"
+   "sha256": "9f9d9c4265615d7ac84e973a508c09a3e8c799c9a759628226139a4940e03520"
   },
   {
    "bytes": 45274,
@@ -5108,9 +5133,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 327957,
+   "bytes": 330454,
    "path": "bin/web/nova-setup.js",
-   "sha256": "a3161e187c5910fd5e6c059ec063e26bf0f427bf2aae933ddaaf833e0cc5ce9b"
+   "sha256": "0ab783605865c081c804bebbf867c52b25383cbc6170e44f505d9aa7b4136cbf"
   },
   {
    "bytes": 48193,

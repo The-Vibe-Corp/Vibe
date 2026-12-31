@@ -378,6 +378,107 @@ class AP22HomeTest(unittest.TestCase):
                         for char in (open_count.inner_text() or "")),
                     "Die offene-Pakete-Zahl enthält keine Zahl")
 
+    def test_home_open_count_label_includes_drafts_and_matches_project_tiles(self):
+        """Vorbedingung: Projekt ``proj`` mit offenem Paket, Entwurf-Paket,
+        Entwurf-Bug und erledigten Einträgen im Ticketspeicher, DE.
+
+        Aktion: Startseite öffnen und die Projektkarte für ``proj``
+        lesen, dann die Projektübersicht desselben Projekts öffnen.
+        Erwartung: Die sichtbare Beschriftung lautet ausdrücklich
+        „Offene Arbeitspakete (inkl. Entwürfe)“, ``[data-nv-open-count]``
+        zählt 3 (AP-1 offen, AP-2 Entwurf, B1 Bug-Entwurf; Erledigte
+        zählen nicht), und der Heimwert entspricht der Summe der fünf
+        nicht erledigten Übersichtskacheln (open+progress+blocked+
+        waiting+draft derselben Zählweise).
+        """
+        store = self.projects["proj"] / ".vibe" / "tickets.json"
+
+        def restore_store():
+            store.unlink(missing_ok=True)
+            # Projektliste des Servers ist kurz zwischengespeichert;
+            # einmal neu einlesen lassen, damit Folgefaelle den
+            # Markdown-Stand sehen.
+            body = json.dumps({"language": "de"}).encode("utf-8")
+            conn = http.client.HTTPConnection("127.0.0.1", self.port,
+                                              timeout=10)
+            try:
+                conn.request("POST", "/api/language", body=body, headers={
+                    "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                    "Content-Type": "application/json"})
+                conn.getresponse().read()
+            finally:
+                conn.close()
+
+        self.addCleanup(restore_store)
+        stamp = "2026-01-01T00:00:00+00:00"
+
+        def record(tid, title, type="task", state="open", **extra):
+            row = {"id": tid, "title": title, "type": type, "state": state,
+                   "description": "", "github": None, "pr_url": "",
+                   "commit": "", "test": "", "blocked_reason": "",
+                   "waiting_note": "", "priority": "", "dependencies": [],
+                   "created": stamp, "updated": stamp}
+            row.update(extra)
+            return row
+
+        store.write_text(json.dumps({"version": 1, "tickets": [
+            record("AP-1", "Offenes Paket"),
+            record("AP-2", "Entwurf-Paket", state="draft"),
+            record("B1", "Entwurf-Bug", type="bug", state="draft"),
+            record("AP-3", "Erledigtes Paket", state="done",
+                   commit="abcdef1", test="test_ap3"),
+            record("F1", "Erledigtes Feedback", type="feedback",
+                   state="done", commit="abcdef2", test="test_f1"),
+        ]}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        body = json.dumps({"language": "de"}).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/api/language", body=body, headers={
+                "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                "Content-Type": "application/json"})
+            conn.getresponse().read()
+        finally:
+            conn.close()
+        # Die Projektliste des Servers ist kurz zwischengespeichert (2 s).
+        time.sleep(2.5)
+
+        self.boot()
+        card = self.card("proj")
+        card.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: (card.locator("[data-nv-open-count]").inner_text()
+                     or "").strip() == "3",
+            timeout=20,
+            message="Die Heimkachel zaehlt Entwürfe nicht mit oder "
+                    "Erledigte doch: " + repr(card.inner_text()))
+        self.assertIn(
+            "Offene Arbeitspakete (inkl. Entwürfe)", card.inner_text(),
+            "Die Heimkachel benennt die Zählweise nicht ausdrücklich: "
+            + repr(card.inner_text()))
+        home_count = int(
+            card.locator("[data-nv-open-count]").inner_text().strip())
+
+        self.open_project_card("proj")
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.wait_until(
+            lambda: self.page.locator("div[data-nv-tile]").count() == 6,
+            timeout=20, message="Die sechs Projektkacheln fehlen")
+        tile_sum = self.page.evaluate("""() => {
+          let sum = 0;
+          document.querySelectorAll('div[data-nv-tile]').forEach(node => {
+            if (node.getAttribute('data-nv-tile') === 'done') return;
+            const m = (node.innerText || '').match(/\\d+/);
+            sum += m ? parseInt(m[0], 10) : 0;
+          });
+          return sum;
+        }""")
+        self.assertEqual(
+            home_count, tile_sum,
+            "Heimwert und Summe der nicht erledigten Kacheln "
+            "widersprechen sich")
+        self.assert_no_page_errors()
+
     def test_clicking_a_project_opens_the_project_view(self):
         """Vorbedingung: Startseite. Aktion: Projektnamen in der Karte klicken.
 
