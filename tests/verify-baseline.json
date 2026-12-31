@@ -34,11 +34,6 @@
     "head_of_vibe": {
       "failures": [
         {
-          "module": "tests.unit.test_bazzite_starter",
-          "class": "vibe_starter_v017.StarterError",
-          "signature": "sha256:01feccf60df821c0c08252d25f33c7588924902e06b4f7f3a8933c981406dda9"
-        },
-        {
           "module": "tests.unit.test_code_quality",
           "class": "AssertionError",
           "signature": "sha256:a28ce76894a68cabcaf85082bf604f57c7b0181dd7213405d984b48db7c977ad"

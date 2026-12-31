@@ -179,10 +179,16 @@ class StarterFixture(unittest.TestCase):
         self.write_token(token)
         return opener_for(self.health_payload(instance))
 
+    @staticmethod
+    def fake_which(name):
+        """Löst jeden Werkzeugnamen unabhängig vom Host zu einem fiktiven Pfad auf."""
+        return f"/usr/bin/{name}"
+
     def start(self, opener, runner, **kwargs):
         kwargs.setdefault("inside", True)
         kwargs.setdefault("sleeper", lambda _: None)
         kwargs.setdefault("timeout", 2)
+        kwargs.setdefault("which", self.fake_which)
         return self.starter.start(self.paths, self.env, runner=runner, opener=opener, **kwargs)
 
 
@@ -334,7 +340,9 @@ class StartBehaviourTest(StarterFixture):
         message = str(caught.exception)
         self.assertIn("Start", message)
         self.assertNotIn(token, message)
-        self.starter.report_error(self.paths, message, self.env, runner=runner)
+        self.starter.report_error(
+            self.paths, message, self.env, runner=runner, which=self.fake_which
+        )
 
         log = self.runtime / "desktop-starter.log"
         self.assertTrue(log.is_file())
@@ -407,6 +415,18 @@ class StartBehaviourTest(StarterFixture):
             self.start(self.running(), self.starter.run)
         self.assertIn("Browser", str(caught.exception))
         self.assertIn("nicht ausführbar", str(caught.exception))
+
+    def test_missing_xdg_open_is_reported_and_no_browser_is_launched(self):
+        self.env.pop("VIBE_BROWSER", None)
+
+        def which_without_xdg_open(name):
+            return None if name == "xdg-open" else self.fake_which(name)
+
+        runner = Recorder()
+        with self.assertRaises(self.starter.StarterError) as caught:
+            self.start(self.running(), runner, which=which_without_xdg_open)
+        self.assertIn("xdg-open", str(caught.exception))
+        self.assertEqual(runner.commands(), [])
 
     def test_token_change_is_used_on_every_launch(self):
         opener = self.running("tok-erst-1")

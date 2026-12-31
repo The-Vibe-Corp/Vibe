@@ -283,14 +283,14 @@ def split_command(value):
     return shlex.split(text)
 
 
-def browser_command(environ):
+def browser_command(environ, which=None):
     custom = (environ.get("VIBE_BROWSER") or "").strip()
     if custom:
         argv = split_command(custom)
         if not argv:
             raise StarterError("VIBE_BROWSER ist leer.")
         return argv
-    browser = shutil.which("xdg-open")
+    browser = (which or shutil.which)("xdg-open")
     if browser is None:
         raise StarterError(
             "xdg-open wurde nicht gefunden; die Weboberfläche kann nicht "
@@ -299,8 +299,8 @@ def browser_command(environ):
     return [browser]
 
 
-def open_browser(url, environ, runner):
-    argv = browser_command(environ) + [url]
+def open_browser(url, environ, runner, which=None):
+    argv = browser_command(environ, which=which) + [url]
     completed = _call(runner, argv, 30, environ)
     if completed.returncode != 0:
         detail = _output(completed) or f"Exit-Code {completed.returncode}"
@@ -398,7 +398,7 @@ def start(paths, environ=None, runner=None, opener=None, inside=None,
                 )
             url = dashboard_url(paths, token)
             log_line(paths, "Dashboard läuft bereits; Browser wird geöffnet.")
-            open_browser(url, environ, runner)
+            open_browser(url, environ, runner, which=which)
             return Outcome("running", url)
 
         if state == "foreign":
@@ -439,7 +439,7 @@ def start(paths, environ=None, runner=None, opener=None, inside=None,
             )
         url = dashboard_url(paths, token)
         log_line(paths, "Dashboard gestartet; Browser wird geöffnet.")
-        open_browser(url, environ, runner)
+        open_browser(url, environ, runner, which=which)
         return Outcome("started", url)
 
 
