@@ -1,6 +1,17 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-516",
+   "dateien": [
+    "docs/features/GH-516.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-516-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-516 (tests.unit.test_core_cleanup, ruff format fuer src/vibe): Bereits durch GH-512 (Commit 6864705) erledigt. Auf dem Paket-Startstand 6737832 liefert ruff format --check src/vibe Exit 0 (57 Dateien formatiert), tests.unit.test_core_cleanup ist mit 2 Tests gruen und tests/verify-baseline.json enthaelt keinen head_of_vibe-Eintrag fuer das Modul mehr. Keine Programmdatei, Testdatei, Ruff-Konfiguration oder Baseline geaendert; Manifestgroessen und SHA-256 bleiben unveraendert. Feature-Eintrag und Index-Link ergaenzt."
+  },
+  {
    "arbeitspaket": "GH-515",
    "dateien": [
     "src/vibe/vibe_packages.py",
