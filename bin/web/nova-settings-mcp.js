@@ -236,7 +236,19 @@ async function fillMcp(section, token) {
                 {kind: 'error'});
               return;
             }
-            active = !active;
+            if (typeof (answer && answer.enabled) === 'boolean') {
+              active = answer.enabled;
+            } else {
+              var fresh = await api('/api/mcp') || {};
+              data = fresh;
+              servers = Array.isArray(fresh.servers) ? fresh.servers : [];
+              var found = servers.find(function (item) {
+                return item && item.scope === server.scope
+                  && item.name === name;
+              });
+              if (found) active = found.enabled !== false;
+            }
+            server.enabled = active;
             var badge = NV.stateBadge({on: active});
             badge.setAttribute('data-nv-mcp-state', '');
             state.replaceWith(badge);

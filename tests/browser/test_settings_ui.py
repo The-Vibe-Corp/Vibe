@@ -4044,6 +4044,116 @@ class McpLayoutTest(F34SettingsBrowserTest):
                 server_name, {}).get("enabled"),
             "Der Umschaltzustand ist nicht in der MCP-Konfiguration "
             "persistiert: " + repr(config.get("mcp")))
+
+        # Nach dem Neuladen zeigt dieselbe Karte denselben Zustand wie
+        # GET /api/mcp und die Konfigurationsdatei — kein lokal
+        # umgeklappter, nicht persistierter Zustand.
+        self.page.reload()
+        self.page.locator("main#nv-main").wait_for(
+            state="visible", timeout=25000)
+        self.open_settings()
+        card = cards.first
+        card.wait_for(state="visible", timeout=20000)
+        card_state = card.locator("span[data-nv-mcp-state]")
+        card_toggle = card.locator("button[data-nv-action='mcp-toggle']")
+        card_state.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            (card_state.inner_text() or "").strip(),
+            ("Inaktiv", "Inactive") if was_enabled else ("Aktiv", "Active"),
+            "Nach dem Neuladen weicht der Kartenzustand vom persistierten "
+            "Zustand ab: " + repr((card_state.inner_text() or "").strip()))
+        self.assertIn(
+            (card_toggle.inner_text() or "").strip(),
+            ("Aktivieren", "Activate", "Enable") if was_enabled
+            else ("Deaktivieren", "Deactivate", "Disable"),
+            "Nach dem Neuladen weicht der Knopftext ab: "
+            + repr((card_toggle.inner_text() or "").strip()))
+        self.wait_until(
+            lambda: mcp_enabled() is (not was_enabled), timeout=15,
+            message="Nach dem Neuladen meldet GET /api/mcp einen anderen "
+                    "Zustand: " + repr(mcp_enabled()))
+
+        # Verbindungstest auf der deaktivierten Karte: die Deaktivierung
+        # wird schnell gemeldet, statt eine Verbindung zu versuchen.
+        if was_enabled:
+            card.locator("[data-nv-action='mcp-test']").click()
+            test_result = card.locator("[data-nv-mcp-result]")
+            self.wait_until(
+                lambda: re.search(
+                    r"deaktiviert|disabled|inaktiv|nicht aktiv",
+                    test_result.inner_text() or "", re.I) is not None,
+                timeout=15,
+                message="Der Verbindungstest auf der deaktivierten Karte "
+                        "meldet die Deaktivierung nicht: "
+                        + repr(test_result.inner_text()
+                               if test_result.count() else ""))
+
+        # Zweite Richtung über denselben echten Umschalter: Karte, GET und
+        # Datei zeigen wieder den Ausgangszustand — weiterhin ohne
+        # Voll-Neurender (Render-Zähler nach dem Neuladen).
+        render_before = self.nv_render_count()
+        card_toggle.click()
+        self.wait_until(
+            lambda: mcp_enabled() is was_enabled, timeout=15,
+            message="Der zweite Umschaltzustand ist nicht über GET /api/mcp "
+                    "persistiert: " + repr(mcp_enabled()))
+        config = json.loads(
+            (self.root / "home" / ".config" / "opencode" / "opencode.json")
+            .read_text(encoding="utf-8"))
+        self.assertIs(
+            was_enabled,
+            (config.get("mcp") or {}).get("servers", {}).get(
+                server_name, {}).get("enabled"),
+            "Der zweite Umschaltzustand ist nicht in der MCP-Konfiguration "
+            "persistiert: " + repr(config.get("mcp")))
+        self.wait_until(
+            lambda: (card_state.inner_text() or "").strip() in (
+                ("Aktiv", "Active") if was_enabled else ("Inaktiv", "Inactive")),
+            timeout=15,
+            message="Die Statuspille wechselt beim zweiten Umschalten "
+                    "nicht zurück (beobachtet: "
+                    + repr((card_state.inner_text() or "").strip()) + ")")
+        self.assertIn(
+            (card_state.inner_text() or "").strip(),
+            ("Aktiv", "Active") if was_enabled else ("Inaktiv", "Inactive"),
+            "Die Statuspille wechselt beim zweiten Umschalten nicht zurück: "
+            + repr((card_state.inner_text() or "").strip()))
+        self.assertIn(
+            (card_toggle.inner_text() or "").strip(),
+            ("Deaktivieren", "Deactivate", "Disable") if was_enabled
+            else ("Aktivieren", "Activate", "Enable"),
+            "Der Knopftext wechselt beim zweiten Umschalten nicht zurück: "
+            + repr((card_toggle.inner_text() or "").strip()))
+        self.assertEqual(
+            render_before, self.nv_render_count(),
+            "Der MCP-Umschalter vollneu-rendered (NV.render wurde während "
+            "des zweiten Umschaltens aufgerufen)")
+
+        # Auch nach erneutem Neuladen stimmen Karte, GET und Datei überein.
+        self.page.reload()
+        self.page.locator("main#nv-main").wait_for(
+            state="visible", timeout=25000)
+        self.open_settings()
+        card = cards.first
+        card.wait_for(state="visible", timeout=20000)
+        card_state = card.locator("span[data-nv-mcp-state]")
+        card_toggle = card.locator("button[data-nv-action='mcp-toggle']")
+        card_state.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            (card_state.inner_text() or "").strip(),
+            ("Aktiv", "Active") if was_enabled else ("Inaktiv", "Inactive"),
+            "Nach dem zweiten Neuladen weicht der Kartenzustand ab: "
+            + repr((card_state.inner_text() or "").strip()))
+        self.assertIn(
+            (card_toggle.inner_text() or "").strip(),
+            ("Deaktivieren", "Deactivate", "Disable") if was_enabled
+            else ("Aktivieren", "Activate", "Enable"),
+            "Nach dem zweiten Neuladen weicht der Knopftext ab: "
+            + repr((card_toggle.inner_text() or "").strip()))
+        self.wait_until(
+            lambda: mcp_enabled() is was_enabled, timeout=15,
+            message="Nach dem zweiten Neuladen meldet GET /api/mcp einen "
+                    "anderen Zustand: " + repr(mcp_enabled()))
         # Der Scope wird im Bearbeitungsformular (Edit-View) gewählt —
         # GH-57 öffnet das MCP-Formular in NV.editView statt im Kontext-Panel.
         edit = cards.first.locator("button[data-nv-action='mcp-edit']")

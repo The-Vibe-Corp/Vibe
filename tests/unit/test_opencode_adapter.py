@@ -751,6 +751,45 @@ class WebMcpSaveApiTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def mcp_request(self, method, path, payload=None):
+        body = None if payload is None else json.dumps(
+            payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Host": "127.0.0.1:%d" % self.port,
+            "X-Token": self.token,
+        }
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def mcp_post(self, payload):
+        status, body = self.mcp_request("POST", "/api/mcp", payload)
+        return status, json.loads(body), body
+
+    def write_mcp_config(self, servers):
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(
+            json.dumps({"mcp": {"servers": servers}}, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+
+    def file_entry(self, name):
+        data = json.loads(self.config.read_text(encoding="utf-8"))
+        return data["mcp"]["servers"][name]
+
+    def api_enabled(self, name):
+        status, body = self.mcp_request("GET", "/api/mcp")
+        self.assertEqual(status, 200, body)
+        for server in json.loads(body).get("servers") or []:
+            if server.get("name") == name:
+                return server.get("enabled")
+        self.fail("Server %r fehlt in GET /api/mcp: %s" % (name, body))
+
     def test_save_success_message_has_no_version_hint(self):
         status, body = self.save_request()
 
@@ -763,6 +802,74 @@ class WebMcpSaveApiTest(unittest.TestCase):
         self.assertNotIn("Hinweis", message)
         written = self.config.read_text(encoding="utf-8")
         self.assertIn('"servers"', written)
+
+    def test_toggle_without_enabled_reports_resulting_state_and_persists_both_ways(self):
+        """Ohne ``enabled`` negiert der Web-Handler den gespeicherten Zustand.
+
+        Erwartung: ``POST /api/mcp`` mit ``action:"toggle"`` antwortet 200 mit
+        ``ok:true`` und dem resultierenden Zustand als ``enabled`` (bool,
+        oberste Ebene der Envelope); die echte ``opencode.json`` und
+        ``GET /api/mcp`` zeigen denselben Zustand — in beiden Richtungen.
+        """
+        self.write_mcp_config({
+            "umschalter": {
+                "type": "local", "command": ["echo"], "enabled": True,
+            },
+        })
+
+        status, data, body = self.mcp_post(
+            {"action": "toggle", "scope": "global", "name": "umschalter"})
+        self.assertEqual(status, 200, body)
+        self.assertIs(data.get("ok"), True, body)
+        self.assertIn("enabled", data, body)
+        self.assertIsInstance(data["enabled"], bool, body)
+        self.assertIs(data["enabled"], False, body)
+        entry = self.file_entry("umschalter")
+        self.assertIs(entry.get("enabled"), False, entry)
+        self.assertIs(entry.get("disabled"), True, entry)
+        self.assertIs(self.api_enabled("umschalter"), False)
+
+        status, data, body = self.mcp_post(
+            {"action": "toggle", "scope": "global", "name": "umschalter"})
+        self.assertEqual(status, 200, body)
+        self.assertIs(data.get("ok"), True, body)
+        self.assertIs(data.get("enabled"), True, body)
+        entry = self.file_entry("umschalter")
+        self.assertIs(entry.get("enabled"), True, entry)
+        self.assertIs(entry.get("disabled"), False, entry)
+        self.assertIs(self.api_enabled("umschalter"), True)
+
+    def test_connection_test_against_persisted_disabled_server_starts_no_process(self):
+        """Ein persistiert deaktivierter Server wird über die Web-API nicht getestet.
+
+        Erwartung: ``POST /api/mcp`` mit ``action:"test"`` meldet die
+        Deaktivierung (``ok:false`` mit Meldung) und startet den lokalen
+        Befehl nicht — die Markerdatei, die der Befehl beim Start anlegen
+        würde, bleibt aus.
+        """
+        marker = self.root / "mcp-test-marker.txt"
+        marker.unlink(missing_ok=True)
+        self.write_mcp_config({
+            "deaktiviert": {
+                "type": "local",
+                "command": [
+                    sys.executable, "-c",
+                    "open(%r, 'w', encoding='utf-8').write('gestartet')" % str(marker),
+                ],
+                "enabled": False,
+                "disabled": True,
+            },
+        })
+
+        _status, data, body = self.mcp_post(
+            {"action": "test", "scope": "global", "name": "deaktiviert"})
+
+        self.assertIs(data.get("ok"), False, body)
+        self.assertRegex(
+            body, r"(?i)deaktiviert|disabled|inaktiv|nicht aktiv")
+        self.assertFalse(
+            marker.exists(),
+            "Der Verbindungstest startete den deaktivierten Serverprozess")
 
 
 if __name__ == "__main__":

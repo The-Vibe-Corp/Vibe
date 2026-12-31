@@ -4754,6 +4754,7 @@ class H(BaseHTTPRequestHandler):
                 ok, msg = True, "Gelöscht (Sicherung in config-backups)"
             elif act == "toggle":
                 en = vibe_mcp.toggle(scope, name)
+                extra["enabled"] = bool(en)
                 ok, msg = True, "aktiviert" if en else "deaktiviert"
             elif act == "test":
                 extra["result"] = vibe_mcp.test(scope, name or None, entry)
