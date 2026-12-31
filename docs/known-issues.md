@@ -86,7 +86,12 @@ an accepted signature only for the named environment.
 - **Evidence:** The single test passes in isolation on both the GH-510
   worktree (1 test OK, 2.954 s) and the unchanged scratch baseline copy
   (1 test OK, 3.007 s); no package change touches that module, so this is
-  consistent with a pre-existing load-dependent flake.
+  consistent with a pre-existing load-dependent flake. The GH-541 `full` run
+  (4770 tests, 125/126 modules, exit 7) hit the same module signature with
+  `test_post_project_guide_saved_skipped_and_retracked`; the isolated test
+  passed on the GH-541 worktree (3.658 s) and on its unchanged baseline
+  (4.203 s), and no GH-541 change touches that module. A full parallel run on
+  the unchanged baseline was not performed.
 - **Next step:** Make the setup HTTP fixture wait robust under parallel load
   or raise its timeout; do not add a baseline entry for a flaky unit test.
 

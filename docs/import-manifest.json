@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-541",
+   "dateien": [
+    "bin/web/nova.css",
+    "tests/browser/test_work_ui.py",
+    "docs/features/GH-541.md",
+    "docs/features/README.md",
+    "docs/features/current/support-chat.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-541-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-541 (Assistent-Launcher ueberdeckt im Ticket-Detailpanel den Loeschen-Knopf): bin/web/nova.css gibt dem schwebenden Assistenten bei geoeffnetem Kontext-Panel (body[data-nv-context-open=true]) einen seitlichen Versatz neben das rechte Panel (Launcher ab 600px, offenes Chatfenster ab 880px, ueber die vorhandene Breite --nv-toast-context); auf schmalen Viewports liegt das offene Chatfenster hinter dem Kontext-Panel (z-index 68 unter Panel 69, weiter ueber der Edit-View 67) und unter 600px erhaelt das Panel unten Innenabstand fuer den unversetzten Launcher; Links-Position und Vollbild bleiben unveraendert. tests/browser/test_work_ui.py ergaenzt AssistantLauncherOverlapTest fuer 1440x1000, 1280x800 und 375x800 in den Chat-Zustaenden closed, open und min mit getBoundingClientRect, elementFromPoint auf der Knopfmitte, echtem Mittelpunkt-Klick samt Bestaetigungsdialog und Launcher-Erreichbarkeit nach Panel-Schluss. Lebende Doku support-chat.md, Feature-Eintrag GH-541.md, README-Index und Manifestgroesse/SHA-256 von bin/web/nova.css aktualisiert. known-issues.md vermerkt das erneute Auftreten des bereits dokumentierten lastabhaengigen test_setup-Timeouts im GH-541-full-Lauf."
+  },
+  {
    "arbeitspaket": "GH-517",
    "dateien": [
     "docs/features/GH-415.md",
@@ -5067,9 +5082,9 @@
    "sha256": "aab36f0f0f3e05aadc598c7c4fed48895970b7fb4999cf193ff9ef745887d9dc"
   },
   {
-   "bytes": 147208,
+   "bytes": 148334,
    "path": "bin/web/nova.css",
-   "sha256": "f23d428d3abac4b0f400a5d2fabf5d82362829d5ea47986ace5b9d5b6e837a6d"
+   "sha256": "a1926bb989e83fe197c3aaf12c41e94e2c3c76890528aac551f64f94c93666e0"
   },
   {
    "bytes": 332,

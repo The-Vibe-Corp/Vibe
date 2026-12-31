@@ -999,6 +999,319 @@ class DeleteTest(AP22WorkBrowserTest):
         self.assert_clean_page()
 
 
+class AssistantLauncherOverlapTest(AP22WorkBrowserTest):
+    """Der schwebende Assistent darf den Lösch-Knopf im Detailpanel nicht
+    verdecken.
+
+    Das gemeinsame AP22-Fixture hat von sich aus keinen Vibe-Agenten; diese
+    Klasse legt je Test ``vibe-agent.md`` mit der Rolle ``vibe`` bereit
+    (Muster aus ``test_chat_ui``), damit der Assistent verfügbar ist. Es wird
+    keine Nachricht gesendet: Öffnen/Minimieren/Schließen legt nur eine
+    Sitzung an und ruft kein Modell auf, eine opencode-Attrappe ist dafür
+    nicht nötig. Agent, Profil und Chat-Sitzungen werden im ``tearDown``
+    entfernt, damit der gemeinsame Server für die übrigen Fälle chatfrei
+    bleibt.
+    """
+
+    VIBE_AGENT = """---
+    description: Vibe support chat
+    mode: primary
+    model: opencode/vibe-modell
+    ---
+
+    You are Nova, the support chat of Vibe.
+    """
+
+    def setUp(self):
+        # AP22 registriert ``self._on_dialog``; die überschriebene Fassung
+        # verwirft Bestätigungen, statt sie anzunehmen (siehe unten).
+        super().setUp()
+        # Deutsch wie im Befund: Die längeren Knopftexte (Zustand setzen,
+        # Bearbeiten, Löschen) schieben den Lösch-Knopf unter den Launcher;
+        # auf Englisch rückt er so weit nach links, dass die Mitte den
+        # Launcher nicht trifft und der Fehlerfall unsichtbar bliebe.
+        self.post_language("de")
+        self._install_vibe_agent()
+
+    def tearDown(self):
+        try:
+            super().tearDown()
+        finally:
+            self._remove_vibe_agent()
+
+    def _on_dialog(self, dialog):
+        """Bestätigung verwerfen, damit der Fixture-Eintrag erhalten bleibt."""
+        self.dialogs.append(dialog.type + ": " + dialog.message)
+        dialog.dismiss()
+
+    # ---------- Fixture: Vibe-Agent nur für diese Klasse ----------
+
+    @property
+    def _agents_dir(self):
+        return self.root / "home" / ".config" / "opencode" / "agents"
+
+    def _install_vibe_agent(self):
+        self._agents_dir.mkdir(parents=True, exist_ok=True)
+        (self._agents_dir / "vibe-agent.md").write_text(
+            self.VIBE_AGENT, encoding="utf-8")
+        (self.state_dir / "profiles.json").write_text(
+            json.dumps({"rollen": {"vibe-agent": "vibe"}}), encoding="utf-8")
+
+    def _remove_vibe_agent(self):
+        (self._agents_dir / "vibe-agent.md").unlink(missing_ok=True)
+        (self.state_dir / "profiles.json").unlink(missing_ok=True)
+        chat_dir = self.log_dir / "chat"
+        if chat_dir.is_dir():
+            for item in chat_dir.glob("*.json"):
+                item.unlink(missing_ok=True)
+
+    # ---------- Chat-Zustände bei geschlossenem Detailpanel ----------
+
+    def _chat_root(self):
+        return self.page.locator("div.nv-chat[data-nv-chat]")
+
+    def _chat_state(self):
+        root = self._chat_root()
+        return root.get_attribute("data-nv-chat-state") if root.count() else None
+
+    def _launcher(self):
+        return self.page.locator("button[data-nv-chat-launcher]")
+
+    def _wait_chat_state(self, expected):
+        self.wait_until(
+            lambda: self._chat_state() == expected, timeout=15,
+            message="Chat-Zustand %r wird nicht erreicht" % expected)
+
+    def _open_chat_via_launcher(self):
+        launcher = self._launcher()
+        launcher.wait_for(state="visible", timeout=15000)
+        launcher.click()
+        self._wait_chat_state("open")
+
+    def _set_chat_state(self, target):
+        """Chat-Zustand mit echten Knöpfen vor dem Panel-Öffnen herstellen.
+
+        Der Zustand wird bewusst bei geschlossenem Detailpanel gewählt: Eine
+        Lösung darf den Chat bei offenem Panel versetzen, ausblenden oder
+        schließen. In all diesen Fällen muss der Lösch-Knopf klickbar sein,
+        ohne dass der Test eine bestimmte Darstellung des Chats im Panel
+        erzwingt.
+        """
+        current = self._chat_state()
+        if current == target:
+            return
+        if target == "open":
+            self._open_chat_via_launcher()
+        elif target == "min":
+            if current != "open":
+                self._open_chat_via_launcher()
+            self.page.locator("button[data-nv-chat-minimize]").click()
+            self._wait_chat_state("min")
+        elif target == "closed":
+            if current == "min":
+                self._open_chat_via_launcher()
+            self.page.locator("button[data-nv-chat-close]").click()
+            self._wait_chat_state("closed")
+        else:  # noqa: B904 - ungültiger Zielzustand ist ein Testfehler
+            raise AssertionError("Unbekannter Chat-Zielzustand: " + repr(target))
+
+    # ---------- Detailpanel ----------
+
+    def _open_detail(self):
+        # Nur Vorbedingung: JS-Klick auf die Karte, damit ein offener Chat
+        # (vor allem auf schmalen Viewports) das Öffnen nicht blockiert.
+        # Geprüft wird unten der echte Mausklick auf die Knopfmitte.
+        self.card("AP-101").evaluate("el => el.click()")
+        detail = self.page.locator("[data-nv-ticket-detail='AP-101']").first
+        detail.wait_for(state="visible", timeout=20000)
+        delete = detail.locator(
+            "button[data-nv-action='ticket-delete']").first
+        delete.wait_for(state="visible", timeout=20000)
+        # Wie ein Nutzer: den Knopf in den sichtbaren Bereich des
+        # scrollbaren Panels bringen, falls er darunter liegt.
+        delete.scroll_into_view_if_needed()
+        return detail
+
+    def _close_detail(self):
+        detail = self.page.locator("[data-nv-ticket-detail='AP-101']").first
+        if detail.count() and detail.is_visible():
+            self.page.locator("[data-nv-context-close]").click()
+            detail.wait_for(state="hidden", timeout=10000)
+
+    # ---------- Mittelpunkt des Lösch-Knopfes ----------
+
+    def _delete_geometry(self):
+        return self.page.evaluate("""() => {
+          const del = document.querySelector(
+            "[data-nv-ticket-detail='AP-101'] "
+            + "button[data-nv-action='ticket-delete']");
+          const chat = document.querySelector("div.nv-chat[data-nv-chat]");
+          if (!del) return {found: false};
+          const rect = del.getBoundingClientRect();
+          const centerX = rect.left + rect.width / 2;
+          const centerY = rect.top + rect.height / 2;
+          const hit = document.elementFromPoint(centerX, centerY);
+          const describe = node => node ? {
+            tag: node.tagName.toLowerCase(),
+            className: String(node.className || ''),
+            action: node.getAttribute('data-nv-action') || '',
+            text: String(node.textContent || '').trim().slice(0, 40),
+          } : null;
+          return {
+            found: true,
+            left: rect.left, top: rect.top,
+            right: rect.right, bottom: rect.bottom,
+            width: rect.width, height: rect.height,
+            centerX: centerX, centerY: centerY,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            hit: describe(hit),
+            hitIsDelete: !!hit && (hit === del || del.contains(hit)),
+            hitInChat: !!hit && !!chat && chat.contains(hit),
+            chatState: chat ? chat.getAttribute('data-nv-chat-state') : null,
+          };
+        }""")
+
+    def _stable_delete_geometry(self):
+        geometry = self._delete_geometry()
+        for _ in range(12):
+            self.page.wait_for_timeout(150)
+            again = self._delete_geometry()
+            if (again.get("found") == geometry.get("found")
+                    and again.get("left") == geometry.get("left")
+                    and again.get("top") == geometry.get("top")
+                    and again.get("right") == geometry.get("right")
+                    and again.get("bottom") == geometry.get("bottom")
+                    and again.get("hitIsDelete") == geometry.get("hitIsDelete")):
+                return again
+            geometry = again
+        return geometry
+
+    def _assert_delete_centre_clickable_and_click(self, label):
+        dialogs_before = len(self.dialogs)
+        geo = self._stable_delete_geometry()
+        evidence = "%s: geo=%s dialogs=%s" % (label, geo, self.dialogs)
+        self.assertTrue(
+            geo["found"], "Lösch-Knopf fehlt im Detailpanel. " + evidence)
+        self.assertGreaterEqual(
+            geo["left"], 0,
+            "Lösch-Knopf ist links außerhalb des Viewports. " + evidence)
+        self.assertGreaterEqual(
+            geo["top"], 0,
+            "Lösch-Knopf ist oben außerhalb des Viewports. " + evidence)
+        self.assertLessEqual(
+            geo["right"], geo["viewportWidth"],
+            "Lösch-Knopf ist rechts nicht vollständig im Viewport. "
+            + evidence)
+        self.assertLessEqual(
+            geo["bottom"], geo["viewportHeight"],
+            "Lösch-Knopf ist unten nicht vollständig im Viewport. "
+            + evidence)
+        self.assertTrue(
+            geo["hitIsDelete"],
+            "Mitte des Lösch-Knopfes ist verdeckt "
+            "(elementFromPoint trifft nicht den Knopf). " + evidence)
+        self.assertFalse(
+            geo["hitInChat"],
+            "Mitte des Lösch-Knopfes liegt im Assistenten "
+            "(elementFromPoint). " + evidence)
+
+        self.page.mouse.click(geo["centerX"], geo["centerY"])
+        self.wait_until(
+            lambda: len(self.dialogs) > dialogs_before, timeout=10,
+            message="Mausklick auf die Lösch-Knopfmitte öffnet keine "
+                    "Bestätigung. " + evidence)
+        dialog = self.dialogs[-1]
+        self.assertTrue(
+            dialog.startswith("confirm"),
+            "Der Mittelpunkt-Klick öffnet keinen Bestätigungsdialog: "
+            + evidence)
+        self.assertIn(
+            "AP-101", dialog,
+            "Der Bestätigungsdialog nennt nicht das geöffnete Ticket: "
+            + evidence)
+        # Der Dialog wird vom Handler verworfen; der Eintrag muss bleiben.
+        self.assertIn(
+            "AP-101", self.records(),
+            "Nach dem Verwerfen der Bestätigung fehlt der Eintrag: "
+            + evidence)
+
+    def _exercise_chat_states(self, width, height):
+        self.page.set_viewport_size({"width": width, "height": height})
+        self.open_work()
+        self._launcher().wait_for(state="visible", timeout=20000)
+        for state in ("closed", "open", "min"):
+            with self.subTest(
+                    viewport="%dx%d" % (width, height), chat_state=state):
+                self._set_chat_state(state)
+                self._open_detail()
+                try:
+                    self._assert_delete_centre_clickable_and_click(
+                        "viewport %dx%d, chat %s" % (width, height, state))
+                finally:
+                    self._close_detail()
+
+    # ---------- Fälle ----------
+
+    def test_delete_centre_clickable_at_1440x1000_in_every_chat_state(self):
+        """Vorbedingung: Vibe-Agent vorhanden, Detailpanel zu ``AP-101``.
+
+        Aktion: Chat in ``closed``, ``open`` und ``min`` bringen, Panel
+        öffnen, ``elementFromPoint`` auf der Lösch-Knopfmitte prüfen und
+        diesen Mittelpunkt echt klicken.
+
+        Erwartung: Der Knopf liegt vollständig im Viewport, sein Mittelpunkt
+        trifft den Knopf (nicht den Assistenten) und der Klick öffnet die
+        Bestätigung. Fehlerfall: Launcher/Chatpanel verdeckt die Mitte, der
+        Klick geht an den Assistenten.
+        """
+        self._exercise_chat_states(1440, 1000)
+        self.assert_clean_page()
+
+    def test_delete_centre_clickable_at_1280x800_in_every_chat_state(self):
+        """Wie der Desktop-Fall bei schmalerer Fensterbreite (1280x800):
+        Lösch-Knopf vollständig sichtbar und Mittelpunkt in jedem
+        Chat-Zustand klickbar."""
+        self._exercise_chat_states(1280, 800)
+        self.assert_clean_page()
+
+    def test_delete_centre_clickable_at_mobile_375x800_in_every_chat_state(self):
+        """Wie der Desktop-Fall am mobilen Breakpoint (375x800, unter der
+        768er-Grenze): Lösch-Knopf vollständig sichtbar und Mittelpunkt in
+        jedem Chat-Zustand klickbar, auch wenn das offene Chatpanel fast
+        die ganze Breite einnimmt."""
+        self._exercise_chat_states(375, 800)
+        self.assert_clean_page()
+
+    def test_launcher_opens_chat_after_detail_panel_is_closed(self):
+        """Vorbedingung: Assistent verfügbar, Chat geschlossen.
+
+        Aktion: Detailpanel öffnen und wieder schließen, dann den Launcher
+        klicken.
+
+        Erwartung: Der Launcher ist ohne Panel sichtbar und öffnet den Chat
+        (Zustand ``open``, Panel sichtbar). Fehlerfall: Eine Lösung versteckt
+        oder entfernt den Assistenten dauerhaft, statt nur die Überdeckung
+        im Panel zu vermeiden.
+        """
+        self.page.set_viewport_size({"width": 1440, "height": 1000})
+        self.open_work()
+        self._launcher().wait_for(state="visible", timeout=20000)
+        self.assertEqual("closed", self._chat_state())
+        self._open_detail()
+        self._close_detail()
+
+        launcher = self._launcher()
+        launcher.wait_for(state="visible", timeout=20000)
+        launcher.click()
+        self._wait_chat_state("open")
+        self.assertTrue(
+            self.page.locator("section[data-nv-chat-panel]").is_visible(),
+            "Das Chatpanel erscheint nach dem Launcher-Klick nicht")
+        self.assertIn("AP-101", self.records())
+        self.assert_clean_page()
+
+
 class FeedbackCreateTest(AP22WorkBrowserTest):
     def test_create_bug_and_feedback_entries(self):
         """Vorbedingung: Arbeit geöffnet.
