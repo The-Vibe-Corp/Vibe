@@ -905,9 +905,7 @@ def verify_bg(vibe, name, mode):
             except OSError:
                 pass
         return False, message
-    threading.Thread(
-        target=_watch_verify, args=(proc, state_path, run_id), daemon=True
-    ).start()
+    threading.Thread(target=_watch_verify, args=(proc, state_path, run_id), daemon=True).start()
     return True, "Prüfung gestartet"
 
 

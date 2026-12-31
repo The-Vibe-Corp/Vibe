@@ -232,8 +232,13 @@ def binary_path(name, which=None, environ=None):
 
 
 def probe(
-    name=None, state_dir=None, binary=None, runner=None, timeout=10,
-    environ=None, lang="de",
+    name=None,
+    state_dir=None,
+    binary=None,
+    runner=None,
+    timeout=10,
+    environ=None,
+    lang="de",
 ):
     """Prüft, ob der Harness startbar ist, ohne eine Modellaufgabe zu senden.
 
@@ -358,9 +363,7 @@ def setup_plan(name, which=None, npm_prefix=None):
     }
 
 
-def install(
-    name, which=None, runner=None, timeout=300, environ=None, npm_prefix=None
-):
+def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix=None):
     """Führt den Registry-Befehl der Installation aus und prüft danach erneut.
 
     Der Befehl kommt nur aus ``setup_plan`` (B18: Aufrufargumente laufen
