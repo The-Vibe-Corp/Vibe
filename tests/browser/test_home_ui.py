@@ -378,6 +378,107 @@ class AP22HomeTest(unittest.TestCase):
                         for char in (open_count.inner_text() or "")),
                     "Die offene-Pakete-Zahl enthält keine Zahl")
 
+    def test_home_open_count_label_includes_drafts_and_matches_project_tiles(self):
+        """Vorbedingung: Projekt ``proj`` mit offenem Paket, Entwurf-Paket,
+        Entwurf-Bug und erledigten Einträgen im Ticketspeicher, DE.
+
+        Aktion: Startseite öffnen und die Projektkarte für ``proj``
+        lesen, dann die Projektübersicht desselben Projekts öffnen.
+        Erwartung: Die sichtbare Beschriftung lautet ausdrücklich
+        „Offene Arbeitspakete (inkl. Entwürfe)“, ``[data-nv-open-count]``
+        zählt 3 (AP-1 offen, AP-2 Entwurf, B1 Bug-Entwurf; Erledigte
+        zählen nicht), und der Heimwert entspricht der Summe der fünf
+        nicht erledigten Übersichtskacheln (open+progress+blocked+
+        waiting+draft derselben Zählweise).
+        """
+        store = self.projects["proj"] / ".vibe" / "tickets.json"
+
+        def restore_store():
+            store.unlink(missing_ok=True)
+            # Projektliste des Servers ist kurz zwischengespeichert;
+            # einmal neu einlesen lassen, damit Folgefaelle den
+            # Markdown-Stand sehen.
+            body = json.dumps({"language": "de"}).encode("utf-8")
+            conn = http.client.HTTPConnection("127.0.0.1", self.port,
+                                              timeout=10)
+            try:
+                conn.request("POST", "/api/language", body=body, headers={
+                    "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                    "Content-Type": "application/json"})
+                conn.getresponse().read()
+            finally:
+                conn.close()
+
+        self.addCleanup(restore_store)
+        stamp = "2026-01-01T00:00:00+00:00"
+
+        def record(tid, title, type="task", state="open", **extra):
+            row = {"id": tid, "title": title, "type": type, "state": state,
+                   "description": "", "github": None, "pr_url": "",
+                   "commit": "", "test": "", "blocked_reason": "",
+                   "waiting_note": "", "priority": "", "dependencies": [],
+                   "created": stamp, "updated": stamp}
+            row.update(extra)
+            return row
+
+        store.write_text(json.dumps({"version": 1, "tickets": [
+            record("AP-1", "Offenes Paket"),
+            record("AP-2", "Entwurf-Paket", state="draft"),
+            record("B1", "Entwurf-Bug", type="bug", state="draft"),
+            record("AP-3", "Erledigtes Paket", state="done",
+                   commit="abcdef1", test="test_ap3"),
+            record("F1", "Erledigtes Feedback", type="feedback",
+                   state="done", commit="abcdef2", test="test_f1"),
+        ]}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        body = json.dumps({"language": "de"}).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/api/language", body=body, headers={
+                "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                "Content-Type": "application/json"})
+            conn.getresponse().read()
+        finally:
+            conn.close()
+        # Die Projektliste des Servers ist kurz zwischengespeichert (2 s).
+        time.sleep(2.5)
+
+        self.boot()
+        card = self.card("proj")
+        card.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: (card.locator("[data-nv-open-count]").inner_text()
+                     or "").strip() == "3",
+            timeout=20,
+            message="Die Heimkachel zaehlt Entwürfe nicht mit oder "
+                    "Erledigte doch: " + repr(card.inner_text()))
+        self.assertIn(
+            "Offene Arbeitspakete (inkl. Entwürfe)", card.inner_text(),
+            "Die Heimkachel benennt die Zählweise nicht ausdrücklich: "
+            + repr(card.inner_text()))
+        home_count = int(
+            card.locator("[data-nv-open-count]").inner_text().strip())
+
+        self.open_project_card("proj")
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.wait_until(
+            lambda: self.page.locator("div[data-nv-tile]").count() == 6,
+            timeout=20, message="Die sechs Projektkacheln fehlen")
+        tile_sum = self.page.evaluate("""() => {
+          let sum = 0;
+          document.querySelectorAll('div[data-nv-tile]').forEach(node => {
+            if (node.getAttribute('data-nv-tile') === 'done') return;
+            const m = (node.innerText || '').match(/\\d+/);
+            sum += m ? parseInt(m[0], 10) : 0;
+          });
+          return sum;
+        }""")
+        self.assertEqual(
+            home_count, tile_sum,
+            "Heimwert und Summe der nicht erledigten Kacheln "
+            "widersprechen sich")
+        self.assert_no_page_errors()
+
     def test_clicking_a_project_opens_the_project_view(self):
         """Vorbedingung: Startseite. Aktion: Projektnamen in der Karte klicken.
 
@@ -422,6 +523,109 @@ class AP22HomeTest(unittest.TestCase):
         self.assertFalse(
             self.page.locator("[data-nv-guide]").is_visible(),
             "Der Einstiegshinweis erscheint nach dem Reload wieder")
+
+    def test_home_content_renders_while_setup_is_pending_then_guide_appears(self):
+        """Vorbedingung: Projekte ``proj`` und ``zweit``, frisches Profil.
+
+        Aktion: ``GET /api/setup`` abfangen und unbeantwortet lassen; die
+        Startseite booten; danach die Antwort mit einem gültigen
+        Einrichtungsstand freigeben.
+        Erwartung: Projektliste, Projektkarten und das Formular
+        ``[data-nv-new-project]`` sind sichtbar, solange ``GET /api/setup``
+        noch aussteht; nach der Antwort zeigt ``[data-nv-guide]`` die
+        Fortschrittskarte mit ``[data-nv-setup-progress]``, sechs
+        Schritt-Chips und dem Weiter-Knopf, ohne JavaScript-Fehler.
+        Vor der Korrektur blockiert ``Promise.all`` in ``nova-home.js`` die
+        gesamte Startseite, bis ``/api/setup`` antwortet.
+        """
+        pending = []
+        held = []
+
+        def hold_setup(route):
+            request = route.request
+            if (request.method == "GET"
+                    and request.url.split("?", 1)[0].endswith("/api/setup")):
+                pending.append(route)
+                return
+            route.continue_()
+
+        self.page.route("**/api/setup*", hold_setup)
+        try:
+            self.page.goto(self.base + "/#t=" + self.token)
+            self.wait_until(
+                lambda: self.page.locator(
+                    "section[data-nv-projects]").is_visible()
+                and all(self.card(name).is_visible()
+                        for name in ("proj", "zweit"))
+                and self.page.locator(
+                    "[data-nv-new-project]").is_visible(),
+                timeout=6,
+                message="Die Startseite zeigt ihre Inhalte nicht, solange "
+                "GET /api/setup noch aussteht")
+            self.wait_until(
+                lambda: bool(pending), timeout=5,
+                message="GET /api/setup wurde nicht abgefangen")
+            held = pending[:]
+            pending.clear()
+
+            step_ids = ("systemcheck", "opencode", "vibe_agent", "security",
+                        "workspace", "finish")
+            steps = [
+                {"id": step_id,
+                 "state": "done" if step_id == "systemcheck" else "open",
+                 "code": "systemcheck_ok" if step_id == "systemcheck" else "",
+                 "params": {}, "message": "", "hint": "", "updated": None}
+                for step_id in step_ids
+            ]
+            payload = {"ok": True, "done": 1, "total": 6,
+                       "conflict": False, "first_run": False,
+                       "project_guide": "open", "steps": steps}
+            for route in held:
+                route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(payload))
+            held = []
+
+            guide = self.page.locator("section[data-nv-guide]")
+            guide.wait_for(state="visible", timeout=10000)
+            progress = guide.locator("[data-nv-setup-progress]")
+            progress.wait_for(state="visible", timeout=10000)
+            progress_text = (progress.inner_text() or "").strip()
+            self.assertRegex(
+                progress_text, r"\b1\b",
+                "Die Fortschrittskarte nennt nicht einen erledigten Schritt: "
+                + repr(progress_text))
+            self.assertRegex(
+                progress_text, r"\b6\b",
+                "Die Fortschrittskarte nennt nicht sechs Schritte: "
+                + repr(progress_text))
+            chips = guide.locator("[data-nv-setup-chip]")
+            self.assertEqual(
+                6, chips.count(),
+                "Die Fortschrittskarte zeigt nicht sechs Schritt-Chips")
+            self.assertEqual(
+                list(step_ids),
+                chips.evaluate_all(
+                    "nodes => nodes.map(n => "
+                    "n.getAttribute('data-nv-setup-chip'))"),
+                "Die Schritt-Chips stehen nicht in der Reihenfolge des Assistenten")
+            continue_button = guide.locator("[data-nv-setup-continue]")
+            self.assertEqual(
+                1, continue_button.count(),
+                "Der Fortschrittskarte fehlt der Weiter-Knopf")
+            self.assertTrue(
+                continue_button.first.is_visible(),
+                "Der Weiter-Knopf der Fortschrittskarte ist nicht sichtbar")
+            self.assertTrue(
+                self.card("proj").is_visible(),
+                "Die Projektkarten verschwinden, sobald die Einrichtungskarte kommt")
+            self.assert_no_page_errors()
+        finally:
+            for route in held + pending:
+                try:
+                    route.abort()
+                except Exception:  # noqa: BLE001 - Aufraeumen darf nicht maskieren
+                    pass
 
     def test_types_and_create_project_navigates_to_assistant(self):
         """Vorbedingung: Vorlagen ``generic`` und ``web`` installiert.

@@ -18,19 +18,18 @@ NV.views.home = async function home(context, token) {
   var projects = [];
   var types = [];
   var roots = [];
-  var setup = null;
+  /* GH-547: Der Einrichtungszustand wird im Hintergrund geladen und blockiert
+     die Startseite nicht, weil GET /api/setup teure Prüfungen auslösen kann.
+     Ein Fehler dort lässt die Startseite intakt und fällt auf das bisherige
+     statische Banner zurück. */
+  var setupPromise = api('/api/setup').catch(function () { return null; });
   try {
-    /* ON-1: Der Einrichtungszustand lädt parallel mit den übrigen
-       Startseitendaten; ein Fehler dort lässt die Startseite intakt und
-       fällt auf das bisherige statische Banner zurück. */
     var data = await Promise.all([
-      api('/api/projects'), api('/api/types'), api('/api/roots'),
-      api('/api/setup').catch(function () { return null; })
+      api('/api/projects'), api('/api/types'), api('/api/roots')
     ]);
     projects = data[0] || [];
     types = data[1] || [];
     roots = data[2] || [];
-    setup = data[3] || null;
   } catch (error) {
     if (NV.stale(token)) return;
     document.getElementById('nv-main').replaceChildren(
@@ -40,16 +39,6 @@ NV.views.home = async function home(context, token) {
     return;
   }
   if (NV.stale(token)) return;
-
-  /* Frische Installation: einmalig den Assistenten öffnen und als gesehen
-     markieren. Danach leitet die Startseite nie wieder automatisch um. */
-  if (setup && setup.first_run) {
-    try { await api('/api/setup', {action: 'seen'}); }
-    catch (error) { /* Redirect bleibt trotzdem der nächste sinnvolle Schritt */ }
-    if (NV.stale(token)) return;
-    NV.navigate('#/setup');
-    return;
-  }
 
   var main = document.getElementById('nv-main');
 
@@ -147,7 +136,8 @@ NV.views.home = async function home(context, token) {
         el('span', {class: 'nv-pill', 'data-nv-run-state': '', 'data-state': state}, label),
         el('span', {class: 'nv-pill nv-type', 'data-nv-type': ''}, String(row.type || ''))),
       el('div', {class: 'nv-row nv-muted nv-project-meta', style: rowStyle},
-        el('span', {}, tr('Offene Arbeitspakete') + ': '),
+        el('span', {title: tr('Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe')},
+          tr('Offene Arbeitspakete (inkl. Entwürfe)') + ': '),
         el('span', {'data-nv-open-count': ''}, String(row.open == null ? 0 : row.open))),
       row.pause_after ? el('span', {class: 'nv-pill nv-warn', 'data-nv-pause-badge': ''}, tr(' Pause')) : null,
       el('div', {class: 'nv-row', style: rowStyle},
@@ -167,21 +157,23 @@ NV.views.home = async function home(context, token) {
      Banner als Fallback erhalten. Schließen wirkt weiter über
      ``nv-guide-dismissed``. */
   var guideCard = null;
-  if (!localStorage.getItem('nv-guide-dismissed')) {
+  function buildGuide(setupState) {
+    if (localStorage.getItem('nv-guide-dismissed')) return null;
     var dismissGuide = el('button', {class: 'nv-btn nv-ghost nv-close nv-guide-close',
       type: 'button', 'data-nv-guide-dismiss': '',
       'aria-label': tr('Hinweis schließen'), title: tr('Hinweis schließen'),
       on: {click: function () {
         localStorage.setItem('nv-guide-dismissed', '1');
         if (guideCard) guideCard.remove();
+        guideCard = null;
       }}}, '×');
-    if (setup && Array.isArray(setup.steps) && setup.steps.length) {
+    if (setupState && Array.isArray(setupState.steps) && setupState.steps.length) {
       var guideSteps = {};
-      setup.steps.forEach(function (entry) {
+      setupState.steps.forEach(function (entry) {
         if (entry && entry.id) guideSteps[entry.id] = entry;
       });
       var stepIds = NV.setup ? NV.setup.stepIds() :
-        setup.steps.map(function (entry) { return String(entry && entry.id || ''); });
+        setupState.steps.map(function (entry) { return String(entry && entry.id || ''); });
       var chips = stepIds.filter(Boolean).map(function (id) {
         var entry = guideSteps[id] || {state: 'open'};
         var name = NV.setup ? NV.setup.stepLabel(id) : id;
@@ -190,29 +182,29 @@ NV.views.home = async function home(context, token) {
           'data-state': String(entry.state || 'open'), href: '#/setup/' + id,
           'aria-label': String(name) + ': ' + String(stateLabel)}, String(name));
       });
-      guideCard = el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
+      return el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
         el('div', {class: 'nv-guide-head'},
           el('span', {class: 'nv-guide-label'}, tr('Einrichtung')), dismissGuide),
         el('p', {class: 'nv-setup-progress', 'data-nv-setup-progress': ''},
-          NV.setup ? NV.setup.progress(setup, true)
+          NV.setup ? NV.setup.progress(setupState, true)
             : tr('Einrichtung: {{n}} von {{total}} Schritten erledigt',
-              {n: setup.done || 0, total: setup.total || 0})),
+              {n: setupState.done || 0, total: setupState.total || 0})),
         el('div', {class: 'nv-guide-steps'}, chips),
         el('div', {class: 'nv-row nv-guide-actions'},
           el('button', {class: 'nv-btn nv-secondary', type: 'button',
             'data-nv-setup-continue': '',
             on: {click: function () { NV.navigate('#/setup'); }}},
             tr('Weiter einrichten'))));
-    } else {
-      guideCard = el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
-        el('div', {class: 'nv-guide-head'},
-          el('span', {class: 'nv-guide-label'}, tr('Erste Schritte')), dismissGuide),
-        el('div', {class: 'nv-guide-steps'},
-          el('span', {class: 'nv-chip'}, tr('Projektordner verbinden')),
-          el('span', {class: 'nv-chip'}, tr('Projekt anlegen oder öffnen')),
-          el('span', {class: 'nv-chip'}, tr('Arbeit starten'))));
     }
+    return el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
+      el('div', {class: 'nv-guide-head'},
+        el('span', {class: 'nv-guide-label'}, tr('Erste Schritte')), dismissGuide),
+      el('div', {class: 'nv-guide-steps'},
+        el('span', {class: 'nv-chip'}, tr('Projektordner verbinden')),
+        el('span', {class: 'nv-chip'}, tr('Projekt anlegen oder öffnen')),
+        el('span', {class: 'nv-chip'}, tr('Arbeit starten'))));
   }
+  guideCard = buildGuide(null);
 
   /* Schnellaktionen: unter den Projekten und bewusst secondary gehalten,
      damit die Neuanlage der einzige primäre Knopf der Seite bleibt. */
@@ -446,6 +438,32 @@ NV.views.home = async function home(context, token) {
   main.replaceChildren(el('h2', {class: 'nv-page-title'}, tr('Start')), ...ordered);
   applySearch();
   NV.refreshBell();
+
+  /* GH-547: Der Einrichtungsstand folgt, sobald GET /api/setup antwortet.
+     Frische Installationen leiten einmalig um; sonst tauscht die
+     Fortschrittskarte das statische Banner an seiner Position aus. */
+  setupPromise.then(function (setupState) {
+    if (NV.stale(token) || !setupState) return;
+    /* Frische Installation: einmalig den Assistenten öffnen und als gesehen
+       markieren. Danach leitet die Startseite nie wieder automatisch um. */
+    if (setupState.first_run) {
+      return api('/api/setup', {action: 'seen'}).catch(function () {}).then(function () {
+        if (NV.stale(token)) return;
+        NV.navigate('#/setup');
+      });
+    }
+    if (localStorage.getItem('nv-guide-dismissed')) return;
+    var nextGuide = buildGuide(setupState);
+    if (!nextGuide) return;
+    if (guideCard && guideCard.parentNode) {
+      guideCard.replaceWith(nextGuide);
+    } else {
+      projectsSection.after(nextGuide);
+    }
+    guideCard = nextGuide;
+  }).catch(function () {
+    /* Startseite bleibt mit dem statischen Banner intakt. */
+  });
 };
 
 /* F34 WP2: neue Texte dieser Ansicht (Schlüssel = deutscher Quelltext). */
@@ -454,12 +472,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
     en: {
       '{{n}} von {{total}} · Treffer {{n}}': '{{n}} of {{total}} · hits {{n}}',
       'Projektordner': 'Project folder',
-      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'The Vibe workspace is reserved for Vibe runtime data. Choose a separate development folder so runtime data and project sources stay apart.'
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'The Vibe workspace is reserved for Vibe runtime data. Choose a separate development folder so runtime data and project sources stay apart.',
+      'Offene Arbeitspakete (inkl. Entwürfe)': 'Open work items (incl. drafts)',
+      'Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe': 'Counts all unfinished work packages, bugs and feedback, including drafts'
     },
     de: {
       '{{n}} von {{total}} · Treffer {{n}}': '{{n}} von {{total}} · Treffer {{n}}',
       'Projektordner': 'Projektordner',
-      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.'
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.',
+      'Offene Arbeitspakete (inkl. Entwürfe)': 'Offene Arbeitspakete (inkl. Entwürfe)',
+      'Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe': 'Zählt alle nicht erledigten Arbeitspakete, Bugs und Feedback inklusive Entwürfe'
     }
   });
 }

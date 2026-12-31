@@ -182,31 +182,40 @@ without a static sidebar.
   *Keine Modelle gefunden.* does not appear until it is done (`GH-336`).
 - Saving or selecting a key starts the light key check: the client posts
   `check_key` with `consent: true`, and a render that still sees a `pending`
-  record schedules the same request once per pending state. The result is
-  stored in `<state>/key_check.json` as `ok`, `rejected`, `unchecked`, or
-  `pending` (still running, no verdict yet). For a matching record, the vault
-  provider counts as connected only for `ok`; since `GH-419` connection itself
-  is derived from `opencode auth list`, so without a matching record (no
-  record yet or a record for another key) the auth-list report decides. A
-  `rejected` key shows a warning in the setup panel and blocks
+  record schedules the same request once per pending state. Saving/selecting
+  the key and the automatic check are serialized (`GH-496`): while the
+  `add_key`/`select_key` POST runs, `pending` polls neither schedule nor start a
+  check; after it completes, exactly one `check_key` runs, and an
+  `openCodePost` call skipped because another OpenCode action is busy is
+  signalled separately and never treated as a check failure or as a red error
+  state. The result is stored in `<state>/key_check.json` as `ok`, `rejected`,
+  `unchecked`, or `pending` (still running, no verdict yet). For a matching
+  record, the vault provider counts as connected only for `ok`; since `GH-419`
+  connection itself is derived from `opencode auth list`, so without a matching
+  record (no record yet or a record for another key) the auth-list report
+  decides. A `rejected` key shows a warning in the setup panel and blocks
   the provider guide card (`provider_key_rejected`); a pending or `unchecked`
   key leaves the guide card open (`provider_key_unchecked`) (`GH-373`).
   While the loaded check record is pending (`access.check.result =
-  pending`) and no local check error is shown, the step shows a dedicated checking notice
-  (`data-nv-opencode-key-check="pending"`, "Prüfung läuft – das kann bis zu
-  einer Minute dauern." / "The check is running – this may take up to a
-  minute.") instead of the state-D banner and the model status item; the
-  access item reads *Wird geprüft …* / *Checking …* and the generic busy and
-  models-loading lines stay hidden, so no contradictory "not connected" or
-  "no model selected" warning appears (`GH-496`). An `unchecked` result is a
-  visible `role="alert"` with *nicht geprüft* / *not checked* and the
-  localized reason (for example *Zeitüberschreitung.* / *Timeout.*)
-  (`GH-496`). If the `check_key` POST fails, aborts, exceeds its 90-second
-  client timeout, or the terminal result cannot be loaded, the step shows an
-  error alert and a *Erneut prüfen* / *Check again* button
-  (`data-nv-opencode-key-check-retry`) whose retry posts `check_key` with
-  `consent: true` again, instead of leaving a permanent checking state
-  (`GH-496`).
+  pending`), a check is active in the client, or an `add_key`/`select_key`
+  POST is running, and no local check error is shown, the step shows a
+  dedicated checking notice (`data-nv-opencode-key-check="pending"`,
+  "Prüfung läuft – das kann bis zu einer Minute dauern." / "The check is
+  running – this may take up to a minute.") instead of the state-D banner and
+  the model status item; the access item reads *Wird geprüft …* / *Checking …*
+  and the generic busy and models-loading lines stay hidden, so no
+  contradictory "not connected" or "no model selected" warning appears while
+  saving or checking (`GH-496`). The running notice takes precedence over an
+  older `rejected`/`unchecked` record while a save or retry is in progress. An
+  `unchecked` result is a visible `role="alert"` with *nicht geprüft* / *not
+  checked* and the localized reason (for example *Zeitüberschreitung.* /
+  *Timeout.*) (`GH-496`). A `rejected` result is a visible `role="alert"` with
+  a *Erneut prüfen* / *Check again* button as well. If the `check_key` POST
+  fails, aborts, exceeds its 90-second client timeout, or the terminal result
+  cannot be loaded, the step shows an error alert and a *Erneut prüfen* /
+  *Check again* button (`data-nv-opencode-key-check-retry`) whose retry posts
+  `check_key` with `consent: true` again, instead of leaving a permanent
+  checking state (`GH-496`).
 - The OpenCode model section explains (`data-nv-opencode-model-help`) that a
   model chosen here becomes the standard model for the coder and reviewer role
   agents and the default team, and that the Vibe agent step asks for its own
@@ -354,7 +363,26 @@ without a static sidebar.
   erledigt`) with clickable step chips and the `Weiter einrichten` button; the
   existing dismiss control stays local (`nv-guide-dismissed`). Only the very
   first start (no progress file and no project) redirects to `#/setup`; the
-  redirect marks the start as `seen` and never repeats.
+  redirect marks the start as `seen` and never repeats. The Home view renders
+  its project content (search, pinned and project cards, quick actions, new
+  project, optional clone, roots) without waiting for `GET /api/setup`: it
+  starts that request in the background, shows the static guide fallback until
+  the answer arrives, and then updates the guide progress card or performs the
+  first-run redirect in place. If the request fails or returns no state, the
+  static fallback guide stays.
+- Before the first `/api/setup` state with a step list arrives — including
+  direct loads of `#/setup/security` or `#/setup/finish` — the progress line
+  shows the localized loading text (*Lade Einrichtung …* / *Loading setup …*)
+  instead of a premature `0 von 6`. While a setup sync or refresh is running,
+  a status hint `[data-nv-setup-updating]` (*wird aktualisiert …* / *updating
+  …*) is visible and the last known progress value stays in place. A sync
+  requested during a running sync is queued as exactly one follow-up and is
+  not dropped (`GH-537`).
+- After a successful `select_model` response that carries `refresh: true`
+  without a full state, the OpenCode status shows the newly selected model
+  immediately while the model list reload hint is visible; the following
+  `GET /api/setup/opencode` remains authoritative and overwrites the
+  optimistic value (`GH-537`).
 - Entry points: a header button (`data-nv-setup-link`) and a quick action on
   the Home view. The step rail is a `tablist` with roving `tabindex`,
   Arrow/Home/End keys, and a visible focus; the layout works at 390 px without
@@ -564,6 +592,16 @@ without a static sidebar.
   attribute. An empty structured payload shows the localized
   `Kein Commit vorhanden` / `No commit available` text; the legacy `last`
   string is used only when `last_commit` is absent (`GH-461`).
+- The six overview tiles (`data-nv-tile`: open, progress, blocked, waiting,
+  done, draft) count all ticket-store entries — work packages, bugs, and
+  feedback — per displayed state; the tile tooltips name that scope, the
+  `open` tile explicitly excludes drafts, and the `draft` tile announces
+  *Noch nicht freigegebene Arbeitspakete, Bugs und Feedback*. A newly created
+  draft bug therefore increases the *Entwurf* tile and appears immediately as
+  the last work package without a manual reload. The Home project card labels
+  its non-done count explicitly as *Offene Arbeitspakete (inkl. Entwürfe)* /
+  *Open work items (incl. drafts)*; its value equals the sum of the five
+  non-done overview tiles (`GH-537`).
 - `GH-67` consolidated the shared sidebar and cleaned up the work view: one
   priority strip on mobile, localized labels, and a single card in the DOM.
   The binding design contracts are in the
@@ -632,7 +670,8 @@ Exact responsive breakpoints and visual styling were not verified here.
 - Language: [AP21](../AP21.md).
 - Work view: [F33](../F33.md), [F34](../F34.md), [GH-56](../GH-56.md),
   [GH-56-design-notes](../GH-56-design-notes.md), [GH-67](../GH-67.md),
-  [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md).
+  [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md),
+  [GH-537](../GH-537.md).
 - Visual style: [GH-94](../GH-94.md), [GH-88](../GH-88.md).
 - Central-agent warning: [GH-323](../GH-323.md).
 - Demo tour and Vibe assistant station: [GH-295](../GH-295.md),

@@ -27,6 +27,7 @@ Living documentation: [Projects and development directories](current/projects.md
 - [F9.md](F9.md) — project assistant for new-project setup
 - [V-008.md](V-008.md) — regression coverage for project administration and templates
 - [GH-415.md](GH-415.md) — development folder rule and example in errors; a root that is itself a repository counts as a project
+- [GH-537.md](GH-537.md) — setup progress, model save, and overview/home tiles update immediately and use consistent counts
 
 ### Work packages, feedback, and ticket store
 
@@ -75,6 +76,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
 - [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated (closure behavior superseded by [GH-501.md](GH-501.md))
 - [GH-423.md](GH-423.md) — assistant commits new README/SPEC; plain-language dirty-tree finding and preselected agent option
+- [GH-548.md](GH-548.md) — recovered blocked squash-merged packages clean up their branch as a verified merge
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
@@ -289,7 +291,8 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-462.md](GH-462.md) — finish missing-step separator, distinct save label for the test-suite editor, and chat reload recovery during a running answer
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
-- [GH-496.md](GH-496.md) — dedicated key-check running state without contradictory warnings, clear failure alert, and retry on check errors
+- [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors
+- [GH-547.md](GH-547.md) — Home view renders project content without waiting for setup probes; guide card and fresh-install redirect follow asynchronously
 
 ### Cross-cutting and internal work
 

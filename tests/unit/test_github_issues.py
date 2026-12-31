@@ -2214,9 +2214,11 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
     def test_work_board_and_mobile_list_include_progress(self):
         """Vorbedingung: Uebersichtskacheln und Arbeit-Reiter.
         Aktion: Kacheldefinitionen, Board und mobile Liste pruefen.
-        Erwartung: Die Uebersicht zaehlt In-Progress-Pakete; die Arbeit zeigt
-        ``nvpTicketCard``-Karten im Board ``[data-nv-board]`` mit den Spalten
-        draft/ready/running und in der mobilen Liste ``[data-nv-work-list]``.
+        Erwartung: Die Uebersicht zaehlt In-Progress-Eintraege aus der
+        kombinierten Liste (Arbeitspakete, Bugs und Feedback); die Arbeit
+        zeigt ``nvpTicketCard``-Karten im Board ``[data-nv-board]`` mit den
+        Spalten draft/ready/running und in der mobilen Liste
+        ``[data-nv-work-list]``.
         Das alte Flachlisten-/Spaltenboard (``.nv-board``/``nvpBoardColumn``)
         existiert nicht mehr.
         Fehlerfall: Zustand ist nur im Parser, nicht in der Oberflaeche, oder
@@ -2226,7 +2228,16 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
         board = js_region(self.text, "function nvpWorkBoard(")
         work = js_region(self.text, "function nvpWorkList(")
         self.assertTrue(overview, "Uebersichts-Kacheln nicht gefunden")
-        self.assertIn("nvpCount(tickets", overview)
+        self.assertRegex(
+            overview,
+            r"\[\s*'progress'\s*,\s*nvpCount\(\s*allItems\s*,\s*'In Progress'\)",
+            "Die In-Progress-Kachel zaehlt nicht die kombinierte Liste "
+            "(Pakete+Feedback)")
+        self.assertNotRegex(
+            overview, r"nvpCount\(\s*tickets\s*,",
+            "Eine Kachel zaehlt nur Arbeitspakete statt aller Eintraege")
+        self.assertIn("Arbeitspakete, Bugs und Feedback", overview)
+        self.assertIn("Noch nicht freigegebene Arbeitspakete", overview)
         self.assertRegex(overview, r"(?i)progress")
         self.assertTrue(board, "Arbeits-Board nicht gefunden")
         self.assertTrue(work, "Mobile Arbeitsliste nicht gefunden")
@@ -2301,10 +2312,34 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
                          "Entwurf hat einen eigenen Ton statt nv-muted")
         self.assertIn("nvpStateBadge(row)", card)
         self.assertIn("data-nv-state", card)
+        # Die sechs Kacheln zählen Arbeitspakete, Bugs und Feedback
+        # gemeinsam (kombinierte Liste, nicht nur ``tickets``).
+        combined = (r"(?:allItems|all_items|allEntries|entries"
+                    r"|tickets\.concat\(\s*feedback[^)]*\))")
+        for tile, state in (("open", "offen"), ("progress", "In Progress"),
+                            ("blocked", "BLOCKIERT"),
+                            ("waiting", "WARTET AUF MERGE"),
+                            ("done", "erledigt"), ("draft", "Draft")):
+            with self.subTest(tile=tile):
+                self.assertRegex(
+                    overview,
+                    r"\[\s*'%s'\s*,\s*nvpCount\(\s*%s\s*,\s*'%s'\)"
+                    % (tile, combined, state),
+                    "Die Kachel %r zählt nicht die kombinierte Liste" % tile)
+        self.assertNotRegex(
+            overview, r"nvpCount\(\s*tickets\s*,",
+            "Eine Kachel zählt nur die Arbeitspakete statt aller Einträge")
+        self.assertIn("Noch nicht freigegebene", overview)
+        # Jede Kachel-Erklärung benennt den Umfang; die offene Kachel
+        # schließt Entwürfe ausdrücklich aus.
+        for word in ("Arbeitspakete", "Bugs", "Feedback"):
+            self.assertIn(word, overview,
+                          "Die Kachel-Erklärungen nennen %r nicht" % word)
+        open_slice = overview.split("'open'", 1)[-1].split("'progress'", 1)[0]
         self.assertRegex(
-            overview,
-            r"\[\s*'draft'\s*,\s*nvpCount\(tickets\s*,\s*'Draft'\)")
-        self.assertIn("Noch nicht freigegebene Pakete", overview)
+            open_slice.lower(),
+            r"(?:keine|ohne|nicht)[^.]{0,60}entw|entw[^.]{0,60}(?:nicht|ausgeschlossen|ohne)",
+            "Die offene Kachel schließt Entwürfe nicht aus: " + repr(open_slice))
         self.assertIn("title: tile[3]", overview,
                       "Die Entwurf-Kachel traegt keine title-Erklaerung")
         self.assertNotIn(".nv-board", self.text,
