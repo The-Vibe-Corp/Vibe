@@ -99,9 +99,22 @@ are unchanged.
   imports new issues, maps labels to local states (`ready` becomes `open`), and
   pushes changes back for runnable tickets. Deleting a linked ticket closes the
   issue on a best-effort basis and records a tombstone.
-- Done tickets are not reopened by remote labels. In status reporting, a
-  package with completed proof is reported as done rather than blocked or
-  waiting for merge (`B3-wartet-auf-merge`).
+- Done tickets are not reopened by remote label changes alone while their
+  issue stays open (`GH-48`); a ticket that was completed by a run keeps
+  `done`. A genuine reopen on GitHub is picked up by the next sync (`GH-544`):
+  once sync has observed the linked issue `closed` (which sets the ticket
+  `done`), a later `open` state derives the local state from the labels again
+  (`ready` becomes `open`, `in-progress` becomes `in-progress`, otherwise
+  `draft`) and keeps the previous proof fields (`commit`, `test`, costs). The
+  same applies to tickets whose `test` field still carries the former
+  closed-sync note `GitHub-Issue #<n> geschlossen`. Closing the issue again
+  sets the ticket back to `done`. The detail panel of a done ticket offers
+  `Ticket wieder öffnen` (`GH-544`): without a GitHub link the ticket becomes
+  `open`; with an active issue sync the issue is patched to `state: open` with
+  labels matching the state derived from the remote labels, so the next sync
+  keeps it open. Proof fields stay unchanged. In status reporting, a package
+  with completed proof is reported as done rather than blocked or waiting for
+  merge (`B3-wartet-auf-merge`).
 - Since GH-275, work-package cards of a GitHub-linked project show a small
   link icon behind the ticket number that opens the corresponding issue in a
   new tab, for every package type and status. The issue number comes from the

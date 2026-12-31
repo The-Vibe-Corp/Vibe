@@ -25,6 +25,15 @@ conversation, size and scroll position when the user switches views.
 - A launcher button sits at the bottom right. Opening it from the closed state
   starts a new session; minimizing keeps the session and reduces the widget to a
   compact pill, so as little UI as possible is covered.
+- While a right-side context panel such as the ticket detail is open, the chat
+  does not cover its controls (`GH-541`). Where there is room (600 px and wider
+  for the closed or minimized launcher, 880 px and wider for the open
+  window-sized chat), the widget shifts left beside the panel. On narrower
+  viewports the open chat sits behind the context panel while the panel is open
+  and returns to the foreground when it closes; below 600 px the panel reserves
+  bottom padding so its controls clear the unshifted launcher. The left-side
+  position, an open full-screen chat and the edit-view overlay behavior remain
+  unchanged.
 - A position toggle in the header moves the widget between the bottom right and
   the bottom left. A size toggle switches the panel between its windows size and
   a full-screen view (analogous to the output focus mode); Escape leaves the
@@ -290,3 +299,5 @@ conversation, size and scroll position when the user switches views.
   initial-persistence fail-closed and cancellation with unconfirmed blocking
   keep stale states from hiding or overwriting newer ones, and pruning removes
   the job file with its session.
+- `GH-541` keeps the floating chat clear of the right-side context panel so it
+  no longer covers the ticket detail controls, including the delete button.

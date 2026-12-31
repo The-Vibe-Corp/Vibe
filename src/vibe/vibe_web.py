@@ -3536,6 +3536,15 @@ class H(BaseHTTPRequestHandler):
                     "der Zustand 'done' wird nur nach erfolgreichem "
                     "Merge gesetzt."
                 )
+            elif act == "reopen":
+                # GH-544: Erledigte Tickets wieder öffnen; bei aktivem
+                # Issues-Sync werden die Remote-Labels mitgesetzt.
+                tid = (body.get("id") or "").strip()
+                if not tid:
+                    raise ValueError("ID fehlt")
+                config = vibe_github.read_config(vibe.github_env_path(name))
+                vibe_issues.reopen_ticket(vibe.ppath(name), config, tid)
+                ok, msg = True, f"{tid} wieder geöffnet"
             elif act == "update":
                 tid = (body.get("id") or "").strip()
                 assert tid, "ID fehlt"
@@ -3603,6 +3612,14 @@ class H(BaseHTTPRequestHandler):
                 state = web_ticket_state(body.get("state"))
                 ticket_set_state(name, fid, state)
                 ok, msg = True, f"{fid} auf {state} gesetzt"
+            elif act == "reopen":
+                # GH-544: Erledigtes Feedback wieder öffnen.
+                fid = (body.get("id") or "").strip()
+                if not fid:
+                    raise ValueError("Feedback-ID fehlt")
+                config = vibe_github.read_config(vibe.github_env_path(name))
+                vibe_issues.reopen_ticket(vibe.ppath(name), config, fid)
+                ok, msg = True, f"{fid} wieder geöffnet"
             elif act == "update":
                 fid = (body.get("id") or "").strip()
                 assert fid, "Feedback-ID fehlt"
@@ -4755,6 +4772,7 @@ class H(BaseHTTPRequestHandler):
                 ok, msg = True, "Gelöscht (Sicherung in config-backups)"
             elif act == "toggle":
                 en = vibe_mcp.toggle(scope, name)
+                extra["enabled"] = bool(en)
                 ok, msg = True, "aktiviert" if en else "deaktiviert"
             elif act == "test":
                 extra["result"] = vibe_mcp.test(scope, name or None, entry)

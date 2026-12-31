@@ -115,6 +115,7 @@ Living documentation: [MCP servers](current/mcp.md)
 - [V-014.md](V-014.md) — robust bounded MCP connection tests
 - [GH-224.md](GH-224.md) — disabled MCP servers cannot be called; version-free adapter
 - [GH-187.md](GH-187.md) — separate transport, handshake, and diagnostics in the MCP test code
+- [GH-539.md](GH-539.md) — dashboard toggle persists the flipped state and shows the reported server state
 
 ### Agent runs and output
 
@@ -239,6 +240,7 @@ Living documentation: [GitHub integration](current/github.md)
 - [GH-128.md](GH-128.md) — issue sync action in the project header above the Work board
 - [GH-186.md](GH-186.md) — narrow the eight broad exception handlers in the GitHub module
 - [GH-480.md](GH-480.md) — optional token for private GitHub checkouts during initial project setup
+- [GH-544.md](GH-544.md) — reopened GitHub issues reopen the linked done ticket; explicit `Ticket wieder öffnen` action in the detail panel
 
 ### Costs, environment, and diagnostics
 
@@ -292,6 +294,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
 - [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors
+- [GH-541.md](GH-541.md) — assistant launcher no longer covers the ticket detail delete button
 - [GH-547.md](GH-547.md) — Home view renders project content without waiting for setup probes; guide card and fresh-install redirect follow asynchronously
 
 ### Cross-cutting and internal work

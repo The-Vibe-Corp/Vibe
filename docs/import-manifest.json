@@ -19,6 +19,20 @@
    "grund": "GH-472 (Chat-Auftragszustand persistent halten, inkl. Review-Runden 1 bis 5): src/vibe/vibe_chat.py persistiert Auftragsmetadaten (id, chat, state, session, message, code, params, timeout, started, ended, generation, owner_pid, owner_instance, agent_pid, agent_pgid, ohne Prozessobjekte) ueber vibe_storage.write_text mit Modus 0600 unter <runtime>/chat/jobs/<sid>.json; atomare Ersetzung, flock und Rechte sind dateisystemabhaengig (FUSE/NTFS nur best effort). Geschrieben wird unter STORE_LOCK bei Auftragsstart (running), beim Erfassen der opencode-Session nur im Zustand running und auf jedem Endpfad (_finish fuer done/error/cancelled/timeout/exit sowie der synchrone Startfehlerpfad). Jeder Auftrag erhaelt unter der Start-Sperre eine monotone Ganzzahl-Generation max(lokal, persistiert)+1; Altbestaende ohne Feld zaehlen als 0, sodass auch rueckwaerts laufende Uhrzeiten die Generation nicht senken. Geschriebene Staende werden unter einer eigenen Schreibsperre mit dem aktuellen Dateistand verglichen: hoehere Generation gewinnt, bei gleicher Generation ordnet nur dieselbe Auftragskennung anhand von ended; aeltere oder unklare Staende werden verworfen, sodass ein verspaeteter alter Schreiber keine neuere persistierte Fassung ueberschreibt. job_view(runtime, sid) waehlt zwischen lokalem und persistiertem Eintrag nach derselben Regel (hoehere Generation, gleiche Kennung nach ended, sonst lokal bevorzugt), sodass eine neuere persistierte Fassung einen veralteten lokalen Eintrag gewinnt (auch im Sendeschutz); fehlende/kaputte Dateien ergeben None, unvollstaendige Felder Defaults. start_job serialisiert Startversuche je Sitzung ueber vibe_storage.locked auf <sid>.start.lock ueber Pruefung, Generationenzuweisung, Spawn und erste Persistenz und prueft darin lokalen und wirksamen persistierten Laufzustand, ablehnend ohne Spawn; ein terminaler persistierter Auftrag bleibt ersetzbar. Nach erfolgreichem Spawn werden die Kind-PID als agent_pid und die Prozessgruppe als agent_pgid gesetzt (POSIX os.getpgid mit PID-Fallback, sonst PID); eine je Prozessbild frische OWNER_INSTANCE wird als owner_instance persistiert, sodass ein execv-Neustart mit gleicher PID als alte Besitzerinstanz gilt. Scheitert die erste Persistenz des running-Zustands, wird der gestartete Prozess samt Prozessgruppe begrenzt und bestaetigt beendet: SIGTERM an Gruppe und Fuehrer, monotone Gnadenfrist mit poll() und Gruppenpruefung, danach SIGKILL-Eskalation an Gruppe/PID auch nach Fuehrer-Ende (Enkelkinder werden getroffen), erneut poll() bis Fuehrer beendet und POSIX-Gruppe fort ist; kein Monitor/Watchdog wird gestartet. Nur nach bestaetigtem Ende von Fuehrer und Gruppe wird der lokale Auftrag terminal error/job.failed mit Meldung, Parametern und Endzeit gefuehrt (bestehender Schreibversuch, kein laufender Dateistand) und ein spaeterer Start darf erneut versuchen; bleibt das Ende unbestaetigt, bleibt der lokale Auftrag blockierend running ohne wiederholbaren Fehlercode und ein Folgestart wird abgewiesen. Die Wiederherstellung verwaister laufender Auftraege prueft Besitzerinstanz, Besitzer-PID und Agenten-PID bzw. auf POSIX die Prozessgruppe; die Agenten-Lebendpruefung ist zombie-bewusst (beendete, nicht geerntete Fuehrer zaehlen nicht als lebendig: waitpid(pid, WNOHANG) erntet eigene Kinder, /proc/<pid>/stat-Zustand Z erkennt fremde Zombies) und prueft zusaetzlich die Prozessgruppe agent_pgid (os.killpg); erst wenn Fuehrer und Gruppe fort sind, gilt der Agent als tot, sodass ein exec-Neustart mit gleicher PID und beendetem, ungeerntetem Agentenkind abgeglichen wird, ein ueberlebendes Enkelkind in der Gruppe aber weiter blockiert: dieselbe OWNER_INSTANCE wird nie abgeglichen; alte Besitzerinstanz oder toter Altbesitzer werden nur bei nicht mehr lebendigem Agenten mit gleicher Generation zu error/job.failed samt Meldung, Parametern und Endzeit abgeglichen und geordnet persistiert; ein ueberlebendes Agentenkind bleibt laufend und blockierend, ein Altbestand ohne Besitzer ebenfalls. prune entfernt die Auftragsdatei geloeschter Sitzungen. src/vibe/vibe_web.py nutzt job_view(runtime, sid) in _get_chat und _post_chat und liefert beim select den gespeicherten Auftrag mit. Das Sitzungsdateiformat bleibt unveraendert. support-chat.md beschreibt den persistierten Zustand, die monotone Generationenregel, geordnete Writes, ignorierte spaete Session-Erfassung, Besitzer-/Agentenidentitaet samt execv-Fall, ueberlebendes Agentenkind, Wiederherstellung toter Besitzer, blockierenden Altbestand ohne Besitzer, PID-Reuse-Grenze, Fail-closed bei erster Persistenz sowie Ein-Dashboard- und Dateisystemgrenzen. Tests decken Endzustaende, Neustart, Startfehler, laufenden Zustand, Generationen, Gleichstand/Tie-Breaker, fehlende Generationen, Uhrruecklauf, verspaetete alte Schreiber, Session-Erfassung nach Endzustand, verwaiste Besitzer, execv mit gleicher PID, ungeerntete Zombie-Agentenkinder, ueberlebende Agentenkinder, gleiche Besitzerinstanz, Fehler der ersten Persistenz mit bestaetigter Beendigung, SIGKILL-Eskalation, unbestaetigtem blockierendem Fall und Wiederholung, parallele Starts, kaputte/teilweise Dateien, prune, API-Sicht und Reload-Lokalisierung ab. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Der Abbruch (cancel_job) nutzt dieselbe bestaetigte Beendigung von Fuehrer und Prozessgruppe: ein internes cancel_pending-Flag verhindert, dass der Monitor-Thread vorzeitig cancelled oder einen anderen Endzustand setzt, waehrend job.cancelled die Leseschleife zuegig beendet; erst nach bestaetigtem Ende wird cancelled/job.cancelled gesetzt und persistiert. Bleibt die Beendigung unbestaetigt, bleibt der Auftrag laufend und blockierend, ohne job.cancelled zu persistieren, und ein Ersatzstart wird abgewiesen. Tests decken zusaetzlich ueberlebende Enkelkind-Gruppen bei Startfehler und verwaistem Auftrag sowie unbestaetigten Abbruch mit blockierendem Zustand ab."
   },
   {
+   "arbeitspaket": "GH-541",
+   "dateien": [
+    "bin/web/nova.css",
+    "tests/browser/test_work_ui.py",
+    "docs/features/GH-541.md",
+    "docs/features/README.md",
+    "docs/features/current/support-chat.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-541-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-541 (Assistent-Launcher ueberdeckt im Ticket-Detailpanel den Loeschen-Knopf): bin/web/nova.css gibt dem schwebenden Assistenten bei geoeffnetem Kontext-Panel (body[data-nv-context-open=true]) einen seitlichen Versatz neben das rechte Panel (Launcher ab 600px, offenes Chatfenster ab 880px, ueber die vorhandene Breite --nv-toast-context); auf schmalen Viewports liegt das offene Chatfenster hinter dem Kontext-Panel (z-index 68 unter Panel 69, weiter ueber der Edit-View 67) und unter 600px erhaelt das Panel unten Innenabstand fuer den unversetzten Launcher; Links-Position und Vollbild bleiben unveraendert. tests/browser/test_work_ui.py ergaenzt AssistantLauncherOverlapTest fuer 1440x1000, 1280x800 und 375x800 in den Chat-Zustaenden closed, open und min mit getBoundingClientRect, elementFromPoint auf der Knopfmitte, echtem Mittelpunkt-Klick samt Bestaetigungsdialog und Launcher-Erreichbarkeit nach Panel-Schluss. Lebende Doku support-chat.md, Feature-Eintrag GH-541.md, README-Index und Manifestgroesse/SHA-256 von bin/web/nova.css aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-547",
    "dateien": [
     "bin/web/nova-home.js",
@@ -4967,6 +4981,48 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-537 (Statusanzeigen nach Aktionen/Reload sofort und widerspruchsfrei aktualisieren): nova-setup.js zeigt vor dem ersten /api/setup-State einen Ladezustand statt 0 von 6, blendet während Sync/Refresh einen Aktualisierungshinweis ein, reiht einen währenddessen ausgelösten Sync als genau einen Nachlauf ein und stellt nach select_model mit refresh:true das gewählte Modell optimistisch dar, bis GET /api/setup/opencode den Serverstand liefert. nova-project.js zählt alle sechs Übersichtskacheln über Arbeitspakete, Bugs und Feedback (inkl. Entwürfe) mit präzisierten Titeln; nova-home.js beschriftet die Kachel ausdrücklich als Offene Arbeitspakete (inkl. Entwürfe). Browser-Tests mit verzögerten Antworten und ein Unit-Test zur Zählweise decken die Zwischenzustände ab; tests/verify-baseline.json entfernt den inzwischen grünen test_runner_package_gates-Eintrag (head_of_vibe). Größen/SHA-256 der geänderten Web-Dateien sind aktualisiert; nach dem Runner-Full-Lauf wurden die drei lastabhängigen Alt-Tests gehärtet (test_lifecycle: Start-/Stream-Fristen, test_output_view_api: ignore_cleanup_errors im Fixture, test_setup: Start-Deadline und HTTP-Timeout für /api/setup), statt sie zu baselinigen."
+  },
+  {
+   "arbeitspaket": "GH-544",
+   "dateien": [
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/nova-project-actions.js",
+    "docs/features/GH-544.md",
+    "docs/features/README.md",
+    "docs/features/current/github.md",
+    "docs/features/current/work-packages.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-544-review-1.md",
+    "docs/reviews/GH-544-review-2.md",
+    "src/vibe/vibe_issues.py",
+    "src/vibe/vibe_web.py",
+    "tests/browser/test_work_ui.py",
+    "tests/unit/test_github_issues.py"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-544 (wiedereroeffnetes GitHub-Issue bleibt nicht dauerhaft erledigt): sync_issues erkennt ein beobachtet geschlossenes und danach wieder geoeffnetes Issue (inklusive Altnachweis GitHub-Issue #N geschlossen) und leitet den lokalen Zustand aus den Remote-Labels ab (ready -> open, in-progress -> in-progress, sonst draft), waehrend Label-Aenderungen an weiterhin offenen Issues erledigte Tickets nicht wiedereroeffnen. Neue Aktion reopen an /api/ticket und /api/feedback (Detailknopf Ticket wieder oeffnen) oeffnet lokal mit open und setzt bei GitHub-Bezug das Issue auf state open plus passende Status-Labels; Nachweisfelder (commit, test, Kosten) bleiben erhalten. Groessen und SHA-256 der geaenderten Programmdateien sowie Doku, Uebersetzungstexte und Tests sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-539",
+   "dateien": [
+    "bin/web/nova-settings-mcp.js",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_mcp_config.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/browser/test_settings_ui.py",
+    "docs/features/current/mcp.md",
+    "docs/features/GH-539.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/reviews/GH-539-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-539 (MCP-Server-Umschalter aendert die Konfiguration nicht und zeigt falschen Zustand): vibe_mcp.toggle negiert ohne enabled-Angabe den gespeicherten Zustand statt ihn erneut zu setzen; der Web-Handler POST /api/mcp action=toggle liefert den resultierenden Zustand als boolesches Feld enabled; der Karten-Umschalter in nova-settings-mcp.js uebernimmt answer.enabled (Fallback GET /api/mcp) statt lokal zu invertieren. Unit-/Integrationstests pruefen Toggle und Web-Handler gegen die echte temporaere opencode.json in beiden Richtungen sowie den verweigerten Verbindungstest gegen einen deaktivierten Server; der Browserfall prueft Umschalten, Reload-Konsistenz und Deaktivierungsmeldung ohne gemockte Toggle-Antwort. Lebende Doku (MCP, Handbuch), bekannte Fehler und Manifestgroessen/SHA-256 der geaenderten Programmdateien sind aktualisiert."
   }
  ],
  "files": [
@@ -5001,9 +5057,9 @@
    "sha256": "76e233c3e83cd17098ebf332dd11c0e642d6cad2c6861d6260856f499e64a879"
   },
   {
-   "bytes": 47943,
+   "bytes": 48047,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "cdf9a7434ea83972d0588d39dd9ca23a01272a1abd65ad07a6afa20147fc9a2c"
+   "sha256": "be73a8b0b5e426ba2bbc0d993ec14fc0c6e2f08a849c610268bc00d3daf1492e"
   },
   {
    "bytes": 36705,
@@ -5011,9 +5067,9 @@
    "sha256": "75053446f75b98aa6a35c1f46fdf7e0bddbd53e0ad63af2a515d401920cf44da"
   },
   {
-   "bytes": 41229,
+   "bytes": 41317,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "a2724575aafcef62f45414198a031b57a6e6bac1a7e162772d3dacf391b9d281"
+   "sha256": "ff998d1f573ce70ad2c2b93d08e2d3a5cf95ca37a2946289a376defcd9c966d6"
   },
   {
    "bytes": 10521,
@@ -5096,9 +5152,9 @@
    "sha256": "1893838fcca13095e654fc8b68e1ff09d6348da93c1e87dd9ac168aea817b5f6"
   },
   {
-   "bytes": 69828,
+   "bytes": 70369,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "11a41eafd0c917a62d872a55281fcbccca8bc132f0f000775b47a11d83c38d4f"
+   "sha256": "704c2998962c0848777717b4cdacccf78599292bb24de790a2648b34151710da"
   },
   {
    "bytes": 22400,
@@ -5136,9 +5192,9 @@
    "sha256": "fe270cf12583712cfa848ee112212e2938c4530879ca0f3845395bae6a7079fb"
   },
   {
-   "bytes": 30657,
+   "bytes": 31197,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "2f58e459e03d008f8926af37d5567a17483411dde53171f27dbf81d32b14c914"
+   "sha256": "c57740b9ce36e6983ce92e5a13231478c6466a9e87a241223e53ceb728e254d4"
   },
   {
    "bytes": 22771,
@@ -5161,9 +5217,9 @@
    "sha256": "aab36f0f0f3e05aadc598c7c4fed48895970b7fb4999cf193ff9ef745887d9dc"
   },
   {
-   "bytes": 147208,
+   "bytes": 148334,
    "path": "bin/web/nova.css",
-   "sha256": "f23d428d3abac4b0f400a5d2fabf5d82362829d5ea47986ace5b9d5b6e837a6d"
+   "sha256": "a1926bb989e83fe197c3aaf12c41e94e2c3c76890528aac551f64f94c93666e0"
   },
   {
    "bytes": 332,
@@ -5361,9 +5417,9 @@
    "sha256": "4df42f50327ed0e6357fbb7f4b2886bd9a28ac647a6d3945cfe1be58c3648ffc"
   },
   {
-   "bytes": 24730,
+   "bytes": 28276,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "f192e11caa4ca716ae57157baab1b16791b0cd1ad52b0ee2f5ed61bcf95925f0"
+   "sha256": "b1ea29f76081d6d03bbf24098382f530c351a305b16fa8ead28d22f98f8a5ca3"
   },
   {
    "bytes": 42629,
@@ -5371,9 +5427,9 @@
    "sha256": "15fb1bbb1b7869422b0cb6b30fa8b540272c6697717fbb52d372e5c29b722c1d"
   },
   {
-   "bytes": 58825,
+   "bytes": 58831,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "3dc09a7a38608cf13037d882cbfa9c0986819197443ebbdfc073b204e53739ca"
+   "sha256": "512be3762e9c5f078a0f663368bf398c13e503a9d069e123995821fadf287b6a"
   },
   {
    "bytes": 5481,
@@ -5526,9 +5582,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 219523,
+   "bytes": 220521,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "741d801d67aac931692888bfe4eeb3af139aae8a8d1473ec223b1ef86017158f"
+   "sha256": "61d55f47e9fe7e874479df3eeca80191a1116eb970b1d08844c0922803f0e44d"
   },
   {
    "bytes": 359,
