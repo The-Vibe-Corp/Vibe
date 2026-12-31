@@ -170,6 +170,7 @@ from vibe.vibe_tmux import (
     tmux_namespace_initialized,
     tmux_session_exists,
     tmux_session_state,
+    tmux_wait_session_state,
 )
 
 
@@ -1958,7 +1959,9 @@ def _stop_instances(kind, out=None):
         if not ok:
             failures.append(f"Instanz {entry_id} ({kind}): {message}")
             continue
-        after = tmux_session_state(session, tmux_tmpdir=namespace, tmux_server=server, exact=True)
+        after = tmux_wait_session_state(
+            session, tmux_tmpdir=namespace, tmux_server=server, exact=True
+        )
         if after is True:
             failures.append(
                 f"Instanz {entry_id} ({kind}): Sitzung {session} ist nach dem Beenden "
@@ -1980,7 +1983,7 @@ def _stop_instances(kind, out=None):
         if not ok:
             failures.append("Legacy-Sitzung " + session_name + ": " + message)
         else:
-            after = tmux_session_state(session_name, tmux_tmpdir=effective_ns, exact=True)
+            after = tmux_wait_session_state(session_name, tmux_tmpdir=effective_ns, exact=True)
             if after is True:
                 failures.append(
                     f"Sitzung {session_name} ist nach dem Beenden noch vorhanden (nicht beendet)"

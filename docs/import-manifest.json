@@ -30,6 +30,20 @@
    "grund": "GH-512 (resolve the package import cycle): setup progress persistence moves from src/vibe/vibe_setup.py into the new lower-level module src/vibe/vibe_setup_state.py (schema constants, SetupError, checksum/validation helpers, load_progress, _payload, _write_progress), which imports only vibe_guides, vibe_paths and vibe_storage. vibe_setup imports the names back as module attributes, preserving its public and test surface. vibe_projects.apply_sandbox_default reads the setup consent via vibe_setup_state.load_progress() instead of vibe_setup, removing the only cycle-closing edge vibe_projects -> vibe_setup so the complete src/vibe import graph is acyclic (AST check incl. functional imports). scripts/setup-vibe.py and the test PACKAGE_FILES lists include the new module. The head_of_vibe baseline entry for tests.unit.test_architecture_refactor is removed after the module passes. Import manifest sizes and SHA-256 values of the changed and new program files are refreshed; feature record and feature index are updated. The new module raised the ruff-format finding count in src/vibe from 13 to 14 (tests.unit.test_core_cleanup); per the project rule to fix straightforward lint defects rather than retaining baseline entries, `ruff format src/vibe` was applied to the package, so all 14 unformatted modules are now formatted and the tests.unit.test_core_cleanup entry was removed from the head_of_vibe baseline after the module passed. Manifest sizes and hashes cover the reformatted files."
   },
   {
+   "arbeitspaket": "GH-511",
+   "dateien": [
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_cli.py",
+    "tests/unit/test_lifecycle.py",
+    "docs/features/GH-511.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-511-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-511 (instabiler test_lifecycle im parallelen full-Lauf, \"Sitzung vibe-server nach dem Beenden nicht pruefbar\"): Nach erfolgreichem kill-session baut der letzte tmux-Server asynchron ab; ein sofortiges has-session kann mit \"server exited unexpectedly\" enden und gilt als None (nicht pruefbar). vibe_tmux ergaenzt tmux_wait_session_state, das nur ein None bis zu einem begrenzten Zeitraum (3 s, 50 ms Intervall) wiederholt abfragt und True/False sofort zurueckgibt; ein bleibendes None bleibt ehrlich nicht pruefbar. vibe_cli nutzt den Helfer in _stop_instances auf dem Register- und dem Legacy-Pfad nach _kill_managed_session; Abbruchmeldungen, Registerbereinigung und Baseline bleiben unveraendert, tmux_results_state klassifiziert weiterhin nur bestaetigte Abwesenheit als False. Tests decken voruebergehendes \"server exited unexpectedly\" (Register- und Legacy-Pfad) sowie dauerhaft nicht pruefbaren Zustand mit erhaltenem Registereintrag ab. Manifestgroessen und SHA-256 fuer vibe_cli.py und vibe_tmux.py erneuert."
+  },
+  {
    "arbeitspaket": "GH-510",
    "dateien": [
     "tests/unit/test_setup_systemcheck.py",
@@ -5047,9 +5061,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 139687,
+   "bytes": 139748,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "b128dd39ca0f5e022dcd3153a4c0565355efbfd3ece963ec7933a2432a42494a"
+   "sha256": "6319cddd677c6d98e9212e18b9eb1d53cfca9665a77db02dc7ece146ce78d15d"
   },
   {
    "bytes": 9915,
@@ -5257,9 +5271,9 @@
    "sha256": "abceb3b870fecec6b017e7a998d2692172ece5acdddd511023c74b03068bd5c5"
   },
   {
-   "bytes": 23671,
+   "bytes": 24767,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "4530fcf1150da62c8e205fbb585255ff73088b9fab52bec5319609b725a8c2a6"
+   "sha256": "6219b25f8678a3c9b9bf178e8964456f88f3cca550711801cb2ee8652c4430b5"
   },
   {
    "bytes": 13285,
