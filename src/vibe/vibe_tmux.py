@@ -546,6 +546,38 @@ def tmux_session_state(session, own_socket=False, tmux_tmpdir=None, tmux_server=
     return tmux_results_state(code, output)
 
 
+def tmux_wait_session_state(
+    session,
+    own_socket=False,
+    tmux_tmpdir=None,
+    tmux_server=None,
+    exact=False,
+    timeout=3.0,
+    interval=0.05,
+):
+    """Wie ``tmux_session_state``, wiederholt aber ein voruebergehendes ``None``.
+
+    Nach ``kill-session`` baut tmux seinen Server asynchron ab; ein sofortiges
+    ``has-session`` kann dann mit ``server exited unexpectedly`` enden und gilt
+    als nicht pruefbar (``None``). Nur ``None`` wird bis ``timeout`` erneut
+    abgefragt; ``True`` (vorhanden) und ``False`` (bestaetigte Abwesenheit)
+    werden sofort zurueckgegeben. Bleibt das Ergebnis bis zum Ablauf ``None``,
+    wird dieses ehrlich zurueckgegeben.
+    """
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        state = tmux_session_state(
+            session,
+            own_socket=own_socket,
+            tmux_tmpdir=tmux_tmpdir,
+            tmux_server=tmux_server,
+            exact=exact,
+        )
+        if state is not None or time.monotonic() >= deadline:
+            return state
+        time.sleep(max(0.0, float(interval)))
+
+
 def pid_alive(value):
     """True, wenn die uebergebene PID als Prozess existiert."""
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:

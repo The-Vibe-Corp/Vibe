@@ -1280,9 +1280,7 @@ def resolve_request_language(accept_language=None):
     if negotiated not in vibe_ui_config.LANGUAGES:
         return vibe_ui_config.DEFAULT_LANGUAGE
     try:
-        vibe_ui_config.save(
-            vibe_paths.current().state, {**UI_DATA, "language": negotiated}
-        )
+        vibe_ui_config.save(vibe_paths.current().state, {**UI_DATA, "language": negotiated})
     except (vibe_ui_config.ConfigError, vibe_paths.ConfigError, OSError):
         return vibe_ui_config.DEFAULT_LANGUAGE
     UI_DATA["language"] = negotiated
@@ -3160,10 +3158,13 @@ class H(BaseHTTPRequestHandler):
                     agents,
                     vibe.vibe_agent_name(),
                 )
-                ok, message = True, (
-                    f"Team '{created['name']}' created"
-                    if language == "en"
-                    else f"Team '{created['name']}' angelegt"
+                ok, message = (
+                    True,
+                    (
+                        f"Team '{created['name']}' created"
+                        if language == "en"
+                        else f"Team '{created['name']}' angelegt"
+                    ),
                 )
             elif action == "save":
                 saved = vibe.save_team(
@@ -3172,23 +3173,27 @@ class H(BaseHTTPRequestHandler):
                     agents,
                     vibe.vibe_agent_status().get("model", ""),
                 )
-                ok, message = True, (
-                    f"Team '{saved['name']}' saved"
-                    if language == "en"
-                    else f"Team '{saved['name']}' gespeichert"
+                ok, message = (
+                    True,
+                    (
+                        f"Team '{saved['name']}' saved"
+                        if language == "en"
+                        else f"Team '{saved['name']}' gespeichert"
+                    ),
                 )
             elif action == "delete":
                 deleted = str(body.get("name") or "")
                 vibe.delete_team(state, deleted)
-                ok, message = True, (
-                    f"Team '{deleted}' deleted"
-                    if language == "en"
-                    else f"Team '{deleted}' gelöscht"
+                ok, message = (
+                    True,
+                    (
+                        f"Team '{deleted}' deleted"
+                        if language == "en"
+                        else f"Team '{deleted}' gelöscht"
+                    ),
                 )
             else:
-                ok, message = False, (
-                    "Unknown action" if language == "en" else "Unbekannte Aktion"
-                )
+                ok, message = False, ("Unknown action" if language == "en" else "Unbekannte Aktion")
         except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
             ok, message = False, str(error)
         return self._send(200, team_result(ok, message))
@@ -3338,8 +3343,7 @@ class H(BaseHTTPRequestHandler):
             found = [
                 k
                 for k, v in pm.items()
-                if p
-                and (os.path.dirname(v) == p_abs or os.path.realpath(v) == p_real)
+                if p and (os.path.dirname(v) == p_abs or os.path.realpath(v) == p_real)
             ]
             ok, msg = (
                 True,
@@ -3427,9 +3431,7 @@ class H(BaseHTTPRequestHandler):
                     {
                         "ok": True,
                         "message": (
-                            f"{tid}: Team saved"
-                            if language == "en"
-                            else f"{tid}: Team gespeichert"
+                            f"{tid}: Team saved" if language == "en" else f"{tid}: Team gespeichert"
                         ),
                         "project_team": vibe_services.project_team_info(vibe, name),
                     },
@@ -3491,9 +3493,7 @@ class H(BaseHTTPRequestHandler):
                         draft,
                     )
                     if has_dependencies:
-                        vibe.vibe_tickets.update(
-                            vibe.ppath(name), tid, dependencies=dependencies
-                        )
+                        vibe.vibe_tickets.update(vibe.ppath(name), tid, dependencies=dependencies)
                 else:
                     tid = vibe.add_ticket(
                         name,
@@ -3544,9 +3544,7 @@ class H(BaseHTTPRequestHandler):
                 dependencies = body.get("dependencies") if "dependencies" in body else None
                 if "dependencies" in body:
                     try:
-                        vibe.vibe_tickets.validate_dependencies(
-                            vibe.ppath(name), tid, dependencies
-                        )
+                        vibe.vibe_tickets.validate_dependencies(vibe.ppath(name), tid, dependencies)
                     except ValueError as error:
                         message = redact(str(error))
                         self._send(
@@ -3928,14 +3926,8 @@ class H(BaseHTTPRequestHandler):
         placeholders = vibe_verify_scripts.placeholder_keys(scripts)
         if placeholders:
             key = vibe_verify_scripts.ENV_KEYS[placeholders[0]]
-            msg = (
-                key
-                + " (.vibe/project.env): "
-                + vibe_verify_scripts.PLACEHOLDER_MESSAGE_DE
-            )
-            return False, msg, {
-                "error": {"code": "verify_placeholder", "message": msg}
-            }
+            msg = key + " (.vibe/project.env): " + vibe_verify_scripts.PLACEHOLDER_MESSAGE_DE
+            return False, msg, {"error": {"code": "verify_placeholder", "message": msg}}
         try:
             configured = vibe.verify_command(name, "package") or vibe.verify_command(name, "full")
         except vibe_packages.VerifyConfigError:
@@ -3953,9 +3945,7 @@ class H(BaseHTTPRequestHandler):
             keep_changes=bool(body.get("keep_changes")),
         )
         if not ok and vibe_sandbox.is_not_startable_message(msg):
-            return False, msg, {
-                "error": {"code": "sandbox_not_startable", "message": msg}
-            }
+            return False, msg, {"error": {"code": "sandbox_not_startable", "message": msg}}
         if not ok and vibe_cli.is_vibe_agent_missing_message(msg):
             # GH-412: Die CLI-Meldung bleibt deutsch; die Web-Grenze liefert
             # sie in der UI-Sprache und behält den stabilen Fehlercode.
@@ -3964,9 +3954,7 @@ class H(BaseHTTPRequestHandler):
                     "No vibe agent defined. In the agent management an agent "
                     "must get the role 'vibe'."
                 )
-            return False, msg, {
-                "error": {"code": "vibe_agent_missing", "message": msg}
-            }
+            return False, msg, {"error": {"code": "vibe_agent_missing", "message": msg}}
         return ok, msg, {}
 
     def _post_stop(self, body):

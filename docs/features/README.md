@@ -166,6 +166,8 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-448.md](GH-448.md) — manual check result card in the Output tab (state, exit code, timestamps, log)
 - [GH-491.md](GH-491.md) — automatic final check writes the shared check state and is shown as a passed or failed result in the Output tab
 - [GH-510.md](GH-510.md) — stable doctor language test under parallel full load via deterministic disk usage in the fixture
+- [GH-511.md](GH-511.md) — bounded retry for post-kill tmux teardown so managed stop reports absence reliably under load
+- [GH-513.md](GH-513.md) — document `GET /api/verify` in the baseline inventory and drop its resolved baseline entry
 - [GH-514.md](GH-514.md) — decouple Bazzite starter tests from host `xdg-open` via injectable `which`
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
@@ -297,6 +299,7 @@ No living documentation yet.
 - [GH-159.md](GH-159.md) — prune dead baseline entries and de-flake a preflight timing bound
 - [GH-185.md](GH-185.md) — split the `vibe_core` god module into domain modules with a thin facade
 - [GH-188.md](GH-188.md) — separate loading, profile resolution, and validation in `vibe_paths.resolve()`
+- [GH-512.md](GH-512.md) — resolve the `src/vibe` import cycle by extracting setup progress storage into `vibe_setup_state`
 
 ## Reused ticket IDs and naming collisions
 

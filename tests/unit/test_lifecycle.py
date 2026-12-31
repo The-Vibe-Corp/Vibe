@@ -296,6 +296,84 @@ class LifecycleFixture(unittest.TestCase):
         script.chmod(0o755)
         return directory, log
 
+    def stateful_fake_tmux_bin(self, marker_kind, persistent=False):
+        """Zustandsbehaftete tmux-Attrappe fuer den Stopp nach ``kill-session``.
+
+        Vor dem Kill meldet ``has-session`` die Sitzung als vorhanden und
+        ``show-environment`` liefert die vibe-Markierungen der Art
+        ``marker_kind`` fuer die aktuelle Runtime und das Profil ``prod``.
+        ``kill-session`` beendet erfolgreich und merkt sich diesen Zustand.
+        Danach meldet das erste ``has-session`` mit Exit 1 und
+        ``server exited unexpectedly`` den asynchronen Server-Abriss als
+        nicht pruefbar (``None``); erst das naechste ``has-session`` bestaetigt
+        die Abwesenheit mit ``can't find session``. Mit ``persistent=True``
+        bleibt dagegen jedes ``has-session`` nach dem Kill bei
+        ``server exited unexpectedly``.
+        """
+        directory = self.root / "stateful-fake-tmux-bin"
+        directory.mkdir()
+        state = self.root / "stateful-fake-tmux-state"
+        state.mkdir()
+        log = self.root / "stateful-fake-tmux-log.txt"
+        script = directory / "tmux"
+        if persistent:
+            post_kill = (
+                "    printf '%s\\n' "
+                + shlex.quote("server exited unexpectedly")
+                + " >&2\n"
+                "    exit 1\n"
+            )
+        else:
+            post_kill = (
+                '    if [ "$count" = "1" ]; then\n'
+                "      printf '%s\\n' "
+                + shlex.quote("server exited unexpectedly")
+                + " >&2\n"
+                "      exit 1\n"
+                "    fi\n"
+                "    printf '%s\\n' "
+                + shlex.quote("can't find session: vibe-server")
+                + " >&2\n"
+                "    exit 1\n"
+            )
+        script.write_text(
+            "#!/bin/sh\n"
+            "printf 'ARGS=%s\\n' \"$*\" >> "
+            + shlex.quote(str(log)) + "\n"
+            'if [ "$1" = "-L" ]; then shift 2; fi\n'
+            'if [ "$1" = "has-session" ]; then\n'
+            "  if [ -f " + shlex.quote(str(state / "killed")) + " ]; then\n"
+            "    count=$(cat " + shlex.quote(str(state / "count")) + ")\n"
+            "    count=$((count + 1))\n"
+            "    printf '%s' \"$count\" > " + shlex.quote(str(state / "count")) + "\n"
+            + post_kill
+            + "  fi\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "kill-session" ]; then\n'
+            "  : > " + shlex.quote(str(state / "killed")) + "\n"
+            "  printf '0' > " + shlex.quote(str(state / "count")) + "\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "show-environment" ]; then\n'
+            "  case \"$*\" in\n"
+            "    *VIBE_RUNTIME*) printf 'VIBE_RUNTIME=%s\\n' "
+            + shlex.quote(str(self.runtime)) + " ;;\n"
+            "    *VIBE_PROFILE*) printf 'VIBE_PROFILE=prod\\n' ;;\n"
+            "    *VIBE_MANAGED*) printf 'VIBE_MANAGED=%s\\n' "
+            + shlex.quote(marker_kind) + " ;;\n"
+            "    *) printf 'VIBE_MANAGED=%s\\nVIBE_RUNTIME=%s\\n' "
+            + shlex.quote(marker_kind) + " " + shlex.quote(str(self.runtime)) + " ;;\n"
+            "  esac\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "new-session" ]; then exit 0; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        return directory, log
+
     def install_strict_tmux_wrapper(self):
         """PATH-Attrappe, die jeden tmux-Aufruf ohne eigenen Namensraum abweist.
 
@@ -1251,6 +1329,82 @@ class InstanceRegistryStopTest(LifecycleFixture):
             "nicht erreichbar" in text.lower() or "nicht prüfbar" in text.lower(),
             text,
         )
+
+    def test_registry_stop_retries_transient_unverifiable_post_kill_state(self):
+        fake_dir, _log = self.stateful_fake_tmux_bin(marker_kind="server")
+        entry = self.instance_entry(
+            "server-transient",
+            kind="server",
+            session="vibe-server",
+            tmux_tmpdir=self.tmux_dir,
+        )
+        self.write_instances([entry])
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": None,
+                "TMUX_PANE": None,
+            },
+            "server", "stop",
+        )
+
+        text = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, text)
+        self.assertIn("opencode-Server beendet", text)
+        self.assertNotIn("nicht prüfbar", text)
+        self.assertEqual(self.read_instances(), [])
+
+    def test_legacy_stop_retries_transient_unverifiable_post_kill_state(self):
+        fake_dir, _log = self.stateful_fake_tmux_bin(marker_kind="server")
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": None,
+                "TMUX_PANE": None,
+            },
+            "server", "stop",
+        )
+
+        text = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, text)
+        self.assertIn("opencode-Server beendet", text)
+        self.assertNotIn("nicht prüfbar", text)
+
+    def test_registry_stop_fails_and_preserves_entry_when_post_kill_state_stays_unverifiable(self):
+        fake_dir, _log = self.stateful_fake_tmux_bin(
+            marker_kind="server", persistent=True
+        )
+        entry = self.instance_entry(
+            "server-unpruefbar",
+            kind="server",
+            session="vibe-server",
+            tmux_tmpdir=self.tmux_dir,
+        )
+        self.write_instances([entry])
+        path = str(fake_dir) + os.pathsep + self.env.get("PATH", "")
+
+        result = self.cli_with(
+            {
+                "PATH": path,
+                "TMUX_TMPDIR": str(self.tmux_dir),
+                "TMUX": None,
+                "TMUX_PANE": None,
+            },
+            "server", "stop",
+            timeout=60,
+        )
+
+        text = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, text)
+        self.assertIn("nicht prüfbar", text)
+        self.assertNotIn("opencode-Server beendet", text)
+        self.assertEqual(self.read_instances(), [entry])
 
 
 class UiStatusTest(LifecycleFixture):

@@ -124,7 +124,13 @@ an accepted signature only for the named environment.
   unaccepted signature although the package changes do not cause it.
 - **Evidence:** The same focused failure reproduces on the unchanged scratch
   baseline copy next to the GH-499 worktree
-  (`DashboardOwnerTest.test_owner_is_taken_over_after_ui_stop`).
+  (`DashboardOwnerTest.test_owner_is_taken_over_after_ui_stop`). The GH-512
+  `full` run additionally hit
+  `ManagedProcessTest.test_every_combination_of_running_processes` (target
+  `ui`) with `AssertionError: ... Sitzung vibe-ui nach dem Beenden nicht
+  prüfbar` (signature `sha256:72e40581…`); `python3 -m unittest
+  tests.unit.test_lifecycle` on the worktree and on the unchanged baseline
+  copy both failed with the same 4 failures.
 - **Next step:** Determine why the stopped dashboard owner PID is still
   visible to `prepare_runtime` or why the session-marker test sees no tmux
   call in this environment; do not add a baseline entry for the flaky module.

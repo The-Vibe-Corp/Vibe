@@ -16,6 +16,49 @@
    "grund": "GH-514 (tests.unit.test_bazzite_starter von Host-xdg-open entkoppeln): scripts/vibe_starter.py reicht den bereits injizierbaren which-Parameter von start ueber open_browser an browser_command weiter; browser_command loest xdg-open ueber (which or shutil.which) auf, VIBE_BROWSER-Vorrang und Fehlermeldungen bleiben unveraendert. tests/unit/test_bazzite_starter.py injiziert im Fixture einen hermetischen which-Stub (fake_which), nutzt ihn auch fuer report_error und ergaenzt einen Fall fuer fehlendes xdg-open (StarterError, kein Browseraufruf). tests/verify-baseline.json verliert den nun gruenen Baseline-Eintrag fuer das Modul unter head_of_vibe. Keine importierte Programmdatei geaendert; Manifestgroessen und SHA-256 unveraendert; Doku-Eintrag und Feature-Index ergaenzt. known-issues vermerkt den Wegfall des xdg-open-bedingten Modulfehlschlags und den aktuellen full-Befund (BASELINE-OK)."
   },
   {
+   "arbeitspaket": "GH-512",
+   "dateien": [
+    "src/vibe/vibe_setup_state.py",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_projects.py",
+    "scripts/setup-vibe.py",
+    "tests/unit/test_install_lifecycle.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/verify-baseline.json",
+    "docs/features/GH-512.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-512-review-1.md",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_guides.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_results.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "src/vibe/vibe_tickets.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-512 (resolve the package import cycle): setup progress persistence moves from src/vibe/vibe_setup.py into the new lower-level module src/vibe/vibe_setup_state.py (schema constants, SetupError, checksum/validation helpers, load_progress, _payload, _write_progress), which imports only vibe_guides, vibe_paths and vibe_storage. vibe_setup imports the names back as module attributes, preserving its public and test surface. vibe_projects.apply_sandbox_default reads the setup consent via vibe_setup_state.load_progress() instead of vibe_setup, removing the only cycle-closing edge vibe_projects -> vibe_setup so the complete src/vibe import graph is acyclic (AST check incl. functional imports). scripts/setup-vibe.py and the test PACKAGE_FILES lists include the new module. The head_of_vibe baseline entry for tests.unit.test_architecture_refactor is removed after the module passes. Import manifest sizes and SHA-256 values of the changed and new program files are refreshed; feature record and feature index are updated. The new module raised the ruff-format finding count in src/vibe from 13 to 14 (tests.unit.test_core_cleanup); per the project rule to fix straightforward lint defects rather than retaining baseline entries, `ruff format src/vibe` was applied to the package, so all 14 unformatted modules are now formatted and the tests.unit.test_core_cleanup entry was removed from the head_of_vibe baseline after the module passed. Manifest sizes and hashes cover the reformatted files."
+  },
+  {
+   "arbeitspaket": "GH-511",
+   "dateien": [
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_cli.py",
+    "tests/unit/test_lifecycle.py",
+    "docs/features/GH-511.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-511-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-511 (instabiler test_lifecycle im parallelen full-Lauf, \"Sitzung vibe-server nach dem Beenden nicht pruefbar\"): Nach erfolgreichem kill-session baut der letzte tmux-Server asynchron ab; ein sofortiges has-session kann mit \"server exited unexpectedly\" enden und gilt als None (nicht pruefbar). vibe_tmux ergaenzt tmux_wait_session_state, das nur ein None bis zu einem begrenzten Zeitraum (3 s, 50 ms Intervall) wiederholt abfragt und True/False sofort zurueckgibt; ein bleibendes None bleibt ehrlich nicht pruefbar. vibe_cli nutzt den Helfer in _stop_instances auf dem Register- und dem Legacy-Pfad nach _kill_managed_session; Abbruchmeldungen, Registerbereinigung und Baseline bleiben unveraendert, tmux_results_state klassifiziert weiterhin nur bestaetigte Abwesenheit als False. Tests decken voruebergehendes \"server exited unexpectedly\" (Register- und Legacy-Pfad) sowie dauerhaft nicht pruefbaren Zustand mit erhaltenem Registereintrag ab. Manifestgroessen und SHA-256 fuer vibe_cli.py und vibe_tmux.py erneuert."
+  },
+  {
    "arbeitspaket": "GH-510",
    "dateien": [
     "tests/unit/test_setup_systemcheck.py",
@@ -4709,6 +4752,19 @@
    ],
    "datum": "2026-12-30",
    "grund": "GH-496 (Schluesselpruefung zeigt widerspruechliche Warnungen waehrend der Pruefung): Waehrend eines pending-Schluesselpruefstatus zeigt der OpenCode-Einrichtungsschritt einen eigenen Pruefhinweis (Pruefung laeuft - das kann bis zu einer Minute dauern / The check is running ...) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus; Zugang zeigt Wird geprueft ... Der check_key-POST hat eine 90-Sekunden-Obergrenze per AbortController, und POST-, Netz- oder Refresh-Fehler zeigen eine Fehlermeldung mit Erneut-pruefen-Knopf statt eines dauerhaften Pruefzustands; unchecked erscheint als role=alert mit nicht geprueft und lokalisiertem Grund. nova-core-base.js reicht dafuer ein AbortSignal an api() durch, nova-setup.js enthaelt die deutschen und englischen Texte; Browser-Tests decken laufende, erfolgreiche, abgelehnte, ungepruefte und per POST-Fehler abgebrochene Pruefungen mit verzoegerter OpenCode-Attrappe ab. Groesse und SHA-256 der geaenderten Programmdateien erneuert."
+  },
+  {
+   "arbeitspaket": "GH-513",
+   "dateien": [
+    "docs/baseline.md",
+    "tests/verify-baseline.json",
+    "docs/features/GH-513.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-513-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-513 (GET /api/verify in docs/baseline.md dokumentieren): Die in src/vibe/vibe_web.py registrierte Route GET /api/verify (_get_verify) ist in der API-Tabelle von docs/baseline.md mit Status 'vorhanden und automatisiert geprüft' und Beleg (tests/unit/test_verify_result_api.py) nachgetragen; der aufgelöste Baseline-Eintrag für tests.unit.test_baseline_inventory (head_of_vibe) wurde aus tests/verify-baseline.json entfernt. Keine Manifest-Datei geändert, Größen und SHA-256 unverändert."
   }
  ],
  "files": [
@@ -4978,9 +5034,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 136466,
+   "bytes": 136643,
    "path": "scripts/setup-vibe.py",
-   "sha256": "f44cae02075fc4153074b358872c11c88469e3ef7b1d76eb336f3247acef24fe"
+   "sha256": "3b311e4c1f1ff93dbb6678fe367f3bb823453971f019db415f8de0384e935fcf"
   },
   {
    "bytes": 377,
@@ -5033,9 +5089,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 139813,
+   "bytes": 139748,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "13a9b520e52feb7977aff068915bd8f8d2cda63ff25475d6da41419c6e0d9604"
+   "sha256": "6319cddd677c6d98e9212e18b9eb1d53cfca9665a77db02dc7ece146ce78d15d"
   },
   {
    "bytes": 9915,
@@ -5088,19 +5144,19 @@
    "sha256": "f8a5d59f56357c766ed798b603a3b389f74d1feca7552faa30d4ef4c38da0a8c"
   },
   {
-   "bytes": 32975,
+   "bytes": 32870,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "48c0e413f43cb7c9a9eb6ad17f6bbeeba796f9c9092568efd4f0f5256a973ea3"
+   "sha256": "b5f41ce3bc16a9123b5d501d248bc03890ab37d841d37364f31d3622737006b8"
   },
   {
-   "bytes": 23543,
+   "bytes": 23521,
    "path": "src/vibe/vibe_guides.py",
-   "sha256": "71c8088d7489964a2c216d241fbf86749accb5c993f2f94643d5d2fef2dd4bc0"
+   "sha256": "a5c5fa41b156448010dac6cfa953dae55d14a3eda124855f18c017835b219271"
   },
   {
-   "bytes": 33074,
+   "bytes": 33088,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "e02275932f1ae91b2781aea9519bc627d3d2e96180b20d3dd96ec102fd818dcd"
+   "sha256": "4df42f50327ed0e6357fbb7f4b2886bd9a28ac647a6d3945cfe1be58c3648ffc"
   },
   {
    "bytes": 24730,
@@ -5133,9 +5189,9 @@
    "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
-   "bytes": 99393,
+   "bytes": 99166,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "efb36926a2bdf35c14cc96ec3f3e90ffa14e79dc8543992944d84edcfb316b9b"
+   "sha256": "d546e958b856a0dd6bf31897f46e8e2fd37121f40aac92d66c967485c86cafc0"
   },
   {
    "bytes": 30036,
@@ -5148,9 +5204,9 @@
    "sha256": "6fb60cf8212a38fbb2af26aeb14968da66b300ad6d87ec214f07fa769a3e683d"
   },
   {
-   "bytes": 26370,
+   "bytes": 26326,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "6b914b10569a0533f976541c74d9ef9c21a94391c9cf3959cbb30b5a54883a4e"
+   "sha256": "403747513638fc2cf6b9b9802e35392d37e4e1eb230b6177dc1782d72227eeae"
   },
   {
    "bytes": 9942,
@@ -5168,14 +5224,14 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 27718,
+   "bytes": 27626,
    "path": "src/vibe/vibe_results.py",
-   "sha256": "efba17ef78cebe76167c1d1926afa2f19852b59528441c94b43951591018a06f"
+   "sha256": "d0bbc9bdb803558b48cf1f67b96c2181214de47aad2d5925a2b765be7dabd106"
   },
   {
-   "bytes": 180660,
+   "bytes": 180561,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "3b1a234ae0038aaa98213a26db3e028f3c36611c0fde83081884fc5003e7ca2c"
+   "sha256": "6045386e223b28c7fd670720030f6bf49f560af5456501f4e6e1f855044d9305"
   },
   {
    "bytes": 5287,
@@ -5198,9 +5254,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 43866,
+   "bytes": 43852,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "93862f5ba24069e8d9c7030df4d6773634afbd32cad424b9c65e0faaa1280cd9"
+   "sha256": "b38b237940d1a19a2a3d1ae9c5d802052e45a29a3bd7558c958c655e57f69ad2"
   },
   {
    "bytes": 12117,
@@ -5208,14 +5264,19 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 35425,
+   "bytes": 28334,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "b360795632c1966e7b72462f3148b22d0059002f99b1fa0f708ac14b581d377d"
+   "sha256": "119165f25b2b535dd6e5f7101789c726f12d348a3c671fbf6907d7c4bc40a64c"
   },
   {
-   "bytes": 82840,
+   "bytes": 82348,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "d756053201a68cd17744e3238870e0f2df3ba04e61fe05a24214f5f9cd8120bc"
+   "sha256": "29c57b0f25ebd07ea070f4975c6ca36412d4a96be439838243886ff64831f34c"
+  },
+  {
+   "bytes": 8595,
+   "path": "src/vibe/vibe_setup_state.py",
+   "sha256": "48f2f99c64291dfa97190889794488b05fcc933f23935680a75bdeaf19475377"
   },
   {
    "bytes": 6715,
@@ -5233,14 +5294,14 @@
    "sha256": "ff0380d7ecf3565a124f7547ffa165a6b5a70edb4dd017bd6196dae9e5dce4b8"
   },
   {
-   "bytes": 34404,
+   "bytes": 34317,
    "path": "src/vibe/vibe_tickets.py",
-   "sha256": "db97210be12c7d0bc6d50827c4a66d67c533e1c812a8a4c7fa6765d7e1b13f3d"
+   "sha256": "abceb3b870fecec6b017e7a998d2692172ece5acdddd511023c74b03068bd5c5"
   },
   {
-   "bytes": 23671,
+   "bytes": 24767,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "4530fcf1150da62c8e205fbb585255ff73088b9fab52bec5319609b725a8c2a6"
+   "sha256": "6219b25f8678a3c9b9bf178e8964456f88f3cca550711801cb2ee8652c4430b5"
   },
   {
    "bytes": 13285,
@@ -5263,9 +5324,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 219604,
+   "bytes": 219441,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "f1ae05c158a6e5b02467f43338a169ac1e5985fde0d99186edbfc354c52f4806"
+   "sha256": "ab385c588384ebe4547923fd2b78c759189297795e808decb9c6254c378f2fc6"
   },
   {
    "bytes": 359,

@@ -1259,7 +1259,9 @@ def _verify_now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _write_auto_verify_state(config, state, *, command, started_at, finished_at=None, exit_code=None):
+def _write_auto_verify_state(
+    config, state, *, command, started_at, finished_at=None, exit_code=None
+):
     """Schreibt den gemeinsamen Verify-Zustand der automatischen Abschlussprüfung."""
     if vibe_services is None or not config.verify_log:
         return
@@ -2088,9 +2090,7 @@ def barrier_repair_round(config, state, summary, finding, details):
             "--reason",
             "%s %s"
             % (
-                _repair_limit_text(
-                    language, state.package_id, config.repair_max_rounds
-                ),
+                _repair_limit_text(language, state.package_id, config.repair_max_rounds),
                 finding,
             ),
             "--runtime",
@@ -2163,9 +2163,7 @@ def barrier_repair_round(config, state, summary, finding, details):
             barrier_instruction=barrier_instruction,
             barrier_note="",
         )
-    state.repair_error = _repair_limit_text(
-        language, state.package_id, config.repair_max_rounds
-    )
+    state.repair_error = _repair_limit_text(language, state.package_id, config.repair_max_rounds)
     return RepairResult(
         ok=False,
         returncode=1,
@@ -3128,9 +3126,7 @@ def _recovery_ticket_records(config):
                 if isinstance(record, dict) and record.get("id")
             }
     try:
-        data = json.loads(
-            Path(config.project, ".vibe", "tickets.json").read_text(encoding="utf-8")
-        )
+        data = json.loads(Path(config.project, ".vibe", "tickets.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     records = data.get("tickets") if isinstance(data, dict) else data
@@ -3248,24 +3244,28 @@ def report(config, summary):
             open_filtered = (open_filtered + ", " + identifier) if open_filtered else identifier
     open_filtered = open_filtered or "keine"
     lines = ["=== Abschlussbericht ==="]
+
     def closed_entry_line(prefix, entry):
         if entry.pr_url:
-            return (
-                "%s%s — Branch %s, Commit %s, Merge-Request %s"
-                % (prefix, entry.package_id, entry.branch, entry.commit, entry.pr_url)
+            return "%s%s — Branch %s, Commit %s, Merge-Request %s" % (
+                prefix,
+                entry.package_id,
+                entry.branch,
+                entry.commit,
+                entry.pr_url,
             )
         return (
             "%s%s — Branch %s, Commit %s, Merge-Request: "
             "keine (GitHub nicht aktiv oder kein origin)"
             % (prefix, entry.package_id, entry.branch, entry.commit)
         )
+
     if summary.verify_failed:
         # Die Arbeit ist gemergt und die Pakete sind abgeschlossen; nur die
         # Abschlussprüfung ist rot. Die Kopfzeile nennt den Prüfstand, die
         # Paketzeilen bleiben dieselben Geschlossen-Zeilen wie im Erfolgsfall.
         lines.append(
-            "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit integriert."
-            % summary.verify_rc
+            "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit integriert." % summary.verify_rc
         )
         for entry in summary.closed:
             lines.append(closed_entry_line("Geschlossen: ", entry))
@@ -4418,18 +4418,14 @@ def _package_verify_phase(config, state, summary):
         test_rc = tests.returncode
         test_output = tests.output
         if test_rc != 0:
-            state.repair_finding = _repair_finding_text(
-                language, state.package_id, "package-tests"
-            )
+            state.repair_finding = _repair_finding_text(language, state.package_id, "package-tests")
             state.repair_details = test_output
         else:
             gate = gate_ok(config, state)
             gate_rc = gate.returncode
             gate_output = gate.output
             if gate_rc != 0:
-                state.repair_finding = _repair_finding_text(
-                    language, state.package_id, "gate"
-                )
+                state.repair_finding = _repair_finding_text(language, state.package_id, "gate")
                 state.repair_details = gate_output
             else:
                 state.package_ok = 1

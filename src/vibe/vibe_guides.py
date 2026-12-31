@@ -629,7 +629,5 @@ def card(
         "links": data["links"],
         "platform_info": _platform_info(data, selected),
         "progress": _progress_view(progress),
-        "return_state": return_state(
-            guide_id, opencode_letter, doctor_entries, key_check
-        ),
+        "return_state": return_state(guide_id, opencode_letter, doctor_entries, key_check),
     }

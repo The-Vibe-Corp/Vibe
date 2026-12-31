@@ -170,6 +170,7 @@ from vibe.vibe_tmux import (
     tmux_namespace_initialized,
     tmux_session_exists,
     tmux_session_state,
+    tmux_wait_session_state,
 )
 
 
@@ -189,11 +190,7 @@ def cmd_roots(action=None, path=None):
     pm = project_map()
     for r in roots():
         r_real = os.path.realpath(r)
-        n = [
-            k
-            for k, v in pm.items()
-            if os.path.dirname(v) == r or os.path.realpath(v) == r_real
-        ]
+        n = [k for k, v in pm.items() if os.path.dirname(v) == r or os.path.realpath(v) == r_real]
         print(f"  {r}  ({len(n)} Projekte{': ' + ', '.join(n) if n else ''})")
     uninit = [k for k in pm if not is_init(k)]
     if uninit:
@@ -674,8 +671,7 @@ def _run_preflight(name, p, agent, keep_changes, out):
 
 
 VIBE_AGENT_MISSING_MESSAGE = (
-    "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent "
-    "die Rolle 'vibe' erhalten."
+    "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent die Rolle 'vibe' erhalten."
 )
 VIBE_AGENT_MISSING_PREFIX = "Kein Vibe-Agent definiert"
 
@@ -950,6 +946,7 @@ def cmd_stop(name, run_id=None, out=None):
     namespace = (record or {}).get("tmux_tmpdir") or None
     if namespace:
         namespace = os.path.abspath(str(namespace))
+
     def has_session():
         if namespace:
             return tmux_has_session(name, tmux_tmpdir=namespace)
@@ -1709,7 +1706,14 @@ def cmd_emu(action):
         sys.exit("Kein Android-Projekt vorhanden")
     script = os.path.join(p, "scripts", "emulator-" + action + ".sh")
     rc, out = run(
-        ["bash", "-lc", 'if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; exec bash "$1"', "vibe-emu", script], timeout=300
+        [
+            "bash",
+            "-lc",
+            'if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; exec bash "$1"',
+            "vibe-emu",
+            script,
+        ],
+        timeout=300,
     )
     if out:
         print(out)
@@ -1753,9 +1757,7 @@ def _entry_probe_state(entry):
         return None
     namespace = _entry_tmux_tmpdir(entry)
     server = _entry_tmux_server(entry)
-    state = tmux_session_state(
-        session, tmux_tmpdir=namespace, tmux_server=server, exact=True
-    )
+    state = tmux_session_state(session, tmux_tmpdir=namespace, tmux_server=server, exact=True)
     if (
         state is None
         and namespace
@@ -1873,9 +1875,7 @@ def _stop_instances(kind, out=None):
     registry = instance_registry(paths.runtime)
     entries = _registry_entries(registry)
     matching = [
-        entry
-        for entry in entries
-        if _instance_matches(entry, paths.runtime, paths.profile, kind)
+        entry for entry in entries if _instance_matches(entry, paths.runtime, paths.profile, kind)
     ]
     effective_ns = effective_tmux_tmpdir(paths.runtime)
 
@@ -1893,9 +1893,7 @@ def _stop_instances(kind, out=None):
     legacy_key = key(effective_ns, "default", session_name)
     legacy_state = False
     if legacy_key not in covered:
-        legacy_state = tmux_session_state(
-            session_name, tmux_tmpdir=effective_ns, exact=True
-        )
+        legacy_state = tmux_session_state(session_name, tmux_tmpdir=effective_ns, exact=True)
         if legacy_state is True and not session_owned_identity(
             session_name,
             kind,
@@ -1961,7 +1959,7 @@ def _stop_instances(kind, out=None):
         if not ok:
             failures.append(f"Instanz {entry_id} ({kind}): {message}")
             continue
-        after = tmux_session_state(
+        after = tmux_wait_session_state(
             session, tmux_tmpdir=namespace, tmux_server=server, exact=True
         )
         if after is True:
@@ -1985,17 +1983,13 @@ def _stop_instances(kind, out=None):
         if not ok:
             failures.append("Legacy-Sitzung " + session_name + ": " + message)
         else:
-            after = tmux_session_state(
-                session_name, tmux_tmpdir=effective_ns, exact=True
-            )
+            after = tmux_wait_session_state(session_name, tmux_tmpdir=effective_ns, exact=True)
             if after is True:
                 failures.append(
                     f"Sitzung {session_name} ist nach dem Beenden noch vorhanden (nicht beendet)"
                 )
             elif after is None:
-                failures.append(
-                    f"Sitzung {session_name} nach dem Beenden nicht prüfbar"
-                )
+                failures.append(f"Sitzung {session_name} nach dem Beenden nicht prüfbar")
             else:
                 killed += 1
 
@@ -2538,7 +2532,11 @@ def cmd_ui(arguments=None):
         # Kindprozess dieselbe Konfiguration verwendet; shlex.quote schützt
         # Pfade mit Leerzeichen und Sonderzeichen.
         instance_id = new_instance_id()
-        inner = "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; " + child_exports(paths) + ' exec python3 "$1"'
+        inner = (
+            "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "
+            + child_exports(paths)
+            + ' exec python3 "$1"'
+        )
         rc, out = run(
             [
                 "tmux",
@@ -2796,9 +2794,9 @@ def doctor_entries(lang="en"):
     add(
         "port",
         "required",
-        t(f"Dashboard port {port}", f"Dashboard-Port {port}") if port else t(
-            "Dashboard port", "Dashboard-Port"
-        ),
+        t(f"Dashboard port {port}", f"Dashboard-Port {port}")
+        if port
+        else t("Dashboard port", "Dashboard-Port"),
         {"port": port, "bind": bind},
         port_ok,
         port_hint,
@@ -2819,7 +2817,9 @@ def doctor_entries(lang="en"):
         t(
             "Harness selection is invalid",
             "Harness-Auswahl ist ungültig",
-        ) if selection_error else "",
+        )
+        if selection_error
+        else "",
         "vibe harness use opencode",
     )
     info = None
@@ -2831,14 +2831,10 @@ def doctor_entries(lang="en"):
     if info:
         resolved_binary = vibe_harness.binary_path(selected)
         node_ok = True
-        probe = vibe_harness.probe(
-            selected, binary=resolved_binary or None, lang=language
-        )
+        probe = vibe_harness.probe(selected, binary=resolved_binary or None, lang=language)
         # Ein aufgelöstes Binary genügt nicht, wenn die Probe den Harness
         # ausdrücklich als fehlend meldet (etwa weil es nicht startbar ist).
-        installed = bool(resolved_binary) and str(
-            probe.get("status") or ""
-        ) != "missing"
+        installed = bool(resolved_binary) and str(probe.get("status") or "") != "missing"
         hint = ""
         if not installed:
             hint = str(probe.get("message") or "") or t(
@@ -2943,7 +2939,9 @@ def doctor_entries(lang="en"):
             t(
                 "Harness selection is invalid",
                 "Harness-Auswahl ist ungültig",
-            ) if selection_error else "",
+            )
+            if selection_error
+            else "",
             "vibe harness use opencode",
         )
         add(
@@ -2966,9 +2964,7 @@ def doctor_entries(lang="en"):
             roles = {}
     except Exception:  # pylint: disable=broad-exception-caught - Doctor bleibt lesbar
         roles = {}
-    vibe_names = sorted(
-        str(name) for name, role in roles.items() if role == "vibe"
-    )
+    vibe_names = sorted(str(name) for name, role in roles.items() if role == "vibe")
     vibe_name = ""
     for candidate in vibe_names:
         if os.path.exists(os.path.join(str(paths.agents_dir), candidate + ".md")):
@@ -3130,9 +3126,7 @@ def _doctor_json(output):
     return None
 
 
-def doctor_fresh(
-    environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT, lang="en"
-):
+def doctor_fresh(environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT, lang="en"):
     """Prüft die Umgebung in einer frischen Login-Shell.
 
     Ein langlebiger Dashboard-Prozess behält den Importstatus und den PATH
@@ -3156,8 +3150,10 @@ def doctor_fresh(
     env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
     inner = (
         "source ~/.bashrc >/dev/null 2>&1 || true; "
-        "exec " + shlex.quote(sys.executable)
-        + " -m vibe.vibe_cli doctor --json --lang " + shlex.quote(language)
+        "exec "
+        + shlex.quote(sys.executable)
+        + " -m vibe.vibe_cli doctor --json --lang "
+        + shlex.quote(language)
     )
     argv = ["bash", "-lc", inner]
     try:
@@ -3226,10 +3222,7 @@ def cmd_doctor(*arguments):
         if ok and hint:
             print(f"  {col('y', 'HINT')} {label} -> {hint}")
         elif not ok and entry.get("group") == "optional":
-            print(
-                f"  {col('y', 'HINT')} {label}"
-                + (f" -> {hint}" if hint else "")
-            )
+            print(f"  {col('y', 'HINT')} {label}" + (f" -> {hint}" if hint else ""))
         else:
             print(
                 f"  {col('g', 'OK  ') if ok else col('r', 'FAIL')} {label}"

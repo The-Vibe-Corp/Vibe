@@ -78,6 +78,9 @@ PACKAGE_FILES = (
     "vibe_migrations.py",
     "vibe_settings.py",
     "vibe_setup.py",
+    # GH-512: Fortschritts-/Zustandsverwaltung des Erststart-Assistenten, von
+    # vibe_setup und vibe_projects gemeinsam ohne Importzyklus genutzt.
+    "vibe_setup_state.py",
     # GH-315: Anbieterkatalog des OpenCode-Schritts aus models.dev-Cache mit Fallback.
     "vibe_providers.py",
     # GH-290: Zustand und Aktionen des OpenCode-Schritts im Erststart-Assistenten.
