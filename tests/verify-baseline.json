@@ -37,11 +37,6 @@
           "module": "tests.unit.test_run_autostop",
           "class": "FileNotFoundError",
           "signature": "sha256:2164d81fd0fc9325e8affb1526e537121df966ad3711c1bedc9f2387b660c6e3"
-        },
-        {
-          "module": "tests.unit.test_runner_package_gates",
-          "class": "AssertionError",
-          "signature": "sha256:c9cafd525cc782c7f4e6e0573e54f3988cfedb495113be11c96b97e0684f5ff0"
         }
       ]
     }

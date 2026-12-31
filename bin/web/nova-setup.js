@@ -919,6 +919,9 @@ NV.views.setup = function setup(context, token) {
   var state = null;
   var tabs = {};
   var loading = false;
+  var loadedState = false;
+  var syncPending = false;
+  var syncPromise = null;
   var opencode = null;
   var opencodeLoading = false;
   var opencodeLoadPromise = null;
@@ -1031,7 +1034,10 @@ NV.views.setup = function setup(context, token) {
 
   var title = el('h2', {class: 'nv-page-title'}, tr('Einrichtung'));
   var progress = el('p', {class: 'nv-setup-progress',
-    'data-nv-setup-progress': ''}, nvSetupProgress(null, false));
+    'data-nv-setup-progress': ''}, tr('Lade Einrichtung …'));
+  var updating = el('p', {class: 'nv-setup-updating nv-muted',
+    'data-nv-setup-updating': '', role: 'status', hidden: ''},
+    tr('wird aktualisiert …'));
   var tablist = el('div', {class: 'nv-setup-steps', role: 'tablist',
     'data-nv-setup-steps': '', 'aria-label': tr('Einrichtung')});
   var panel = el('section', {class: 'nv-card nv-setup-panel', role: 'tabpanel',
@@ -1050,7 +1056,7 @@ NV.views.setup = function setup(context, token) {
   });
 
   var root = el('section', {class: 'nv-setup', 'data-nv-setup': ''},
-    title, progress,
+    title, progress, updating,
     el('p', {class: 'nv-term-hint'}, tr('Begriffshilfe: '),
       NV.termOnce('harness')),
     tablist, panel);
@@ -1801,6 +1807,33 @@ NV.views.setup = function setup(context, token) {
     return el('span', {class: 'nv-opencode-provider-badge nv-opencode-provider-check',
       'data-nv-opencode-provider-check': String(item.id),
       'data-result': state}, text);
+  }
+
+  /* Optimistische Modellwahl: Nach einer schlanken select_model-Antwort
+     ohne Serverzustand zeigt die Statusleiste sofort das neue Modell, bis
+     das nachgeladene GET den Serverstand liefert. Der Anbieter kommt aus
+     der passenden Modellzeile, sonst aus dem Präfix der Kennung. */
+  function openCodeOptimisticModel(data, model) {
+    var selectedId = String(model || '');
+    if (!data || !selectedId) return;
+    var models = Array.isArray(data.models) ? data.models : [];
+    var provider = '';
+    var found = false;
+    for (var index = 0; index < models.length; index += 1) {
+      var row = models[index];
+      if (!row || String(row.id || '') !== selectedId) continue;
+      provider = String(row.provider || '');
+      found = true;
+      break;
+    }
+    if (!found) {
+      var slash = selectedId.indexOf('/');
+      if (slash > 0) provider = selectedId.slice(0, slash);
+    }
+    var current = data.model && typeof data.model === 'object'
+      ? data.model : {};
+    data.model = Object.assign({}, current, {selected: selectedId,
+      provider: provider});
   }
 
   function openCodeStatusValues(data) {
@@ -3236,6 +3269,8 @@ NV.views.setup = function setup(context, token) {
       if (answer.state && typeof answer.state === 'object') {
         opencode = answer.state;
         opencodeError = '';
+      } else if (body && body.action === 'select_model') {
+        openCodeOptimisticModel(opencode, body.model);
       }
       if (body && (body.action === 'add_key' || body.action === 'select_key')) {
         keyCheckAttempted = '';
@@ -5426,7 +5461,12 @@ NV.views.setup = function setup(context, token) {
 
   function renderData(payload) {
     state = payload && typeof payload === 'object' ? payload : {};
-    setTx(progress, nvSetupProgress(state, false));
+    if (Array.isArray(state.steps)) {
+      loadedState = true;
+      setTx(progress, nvSetupProgress(state, false));
+    } else if (!loadedState) {
+      setTx(progress, tr('Lade Einrichtung …'));
+    }
     updateTabs();
     updatePanel();
   }
@@ -5488,9 +5528,7 @@ NV.views.setup = function setup(context, token) {
   /* Sync schreibt erkannte erledigte Schritte; ein Konflikt (409) oder ein
      Fehler fällt auf den schreibfreien GET-Zustand zurück, statt die Ansicht
      leer zu lassen. */
-  async function syncOnce() {
-    if (NV.stale(token) || loading) return;
-    loading = true;
+  async function runSyncCycle() {
     try {
       var payload = await api('/api/setup', {action: 'sync'});
       if (NV.stale(token)) return;
@@ -5511,9 +5549,36 @@ NV.views.setup = function setup(context, token) {
             {kind: 'error'});
         }
       }
-    } finally {
-      loading = false;
     }
+  }
+
+  /* Ein während eines laufenden Syncs ausgelöster Aufruf wird nicht
+     verworfen, sondern als genau ein Nachlauf gemerkt. Aufrufer, die das
+     zurückgegebene Versprechen abwarten, warten damit auch auf den
+     Nachlauf und sehen den frischen Zustand. */
+  function syncOnce() {
+    if (NV.stale(token)) return Promise.resolve();
+    if (loading) {
+      syncPending = true;
+      return syncPromise || Promise.resolve();
+    }
+    loading = true;
+    syncPending = false;
+    updating.hidden = false;
+    syncPromise = (async function () {
+      try {
+        do {
+          syncPending = false;
+          await runSyncCycle();
+        } while (syncPending && !NV.stale(token));
+      } finally {
+        loading = false;
+        syncPending = false;
+        syncPromise = null;
+        if (!NV.stale(token)) updating.hidden = true;
+      }
+    })();
+    return syncPromise;
   }
 
   function refresh() {
@@ -5933,6 +5998,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Project guide could not be saved: {{message}}',
       'Fertig': 'Finish',
       'Lade Einrichtung …': 'Loading setup …',
+      'wird aktualisiert …': 'updating …',
       'Erste Agenten': 'First agents',
       'Erstes Team': 'First team',
       'Zuerst ein Projekt anlegen.': 'Create a project first.',
@@ -6399,6 +6465,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Projektleitfaden konnte nicht gespeichert werden: {{message}}',
       'Fertig': 'Fertig',
       'Lade Einrichtung …': 'Lade Einrichtung …',
+      'wird aktualisiert …': 'wird aktualisiert …',
       'Erste Agenten': 'Erste Agenten',
       'Erstes Team': 'Erstes Team',
       'Zuerst ein Projekt anlegen.': 'Zuerst ein Projekt anlegen.',
