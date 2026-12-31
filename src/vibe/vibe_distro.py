@@ -14,9 +14,8 @@ import shutil
 
 DEFAULT_PATH = "/etc/os-release"
 
-# Unveränderliche Systeme erkennt die Karte an diesen Kennungen oder am
-# OSTree-Marker (GH-297).
-_IMMUTABLE_IDS = {"bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"}
+# Unveränderliche Systeme erkennt die Karte generisch am OSTree-Marker oder
+# am ``ostree``-Token in ``os-release`` (GH-297, GH-530).
 OSTREE_MARKER = "/run/ostree-booted"
 
 # Distributionen mit demselben Paketmanager werden auf einen stabilen Namen
@@ -101,8 +100,8 @@ def detect(path=DEFAULT_PATH):
 def is_immutable(path=None, exists=None):
     """Erkennt ein unveränderliches Root-Dateisystem (GH-297).
 
-    Gelesen wird ausschließlich ``os-release`` (``VARIANT_ID``/``ID``) und der
-    OSTree-Marker ``/run/ostree-booted``. ``path`` und ``exists`` sind
+    Gelesen wird ausschließlich ``os-release`` (``VARIANT_ID``/``ID``/``ID_LIKE``)
+    und der OSTree-Marker ``/run/ostree-booted``. ``path`` und ``exists`` sind
     injizierbar; es werden keine Programme gestartet.
     """
     target = DEFAULT_PATH if path is None else path
@@ -115,8 +114,10 @@ def is_immutable(path=None, exists=None):
     except (OSError, UnicodeDecodeError):
         return False
     for key in ("VARIANT_ID", "ID"):
-        token = str(values.get(key, "")).strip().lower()
-        if token in _IMMUTABLE_IDS:
+        if str(values.get(key, "")).strip().lower() == "ostree":
+            return True
+    for token in str(values.get("ID_LIKE", "")).split():
+        if token.strip().lower() == "ostree":
             return True
     return False
 

@@ -353,7 +353,7 @@ class ReleaseBuildTest(unittest.TestCase):
             "docs/betrieb.md",
             "docs/grenzen.md",
             "docs/checkliste.md",
-            "docs/abnahme-bazzite.md",
+            "docs/abnahme.md",
             "docs/features/V-020.md",
         ):
             path = REPO / document

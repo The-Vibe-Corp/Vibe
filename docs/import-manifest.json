@@ -4839,6 +4839,40 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-518 (ToastLanguageTest-setUpClass an unvollstaendigem Path-Fake repariert): _handler_messages nutzt statt eines SimpleNamespace ohne workspace den vollstaendigen _FakePaths-Helper aus _backend_language mit workspace=cls.root und legt das Projektverzeichnis proj/.vibe unter cls.root an; alle Toast-Assertions bleiben unveraendert, das Modul tests.unit.test_ui_language_consistency ist mit 57 Tests gruen. Der Baseline-Eintrag (head_of_vibe, AttributeError) in tests/verify-baseline.json und der bekannte Fehler in docs/known-issues.md wurden entfernt. Keine Manifest-Datei geaendert, Groessen und SHA-256 unveraendert."
+  },
+  {
+   "arbeitspaket": "GH-530",
+   "dateien": [
+    "data/guides/packages.de.json",
+    "data/guides/packages.en.json",
+    "docs/abnahme-bazzite.md",
+    "docs/abnahme.md",
+    "docs/baseline.md",
+    "docs/betrieb.md",
+    "docs/checkliste.md",
+    "docs/features/GH-530.md",
+    "docs/features/README.md",
+    "docs/features/current/install-release.md",
+    "docs/grenzen.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "docs/known-issues.md",
+    "docs/reviews/GH-530-review-1.md",
+    "docs/trilium-index.md",
+    "scripts/setup-vibe.py",
+    "scripts/vibe_starter.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_distro.py",
+    "src/vibe/vibe_guides.py",
+    "src/vibe/vibe_paths.py",
+    "tests/unit/test_guides.py",
+    "tests/unit/test_release.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/unit/test_vibe_paths.py",
+    "tests/unit/test_vibe_starter.py"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-530 (Bazzite- und Host-spezifische Inhalte aus Vibe entfernt): Bazzite-Namen und -Sonderfälle aus Starter, Setup, Distro-/Guide-Erkennung, mitgelieferten Guides, Tests und lebender Dokumentation entfernt; unveränderliche Systeme werden generisch über /run/ostree-booted und das ostree-Token in ID/ID_LIKE/VARIANT_ID erkannt. Der host-spezifische Standardcontainer android-dev wurde durch einen leeren Standard ersetzt: ohne Konfiguration (VIBE_CONTAINER oder config container) nimmt der Starter keinen Container an und die CLI betritt keinen Distrobox-Container. Die host-gebundene Abnahmeanleitung wurde durch die hostneutrale docs/abnahme.md ersetzt; Tests, Doku und Größen/SHA-256 der geänderten Programmdateien sind aktualisiert."
   }
  ],
  "files": [
@@ -5063,14 +5097,14 @@
    "sha256": "1c4a32b775c384b44da7f0166c09d9a6113f06b3448395cd225d807d8e8e7001"
   },
   {
-   "bytes": 3869,
+   "bytes": 3848,
    "path": "data/guides/packages.de.json",
-   "sha256": "cd52a7431c1c63134f676770d2bc93b80f5f8a889eb60481078c8e8aa24354bb"
+   "sha256": "3835ca9f70209e64a9f08c4d12b24869e6400ef38ccc56976afe8f0666e0fcda"
   },
   {
-   "bytes": 3655,
+   "bytes": 3623,
    "path": "data/guides/packages.en.json",
-   "sha256": "edcdc0d74c44fe8c164c03060d1e49fdc1f7f579d1501d59d3dc11080ec4cbbf"
+   "sha256": "d4b50a935385ad7c79d5850e6d2e8b48c3aa1c292fd4c952bcf9cf397b5686f6"
   },
   {
    "bytes": 2912,
@@ -5108,9 +5142,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 136643,
+   "bytes": 136864,
    "path": "scripts/setup-vibe.py",
-   "sha256": "3b311e4c1f1ff93dbb6678fe367f3bb823453971f019db415f8de0384e935fcf"
+   "sha256": "71c855ac532ba8bcf6bb779def4748e1cc6dc593b369e67162e9a324923e70cf"
   },
   {
    "bytes": 377,
@@ -5163,9 +5197,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 139748,
+   "bytes": 139786,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "6319cddd677c6d98e9212e18b9eb1d53cfca9665a77db02dc7ece146ce78d15d"
+   "sha256": "33271a4ad725484c86693be13168a86dad133baea4115995214e2cb0f7c4c64e"
   },
   {
    "bytes": 9915,
@@ -5198,9 +5232,9 @@
    "sha256": "4ee6481ad6d6ced8d966b25df363cd5a7590e31420b3713824b397d7062ea482"
   },
   {
-   "bytes": 6241,
+   "bytes": 6304,
    "path": "src/vibe/vibe_distro.py",
-   "sha256": "95067482a5d442a14b7c6cf927966193d3e1e1dc53e60e2e379a839a7822cd06"
+   "sha256": "92ba1e4213d4c14bb165848e7767a0cc06bd33d40a6ffe26eafa32b2c0b05ea8"
   },
   {
    "bytes": 10479,
@@ -5223,9 +5257,9 @@
    "sha256": "b5f41ce3bc16a9123b5d501d248bc03890ab37d841d37364f31d3622737006b8"
   },
   {
-   "bytes": 23521,
+   "bytes": 23630,
    "path": "src/vibe/vibe_guides.py",
-   "sha256": "a5c5fa41b156448010dac6cfa953dae55d14a3eda124855f18c017835b219271"
+   "sha256": "2b98384893e3ae4425c8ab7126101e8b4bceba327af33d889a2f33675f0b52b0"
   },
   {
    "bytes": 33088,
@@ -5268,9 +5302,9 @@
    "sha256": "ddefd16dbe4e36ae96c05db146aec22d0b37a0690563c541be964e5e4637ec8d"
   },
   {
-   "bytes": 30036,
+   "bytes": 30075,
    "path": "src/vibe/vibe_paths.py",
-   "sha256": "73cfa6a90b78bee53b0dab577cf609613881381c4307b4897dc06a0da3cc60e4"
+   "sha256": "b14e9b2b4219e0650c2e1c2cd6e6db36962c0af1d5d7ef1a177cff2349fa3308"
   },
   {
    "bytes": 8721,

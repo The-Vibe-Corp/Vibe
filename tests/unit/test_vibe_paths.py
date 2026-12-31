@@ -149,7 +149,7 @@ class PathResolutionTest(unittest.TestCase):
         self.assertEqual(result.opencode_port, 4096)
         self.assertEqual(result.opencode_url, "http://127.0.0.1:4096")
         self.assertEqual(result.ui_bind, "127.0.0.1")
-        self.assertEqual(result.container, "android-dev")
+        self.assertEqual(result.container, "")
         self.assertEqual(
             result.agents_dir, str(self.home / ".config" / "opencode" / "agents")
         )
@@ -397,7 +397,7 @@ class PathResolutionTest(unittest.TestCase):
         development = self.resolve(profile="dev", environ={"VIBE": str(dev)})
 
         self.assertEqual(productive.ui_port, 9101)
-        self.assertEqual(productive.container, "android-dev")
+        self.assertEqual(productive.container, "")
         self.assertEqual(development.ui_port, 9203)
         self.assertEqual(development.container, "dev-box")
         self.assertEqual(development.runtime, str(dev / "_logs"))
@@ -462,6 +462,7 @@ class PathResolutionTest(unittest.TestCase):
     def test_invalid_container_and_path_values_are_rejected(self):
         for environ, message in (
             ({"VIBE_CONTAINER": "zwei worte"}, "Container-Name"),
+            ({"VIBE_CONTAINER": "   "}, "Container-Name"),
             ({"VIBE_AGENTS_DIR": "   "}, "Agentenordner"),
             ({"VIBE": "zeile\numbruch"}, "Arbeitsbereich"),
         ):

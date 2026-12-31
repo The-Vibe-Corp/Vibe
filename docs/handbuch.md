@@ -18,9 +18,11 @@ Ausführungsschnittstelle.
 
 ## Voraussetzungen
 
-- Bazzite-Host mit Distrobox und einem Steuerungscontainer
-  (Standard: `android-dev`).
-- Python 3 im Container, `git`, `tmux` und `flock`.
+- Linux-Host mit Python 3 in der Ausführungsumgebung, `git`, `tmux` und
+  `flock`.
+- Ein Container (z. B. Distrobox) ist optional und wird nur verwendet, wenn er
+  ausdrücklich konfiguriert ist (Konfigurationsschlüssel `container` oder
+  `VIBE_CONTAINER`); ohne Konfiguration nimmt Vibe keinen Container an.
 - Ein aktueller Browser (getestet mit Chromium 153).
 - opencode für Agentenläufe. Vibe gibt keine OpenCode-Version vor: Der
   OpenCode-Schritt der Einrichtung installiert auf Wunsch (nach Zustimmung) die
@@ -32,7 +34,7 @@ Ausführungsschnittstelle.
 
 ## Starten
 
-Über das Bazzite-Startmenü oder direkt:
+Über das Startmenü oder direkt:
 
 ```
 vibe ui            # Dashboard starten und URL mit Token ausgeben
@@ -153,7 +155,7 @@ An drei Stellen muss der Nutzer Vibe verlassen. Dort zeigt der Assistent eine Ü
 
 1. **Dashboard und Installer:** README und Installer-Ausgabe nennen je Betriebssystem die Checkliste (Terminal, Python, Git, Installationsbefehl kopieren). Der Installer prüft Python und Git zuerst, fragt vor jeder Werkzeuginstallation nach Zustimmung und öffnet am Ende den Browser. Vor dem ersten Start kann Vibe selbst nicht führen; diese Führung besteht aus README und Installer-Ausgabe.
 2. **Anbieter-Schlüssel:** In Zustand D des OpenCode-Schritts zeigt ein durchsuchbarer Explorer die von OpenCode unterstützten Anbieter. Der Katalog stammt aus OpenCode/models.dev und greift ohne lokalen Cache auf einen eingebetteten Fallback zurück; Katalognamen werden nicht übersetzt. Nach der Auswahl führt die Karte über die Dokumentationsseite des Anbieters, Anmeldung, bei Bedarf Abrechnung, Schlüssel erzeugen und kopieren, zurück zu Vibe und Einfügen. Links der Übergangskarte stammen nur aus der erlaubten Liste; der Doku-Link im Anbieter-Explorer stammt aus dem lokalen Katalog und wird ausschließlich als https-Ziel angezeigt; die Karte liest niemals die Zwischenablage und speichert einen Schlüssel nur nach ausdrücklicher Eingabe im verschlüsselten Tresor.
-3. **Systempakete und benutzerlokale Werkzeuge:** Fehlt ein Pflichtpaket, nennt die Karte den kopierbaren Befehl für den erkannten Paketmanager (z. B. `dnf`, `apt`, `pacman`, `brew`, `winget`). Die Karte trennt **Systempakete (Administratorrechte)** von **Benutzerlokalen Werkzeugen (ohne Administratorrechte)**: `pip`- und `npm --prefix`-Befehle stehen nie unter der Administratorrechte-Überschrift. Für OpenCode erscheint genau ein Befehl, der zu den Schreibrechten passt (`npm install -g @opencode/cli` bzw. mit `--prefix ~/.local`, wenn der globale npm-Prefix nicht beschreibbar ist), nicht zusätzlich ein unbrauchbarer globaler Befehl. Auf unveränderlichen Systemen wie Bazzite verweist sie auf Container, Toolbx oder Distrobox statt auf einen Host-Befehl. Vibe hebt nie selbst Rechte an: kein `sudo` aus der Weboberfläche.
+3. **Systempakete und benutzerlokale Werkzeuge:** Fehlt ein Pflichtpaket, nennt die Karte den kopierbaren Befehl für den erkannten Paketmanager (z. B. `dnf`, `apt`, `pacman`, `brew`, `winget`). Die Karte trennt **Systempakete (Administratorrechte)** von **Benutzerlokalen Werkzeugen (ohne Administratorrechte)**: `pip`- und `npm --prefix`-Befehle stehen nie unter der Administratorrechte-Überschrift. Für OpenCode erscheint genau ein Befehl, der zu den Schreibrechten passt (`npm install -g @opencode/cli` bzw. mit `--prefix ~/.local`, wenn der globale npm-Prefix nicht beschreibbar ist), nicht zusätzlich ein unbrauchbarer globaler Befehl. Auf unveränderlichen Systemen verweist sie auf Container, Toolbx oder Distrobox statt auf einen Host-Befehl. Vibe hebt nie selbst Rechte an: kein `sudo` aus der Weboberfläche.
 
 Rückkehr: Beim Wechsel zurück in den Browser-Tab prüft Vibe den Zustand sofort (`visibilitychange`) und während die Karte sichtbar ist alle fünf Sekunden; bei verstecktem Tab pausiert die Prüfung. „Ich bin fertig, jetzt prüfen“ löst dieselbe Prüfung aus. Ein erledigter Schritt wird als erledigt angezeigt, ein offener bleibt „wartet auf externe Aktion“.
 
@@ -682,7 +684,7 @@ Dokumentation steht in `docs/GLOSSARY.md`.
 - `docs/betrieb.md` — Betrieb, Diagnose, Installation, Release.
 - `docs/grenzen.md` — bekannte Grenzen und nicht zugesagte Funktionen.
 - `docs/checkliste.md` — Abnahmecheckliste mit Versionen und Ergebnissen.
-- `docs/abnahme-bazzite.md` — dokumentierte manuelle Bazzite-Prüfung.
+- `docs/abnahme.md` — dokumentierte manuelle Abnahme des Starters.
 - `docs/features/V-020.md` — fachliche und technische Dokumentation dieses
   Arbeitspakets.
 - `docs/features/README.md` — Index der Feature-Dokumentation: aktuelles

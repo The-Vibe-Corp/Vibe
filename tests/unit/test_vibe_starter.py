@@ -1,4 +1,4 @@
-"""Abnahme V-017: Bazzite-Starter, Desktopdatei, Icon, Installer und Uninstaller.
+"""Abnahme V-017: Starter, Desktopdatei, Icon, Installer und Uninstaller.
 
 Die Tests belegen die fachlich geforderten Fälle mit echten Prozessen und
 Attrappen:
@@ -141,7 +141,7 @@ class StarterFixture(unittest.TestCase):
             "VIBE_UI_PORT": str(self.port),
             "VIBE_OPENCODE_PORT": str(free_port()),
             "VIBE_UI_BIND": "127.0.0.1",
-            "VIBE_CONTAINER": "android-dev",
+            "VIBE_CONTAINER": "steuerbox",
             "VIBE_CONFIG_FILE": str(self.home / ".config" / "vibe" / "config.json"),
             "VIBE_AGENTS_DIR": str(self.home / ".config" / "opencode" / "agents"),
             "PATH": os.environ.get("PATH", ""),
@@ -276,12 +276,65 @@ class StartBehaviourTest(StarterFixture):
         result = self.start(opener, runner, inside=False)
         self.assertEqual(result.state, "started")
         commands = runner.commands()
-        self.assertEqual(commands[0][:5], ["distrobox", "enter", "--no-tty", "android-dev", "--"])
+        self.assertEqual(commands[0][:5], ["distrobox", "enter", "--no-tty", "steuerbox", "--"])
         self.assertEqual(commands[0][5], "env")
         self.assertIn("ui", commands[0])
         self.assertIn("start", commands[0])
         self.assertEqual(os.path.basename(commands[-1][0]), "xdg-open")
         self.assertTrue(commands[-1][1].endswith("#t=tok-neu-1"))
+
+    def test_without_configured_container_start_runs_cli_directly_and_opens_browser(self):
+        env_without_container = {
+            key: value for key, value in self.env.items() if key != "VIBE_CONTAINER"
+        }
+        paths_without_container = self.paths_mod.resolve(
+            environ=env_without_container, source=str(REPO)
+        )
+        self.assertEqual(paths_without_container.container, "")
+        self.assertEqual(
+            self.starter.container_prefix(
+                paths_without_container,
+                env_without_container,
+                inside=False,
+                which=self.fake_which,
+            ),
+            [],
+        )
+
+        state = {"up": False}
+
+        def opener(url, timeout=None):
+            if not state["up"]:
+                raise urllib.error.URLError(ConnectionRefusedError())
+            return Response(json.dumps(self.health_payload("neuinstanz")))
+
+        def on_call(argv):
+            if argv[-2:] == ["ui", "start"]:
+                self.write_instance("neuinstanz")
+                self.write_token("tok-ohne-container-1")
+                state["up"] = True
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        runner = Recorder(callback=on_call)
+        result = self.starter.start(
+            paths_without_container,
+            env_without_container,
+            runner=runner,
+            opener=opener,
+            inside=False,
+            sleeper=lambda _: None,
+            timeout=2,
+            which=self.fake_which,
+        )
+        self.assertEqual(result.state, "started")
+        commands = runner.commands()
+        self.assertFalse(
+            any("distrobox" in command for command in commands), commands
+        )
+        self.assertEqual(commands[0][0], "python3")
+        self.assertEqual(commands[0][-2:], ["ui", "start"])
+        self.assertEqual(os.path.basename(commands[-1][0]), "xdg-open")
+        self.assertTrue(commands[-1][1].endswith("#t=tok-ohne-container-1"))
 
     def test_container_environment_makes_no_distrobox_round_trip(self):
         opener = self.running()

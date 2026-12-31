@@ -379,7 +379,15 @@ class PlatformTest(unittest.TestCase):
     def test_immutable_host_id(self):
         self.assertEqual(
             "linux-immutable",
-            self._detect(os_release={"ID": "fedora", "VARIANT_ID": "bazzite"}),
+            self._detect(os_release={"ID": "fedora", "VARIANT_ID": "ostree"}),
+        )
+        self.assertEqual(
+            "linux-immutable",
+            self._detect(os_release={"ID": "fedora", "ID_LIKE": "ostree"}),
+        )
+        self.assertEqual(
+            "linux-immutable",
+            self._detect(os_release={"ID": "ostree", "ID_LIKE": "fedora"}),
         )
         self.assertEqual(
             "linux-immutable",
@@ -430,15 +438,15 @@ class ImmutableHostTest(unittest.TestCase):
         return str(path)
 
     def test_immutable_variant_and_ids(self):
-        for identifier in ("bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"):
-            with self.subTest(identifier=identifier):
-                path = self._release(f"ID=fedora\nVARIANT_ID={identifier}\n")
-                self.assertTrue(
-                    vibe_distro.is_immutable(path=path, exists=lambda name: False)
-                )
-        for identifier in ("bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"):
-            with self.subTest(id=identifier):
-                path = self._release(f"ID={identifier}\n")
+        cases = (
+            ("VARIANT_ID=ostree", "ID=fedora\nVARIANT_ID=ostree\n"),
+            ("ID=ostree", "ID=ostree\n"),
+            ("ID_LIKE=ostree", "ID=fedora\nID_LIKE=ostree\n"),
+            ("ID_LIKE token ostree", "ID=fedora\nID_LIKE=fedora ostree\n"),
+        )
+        for label, text in cases:
+            with self.subTest(identifier=label):
+                path = self._release(text)
                 self.assertTrue(
                     vibe_distro.is_immutable(path=path, exists=lambda name: False)
                 )

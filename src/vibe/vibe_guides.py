@@ -107,7 +107,6 @@ _PLATFORM_MANAGERS = {
     "windows": "winget",
 }
 
-_IMMUTABLE_IDS = {"bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"}
 _DEBIAN_IDS = {"debian", "ubuntu", "linuxmint", "pop", "raspbian"}
 _FEDORA_IDS = {"fedora", "rhel", "centos", "rocky", "almalinux"}
 _ARCH_IDS = {"arch", "manjaro", "endeavouros"}
@@ -330,6 +329,14 @@ def _family_from_release(release):
     return None
 
 
+def _has_ostree_token(release):
+    """Erkennt das generische ``ostree``-Token in ``os-release``-Feldern."""
+    for key in ("VARIANT_ID", "ID"):
+        if str(release.get(key, "")).strip().lower() == "ostree":
+            return True
+    return any(part.lower() == "ostree" for part in str(release.get("ID_LIKE", "")).split())
+
+
 def detect_platform(paths=None, system=None, os_release=None, exists=None, env=None):
     """Erkennt die Plattform für die Auswahl der Befehlsabschnitte.
 
@@ -356,11 +363,7 @@ def detect_platform(paths=None, system=None, os_release=None, exists=None, env=N
         family = _family_from_release({"ID": vibe_distro.detect()})
     else:
         release = os_release if isinstance(os_release, dict) else {}
-        if (
-            exists("/run/ostree-booted")
-            or str(release.get("VARIANT_ID", "")).lower() in _IMMUTABLE_IDS
-            or str(release.get("ID", "")).lower() in _IMMUTABLE_IDS
-        ):
+        if exists("/run/ostree-booted") or _has_ostree_token(release):
             return "linux-immutable"
         family = _family_from_release(release)
 

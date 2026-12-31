@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Host-Starter für das vibe-Dashboard (V-017).
 
-Der Starter ist für den Start aus dem Bazzite-Startmenü gedacht:
+Der Starter ist für den Start aus dem Desktop-Startmenü gedacht:
 
 * Läuft vibe auf dem konfigurierten Port, wird nur der Browser geöffnet.
-* Läuft vibe nicht, wird der nötige Distrobox-Container über
-  ``distrobox enter`` gestartet, das Dashboard gestartet, die Bereitschaft
-  über ``/api/health`` abgewartet und danach der Browser geöffnet.
+* Läuft vibe nicht, wird das Dashboard gestartet, die Bereitschaft über
+  ``/api/health`` abgewartet und danach der Browser geöffnet. Nur wenn ein
+  Container explizit konfiguriert ist (``VIBE_CONTAINER``/Config
+  ``container``), wird dafür ``distrobox enter`` verwendet; ohne
+  konfigurierten Container oder wenn der Starter bereits im Container läuft,
+  wird das Dashboard direkt gestartet.
 * Ein fremder Dienst auf dem Port wird nicht als vibe behandelt.
 * Ein Dateischloss verhindert, dass Mehrfachklicks mehrere Dashboards starten.
 * Fehler werden im bereinigten Laufzeitlog und über den Desktop-Notifier
@@ -33,7 +36,7 @@ import urllib.request
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - Bazzite ist Linux
+except ImportError:  # pragma: no cover - nicht auf jeder Plattform verfügbar
     fcntl = None
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -223,10 +226,14 @@ def run(argv, timeout=60, env=None):
 
 
 def container_prefix(paths, environ, inside=None, which=None):
-    """Argumente zum Betreten des konfigurierten Containers."""
+    """Argumente zum Betreten des konfigurierten Containers.
+
+    Liefert ein leeres Präfix, wenn kein Container konfiguriert ist oder der
+    Starter bereits im Container läuft.
+    """
     if inside is None:
         inside = in_container(environ)
-    if inside:
+    if inside or not paths.container:
         return []
     if which is not None and which("distrobox") is None:
         raise StarterError(
@@ -504,7 +511,7 @@ def _fail(paths, message):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="vibe-Dashboard starten oder beenden (Bazzite-Startmenü)"
+        description="vibe-Dashboard starten oder beenden (Desktop-Startmenü)"
     )
     parser.add_argument(
         "action", nargs="?", default="start", choices=("start", "stop", "status"),

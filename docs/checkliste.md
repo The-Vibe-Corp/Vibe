@@ -10,20 +10,16 @@ Tests; sie belegt, was in welcher Umgebung wirklich ausgeführt wurde.
 
 ## 1. Voraussetzungen
 
-| Komponente | Stand |
+Konkrete Host-, Kernel- oder Werkzeugversionen werden nicht vorgegeben. Die
+Abnahme setzt folgende Grundlagen voraus:
+
+| Komponente | Voraussetzung |
 | --- | --- |
-| Host | Bazzite 44.20261026.0 (Kinoite) |
-| Host-Kernel | 7.2.11-ogc4.1.fc44.x86_64 |
-| Steuerungscontainer | Fedora Linux 44 (Toolbx) |
-| podman | 5.8.9 |
-| distrobox | 1.8.2.5 |
-| Python | 3.14.8 |
-| tmux | 3.8 |
-| flock | util-linux 2.41.5 |
-| opencode | 2.2.5 installiert; Version nur zur Diagnose (`docs/compatibility.md`) |
-| Playwright | 1.63.0 |
-| Chromium | Google Chrome for Testing 153.0.8010.12 |
-| desktop-file-validate | 0.28 |
+| Host | Linux mit Python 3, `git`, `tmux` und `flock` |
+| Browser | aktueller Browser (die automatisierten Browsertests nutzen Chromium über Playwright) |
+| opencode | installiert; die Version dient nur der Diagnose (`docs/compatibility.md`) |
+| Container | optional; nur wenn ausdrücklich konfiguriert (`container` bzw. `VIBE_CONTAINER`), z. B. über Distrobox |
+| desktop-file-validate | für die statische Prüfung der Desktopdatei |
 
 ## 2. Automatisierte Prüfungen
 
@@ -103,23 +99,18 @@ und bedient es mit Chromium über Playwright.
 Die Tests verwenden keine Attrappen der Fachlogik. Temporär sind nur Pfade,
 Port und Browserinstanz.
 
-## 4. Manuelle Bazzite-Prüfung
+## 4. Manuelle Abnahme
 
-Die Host-Abnahme des Starters lief am 2026-11-02 mit dem Testcontainer
-`vibe-v017-accept`, Dev-Profil, Port 8788 und einem Arbeitsbereich mit
-Leerzeichen, Umlaut, `$`, Apostroph und Klammern. Alle acht Fälle endeten ohne
-Fehler; das Rohprotokoll liegt unter `docs/features/V-017-bazzite.txt`
-(„ERGEBNIS: 0 Fehler“).
+Die hostneutrale, reproduzierbare Anleitung für die manuelle Abnahme steht in
+`docs/abnahme.md`. Sie beschreibt die Isolation mit temporärem `HOME`/`VIBE`,
+eigenen Ports und einem separaten Testcontainer und deckt mindestens diese
+Fälle ab: Starter, Desktopdatei, Container aus/an (nur bei explizit
+konfiguriertem Container), Doppelklick und Tokenwechsel sowie Fremddienst,
+Startfehler und Stop-Aktion mit und ohne laufendes Dashboard.
 
-Am 2026-11-03 wurden schreibgeschützt nachgeprüft:
-
-| Prüfung | Ergebnis |
-| --- | --- |
-| Produktives Dashboard `GET /api/health` | HTTP 200, `ok: true`, Instanz `6a6dac450d2ae7bc`, Port 8787 |
-| `python3 scripts/vibe_starter.py status` | `vibe läuft: http://127.0.0.1:8787/`, Exit 0 |
-| `desktop-file-validate ~/.local/share/applications/vibe.desktop` | Exit 0 |
-
-Details, Umgebung und Einschränkungen: `docs/abnahme-bazzite.md`.
+Ohne konfigurierten Container nimmt Vibe keinen Container an; der Starter
+startet das Dashboard dann direkt. Konkrete Host-, Container- oder
+Versionsdaten sind nicht Teil dieser Checkliste.
 
 ## 5. Releaseprüfung
 
@@ -154,7 +145,7 @@ stehen im Nachweis zu V-020 in `TICKETS.md`.
 | `docs/handbuch.md` | Bedienung von Oberfläche und CLI |
 | `docs/betrieb.md` | Pfade, Profile, Prozesse, Ports, Sicherungen, Installation, Release, Diagnose |
 | `docs/grenzen.md` | veröffentlichte Grenzen und nicht zugesagte Funktionen |
-| `docs/abnahme-bazzite.md` | manuelle Host-Abnahme und Nachprüfung |
+| `docs/abnahme.md` | hostneutrale manuelle Abnahme |
 | `docs/checkliste.md` | diese Checkliste |
 | `docs/features/V-020.md` | fachliche und technische Dokumentation |
 | `docs/trilium-index.md` | Zuordnung der Trilium-Notizen |
@@ -166,7 +157,8 @@ Schreiben gegengelesen; die ID steht in `docs/trilium-index.md`.
 
 - Browserabnahme nur mit Chromium 153; Firefox, WebKit und mobile Browser sind
   nicht automatisiert geprüft.
-- Die manuelle Bazzite-Abnahme vom 2026-11-02 wurde nicht wiederholt.
+- Die manuelle Abnahme ist hostneutral beschrieben und wird nicht automatisch
+  wiederholt; sie ergänzt die automatisierten Tests.
 - Die Releaseprüfung ist eine Heuristik für offensichtliche Geheimnisse und
   absolute Home-Pfade, kein vollständiges Secret-Scanning.
 - V-012 (transaktionale Modellprofile) ist offen und in `docs/grenzen.md`
