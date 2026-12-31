@@ -2532,9 +2532,13 @@ def cmd_ui(arguments=None):
         # Kindprozess dieselbe Konfiguration verwendet; shlex.quote schützt
         # Pfade mit Leerzeichen und Sonderzeichen.
         instance_id = new_instance_id()
+        chat_timeout = os.environ.get("VIBE_CHAT_TIMEOUT", "")
         inner = (
             "if [ -f ~/.bashrc ]; then source ~/.bashrc; fi; "
             + child_exports(paths)
+            + "export VIBE_CHAT_TIMEOUT="
+            + shlex.quote(chat_timeout)
+            + "; "
             + ' exec python3 "$1"'
         )
         rc, out = run(

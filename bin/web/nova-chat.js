@@ -22,7 +22,8 @@ var NV_CHAT = {
   timer: null,
   questionsLoaded: false,
   side: 'right',
-  size: 'window'
+  size: 'window',
+  statusError: null
 };
 
 var CHAT_STATE_KEY = 'nv-chat-state';
@@ -50,6 +51,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Sitzung': 'Keine Sitzung',
       'Noch keine Nachrichten.': 'Noch keine Nachrichten.',
       'Der Assistent antwortet …': 'Der Assistent antwortet …',
+      'letztes Werkzeug: {{tool}}': 'letztes Werkzeug: {{tool}}',
+      'seit {{seconds}} s': 'seit {{seconds}} s',
+      'Abbrechen': 'Abbrechen',
+      'Abbruch nur im startenden Dashboard möglich':
+        'Abbruch nur im startenden Dashboard möglich',
+      'Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.':
+        'Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.',
       'Nachricht an den Assistenten …': 'Nachricht an den Assistenten …',
       'Senden': 'Senden',
       'Nachricht nicht gesendet.': 'Nachricht nicht gesendet.',
@@ -95,6 +103,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Sitzung': 'No session',
       'Noch keine Nachrichten.': 'No messages yet.',
       'Der Assistent antwortet …': 'The assistant is replying …',
+      'letztes Werkzeug: {{tool}}': 'last tool: {{tool}}',
+      'seit {{seconds}} s': '{{seconds}} s elapsed',
+      'Abbrechen': 'Cancel',
+      'Abbruch nur im startenden Dashboard möglich':
+        'cancellation only possible in the starting dashboard',
+      'Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.':
+        'This running job cannot be cancelled from this dashboard.',
       'Nachricht an den Assistenten …': 'Message to the assistant …',
       'Senden': 'Send',
       'Nachricht nicht gesendet.': 'Message not sent.',
@@ -145,6 +160,9 @@ var CHAT_TEXTS = {
   },
   'chat.action_unknown': function () { return tr('Unbekannte Aktion'); },
   'chat.no_job': function () { return tr('Kein Auftrag für diese Chat-Session.'); },
+  'chat.job_not_cancellable': function () {
+    return tr('Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.');
+  },
   'job.cancelled': function () { return tr('Abgebrochen.'); },
   'job.timeout': function (params) {
     return tr('Zeitüberschreitung: Der Agent hat nicht innerhalb von {{seconds}} Sekunden geantwortet.',
@@ -208,9 +226,12 @@ var chatInput = el('textarea', {class: 'nv-chat-input', 'data-nv-chat-input': ''
   placeholder: tr('Nachricht an den Assistenten …')});
 var chatSend = el('button', {class: 'nv-btn nv-primary nv-chat-send', type: 'button',
   'data-nv-chat-send': ''}, tr('Senden'));
+var chatCancel = el('button', {class: 'nv-btn nv-ghost nv-chat-cancel', type: 'button',
+  'data-nv-chat-cancel': '', 'aria-label': tr('Abbrechen'), title: tr('Abbrechen'),
+  hidden: ''}, tr('Abbrechen'));
 
 var chatComposer = el('div', {class: 'nv-chat-composer'},
-  chatInput, chatSend);
+  chatInput, chatCancel, chatSend);
 
 var chatHeader = el('div', {class: 'nv-chat-header', 'data-nv-chat-header': ''},
   chatTitle,
@@ -334,11 +355,38 @@ function chatEmptyStatus() {
   chatSetStatus(tr('Noch keine Nachrichten.'), 'empty');
 }
 
+function chatRunningStatusText() {
+  var job = NV_CHAT.job || {};
+  var parts = [String(tr('Der Assistent antwortet …'))];
+  var progress = job.progress;
+  if (progress && typeof progress === 'object' && progress.tool != null
+      && String(progress.tool) !== '') {
+    parts.push(String(tr('letztes Werkzeug: {{tool}}',
+      {tool: String(progress.tool)})));
+  }
+  var started = job.started;
+  if (typeof started === 'number' && isFinite(started) && started > 0) {
+    var elapsed = Math.max(0, Math.floor(Date.now() / 1000 - started));
+    parts.push(String(tr('seit {{seconds}} s', {seconds: String(elapsed)})));
+  }
+  if (job.can_cancel === false) {
+    parts.push(String(tr('Abbruch nur im startenden Dashboard möglich')));
+  }
+  return parts.join(' · ');
+}
+
 function chatSyncRunning() {
   var busy = chatRunning();
   chatSetBusy(busy);
+  var canCancel = busy && !(NV_CHAT.job && NV_CHAT.job.can_cancel === false);
+  chatCancel.hidden = !canCancel;
+  chatCancel.disabled = !canCancel || !!NV_CHAT.cancelPending;
+  if (NV_CHAT.statusError) {
+    chatSetStatus(NV_CHAT.statusError, 'error');
+    return;
+  }
   if (busy) {
-    chatSetStatus(tr('Der Assistent antwortet …'), 'running');
+    chatSetStatus(chatRunningStatusText(), 'running');
   } else if (NV_CHAT.job && NV_CHAT.job.state === 'error') {
     chatSetStatus(String(chatText(NV_CHAT.job.code, NV_CHAT.job.params,
       NV_CHAT.job.message) || tr('Fehler')), 'error');
@@ -488,6 +536,7 @@ function chatApplyPost(data) {
 function chatSetUnavailable() {
   NV_CHAT.available = false;
   NV_CHAT.job = null;
+  NV_CHAT.statusError = null;
   chatRoot.hidden = true;
   chatStopTimer();
   chatClearAssist();
@@ -511,6 +560,7 @@ function chatLoad() {
 function chatNewSession(fresh) {
   if (!NV_CHAT.available) return Promise.resolve(false);
   if (fresh) chatClearAssist();
+  NV_CHAT.statusError = null;
   return api('/api/chat', {action: 'new'}).then(function (data) {
     if (!chatApplyPost(data)) return false;
     chatRefreshQuestions();
@@ -525,6 +575,7 @@ function chatSelectSession(id) {
   var sid = String(id || '');
   if (!sid || sid === NV_CHAT.sessionId) return Promise.resolve(false);
   chatClearAssist();
+  NV_CHAT.statusError = null;
   return api('/api/chat', {action: 'select', session: sid}).then(function (data) {
     if (!chatApplyPost(data)) return false;
     chatRefreshQuestions();
@@ -548,6 +599,7 @@ function chatSendText(raw) {
   var text = String(raw == null ? '' : raw).trim();
   if (!text) return Promise.resolve(false);
   if (chatRunning()) return Promise.resolve(false);
+  NV_CHAT.statusError = null;
   return chatEnsureSession().then(function (sid) {
     if (!sid) {
       chatSetStatus(tr('Nachricht nicht gesendet.'), 'error');
@@ -592,12 +644,27 @@ function chatSelectValue(id) {
 
 function chatCancelCurrent() {
   if (!NV_CHAT.sessionId) return Promise.resolve(false);
+  if (NV_CHAT.cancelPending) return Promise.resolve(false);
+  NV_CHAT.cancelPending = true;
+  chatCancel.disabled = true;
   return api('/api/chat', {action: 'cancel', session: NV_CHAT.sessionId})
     .then(function (data) {
+      NV_CHAT.cancelPending = false;
+      if (data && data.ok === false) {
+        NV_CHAT.statusError = String(chatText(data.code, data.params,
+          data.message) || tr('Aktion fehlgeschlagen.'));
+        chatSyncRunning();
+        return false;
+      }
+      NV_CHAT.statusError = null;
       if (data && data.job) NV_CHAT.job = data.job;
       chatSyncRunning();
       return chatLoad();
-    }).catch(function () { return false; });
+    }).catch(function () {
+      NV_CHAT.cancelPending = false;
+      chatSyncRunning();
+      return false;
+    });
 }
 
 /* ---------- Polling ---------- */
@@ -620,6 +687,7 @@ function chatPoll() {
     chatStopTimer();
     return;
   }
+  if (chatRunning()) chatSyncRunning();
   chatRefreshQuestions();
   if (chatRunning() && NV_CHAT.sessionId) chatPollChat();
 }
@@ -1101,6 +1169,10 @@ chatSend.addEventListener('click', function () {
   chatSendText(text).then(function (ok) {
     if (!ok && !chatInput.value) chatInput.value = value;
   });
+});
+chatCancel.addEventListener('click', function () {
+  if (!chatRunning() || NV_CHAT.cancelPending) return;
+  chatCancelCurrent();
 });
 chatInput.addEventListener('keydown', function (event) {
   if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return;

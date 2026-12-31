@@ -1407,6 +1407,10 @@ ENV_KEYS = (
     "VIBE_AGENTS_DIR",
     "VIBE_CONFIG_FILE",
     "VIBE_CONFIG_DIR",
+    "VIBE_MANAGED",
+    "TMUX",
+    "TMUX_PANE",
+    "TMUX_TMPDIR",
     "XDG_CONFIG_HOME",
     "HOME",
 )
@@ -2032,6 +2036,266 @@ class UiCliOverrideTest(unittest.TestCase):
         self.assertIn(f"VIBE_UI_PORT={port}", log)
 
 
+FAKE_TMUX_CHAT_TIMEOUT = r"""#!/usr/bin/env bash
+set -eu
+if [ -n "${TMUX_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$TMUX_LOG"
+fi
+if [ "${1:-}" = "has-session" ]; then
+  exit 1
+fi
+if [ "${1:-}" = "new-session" ]; then
+  shift
+  unset VIBE_CHAT_TIMEOUT || true
+  if [ -n "${FAKE_TMUX_STALE_CHAT_TIMEOUT:-}" ]; then
+    export VIBE_CHAT_TIMEOUT="$FAKE_TMUX_STALE_CHAT_TIMEOUT"
+  fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -d) shift ;;
+      -s|-t) shift 2 ;;
+      -e)
+        shift
+        spec="${1:-}"
+        shift || true
+        case "$spec" in
+          *=*)
+            key="${spec%%=*}"
+            value="${spec#*=}"
+            export "$key=$value"
+            ;;
+          *)
+            unset "$spec" || true
+            ;;
+        esac
+        ;;
+      --) shift; break ;;
+      -*) shift ;;
+      *) break ;;
+    esac
+  done
+  export PATH="$FAKE_TMUX_PYTHON_BIN:$PATH"
+  exec "$@"
+fi
+exit 0
+"""
+
+FAKE_DASHBOARD_PYTHON = r"""#!/usr/bin/env bash
+set -eu
+env -0 > "$FAKE_DASHBOARD_ENV_OUT"
+exit 0
+"""
+
+
+class UiChatTimeoutPropagationTest(unittest.TestCase):
+    """``vibe ui start`` reicht ``VIBE_CHAT_TIMEOUT`` an das Dashboard weiter.
+
+    Die tmux-Attrappe simuliert einen bereits laufenden Server mit eigenem
+    (veraltetem) ``VIBE_CHAT_TIMEOUT``, wendet die ``-e``-Übergaben an und
+    führt die innere Shell aus. Ein ``python3``-Ersatz im PATH schreibt die
+    tatsächlich beim Dashboard ankommende Umgebung, ohne ein echtes Dashboard
+    oder Modell zu starten.
+    """
+
+    UNSET = object()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.runtime = self.root / "runtime"
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.fakebin = self.root / "fakebin"
+        self.fakebin.mkdir()
+        self.tmux_log_path = self.root / "tmux.invocations"
+        self.env_out = self.root / "dashboard.env"
+        fake_tmux = self.fakebin / "tmux"
+        fake_tmux.write_text(FAKE_TMUX_CHAT_TIMEOUT, encoding="utf-8")
+        fake_tmux.chmod(0o755)
+        fake_python = self.fakebin / "python3"
+        fake_python.write_text(FAKE_DASHBOARD_PYTHON, encoding="utf-8")
+        fake_python.chmod(0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def environment(self, caller_timeout, stale_timeout):
+        environment = os.environ.copy()
+        for key in list(environment):
+            if (
+                key.startswith("VIBE")
+                or key.startswith("SANDBOX")
+                or key in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "XDG_CONFIG_HOME")
+            ):
+                environment.pop(key, None)
+        environment.update(
+            {
+                "HOME": str(self.home),
+                "VIBE": str(self.root),
+                "VIBE_NO_CONTAINER": "1",
+                "VIBE_RUNTIME": str(self.runtime),
+                "VIBE_STATE": str(self.state),
+                "PATH": str(self.fakebin)
+                + os.pathsep
+                + os.environ.get("PATH", ""),
+                "TMUX_LOG": str(self.tmux_log_path),
+                "FAKE_DASHBOARD_ENV_OUT": str(self.env_out),
+                "FAKE_TMUX_PYTHON_BIN": str(self.fakebin),
+            }
+        )
+        if caller_timeout is not self.UNSET:
+            environment["VIBE_CHAT_TIMEOUT"] = caller_timeout
+        if stale_timeout is not None:
+            environment["FAKE_TMUX_STALE_CHAT_TIMEOUT"] = stale_timeout
+        return environment
+
+    def tmux_log(self):
+        return (
+            self.tmux_log_path.read_text(encoding="utf-8")
+            if self.tmux_log_path.exists()
+            else ""
+        )
+
+    def dashboard_environment(self):
+        self.assertTrue(
+            self.env_out.exists(),
+            "Der Dashboard-Ersatz wurde nicht ausgeführt:\n"
+            + self.tmux_log(),
+        )
+        result = {}
+        for item in self.env_out.read_bytes().split(b"\0"):
+            if b"=" not in item:
+                continue
+            key, value = item.split(b"=", 1)
+            result[os.fsdecode(key)] = os.fsdecode(value)
+        return result
+
+    def run_ui(self, arguments, caller_timeout, stale_timeout="999"):
+        completed = subprocess.run(
+            [sys.executable, str(CLI), "ui", *arguments],
+            cwd=str(REPO),
+            env=self.environment(caller_timeout, stale_timeout),
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            completed.stdout + completed.stderr,
+        )
+        self.assertIn(
+            "new-session",
+            self.tmux_log(),
+            "Dashboard-Start fehlt im tmux-Log",
+        )
+        return self.dashboard_environment()
+
+    def test_ui_start_propagates_chat_timeout_despite_stale_tmux_server(self):
+        """Vorbedingung: laufender tmux-Server trägt veraltete 999 s.
+
+        Aktion: ``vibe ui start`` mit ``VIBE_CHAT_TIMEOUT=42.5``.
+
+        Erwartung: Der Dashboard-Prozess sieht exakt ``42.5``, nicht den
+        veralteten Serverwert.
+        """
+        port = free_port()
+
+        env = self.run_ui(
+            ["start", "--port", str(port)],
+            caller_timeout="42.5",
+            stale_timeout="999",
+        )
+
+        self.assertEqual("42.5", env.get("VIBE_CHAT_TIMEOUT"))
+
+    def test_ui_start_without_subcommand_propagates_chat_timeout(self):
+        """Vorbedingung: laufender tmux-Server trägt veraltete 999 s.
+
+        Aktion: Start ohne Subcommand ``vibe ui --port ...`` mit
+        ``VIBE_CHAT_TIMEOUT=17.25``.
+
+        Erwartung: Derselbe Startpfad übergibt den Aufruferwert exakt.
+        """
+        port = free_port()
+
+        env = self.run_ui(
+            ["--port", str(port)],
+            caller_timeout="17.25",
+            stale_timeout="999",
+        )
+
+        self.assertEqual("17.25", env.get("VIBE_CHAT_TIMEOUT"))
+
+    def test_ui_start_clears_stale_chat_timeout_when_caller_leaves_it_unset(self):
+        """Vorbedingung: laufender tmux-Server trägt veraltete 999 s; die
+        aufrufende Umgebung hat kein ``VIBE_CHAT_TIMEOUT``.
+
+        Aktion: ``vibe ui start``.
+
+        Erwartung: Das Dashboard sieht keinen veralteten Wert (Variable leer
+        oder entfernt), damit der Default 300 s gilt.
+        """
+        port = free_port()
+
+        env = self.run_ui(
+            ["start", "--port", str(port)],
+            caller_timeout=self.UNSET,
+            stale_timeout="999",
+        )
+
+        self.assertTrue(
+            env.get("VIBE_CHAT_TIMEOUT") in (None, ""),
+            "Veralteter tmux-Wert schlägt durch: "
+            + repr(env.get("VIBE_CHAT_TIMEOUT")),
+        )
+
+    def test_ui_start_clears_stale_chat_timeout_when_caller_value_is_empty(self):
+        """Vorbedingung: laufender tmux-Server trägt veraltete 999 s; die
+        aufrufende Umgebung hat ein leeres ``VIBE_CHAT_TIMEOUT``.
+
+        Aktion: ``vibe ui start``.
+
+        Erwartung: Das Dashboard sieht keinen veralteten Wert (Variable leer
+        oder entfernt).
+        """
+        port = free_port()
+
+        env = self.run_ui(
+            ["start", "--port", str(port)],
+            caller_timeout="",
+            stale_timeout="999",
+        )
+
+        self.assertTrue(
+            env.get("VIBE_CHAT_TIMEOUT") in (None, ""),
+            "Veralteter tmux-Wert schlägt durch: "
+            + repr(env.get("VIBE_CHAT_TIMEOUT")),
+        )
+
+    def test_ui_start_preserves_literal_chat_timeout_with_shell_special_characters(self):
+        """Vorbedingung: ``VIBE_CHAT_TIMEOUT`` enthält Leer- und
+        Shell-Sonderzeichen.
+
+        Aktion: ``vibe ui start``.
+
+        Erwartung: Der Wert kommt unverändert literal beim Dashboard an, ohne
+        Shell-Auswertung oder Worttrennung.
+        """
+        port = free_port()
+        value = "  7.5 & 'quoted' \"double\" $HOME ; |  "
+
+        env = self.run_ui(
+            ["start", "--port", str(port)],
+            caller_timeout=value,
+            stale_timeout="999",
+        )
+
+        self.assertEqual(value, env.get("VIBE_CHAT_TIMEOUT"))
+
+
 # ===========================================================================
 # Unabhängige Abnahme: Kennwort der WebUI über die CLI setzen
 # ===========================================================================
@@ -2075,6 +2339,10 @@ ENV_KEYS_ap18 = (
     "VIBE_CONFIG_DIR",
     "VIBE_HARNESS",
     "VIBE_NO_CONTAINER",
+    "VIBE_MANAGED",
+    "TMUX",
+    "TMUX_PANE",
+    "TMUX_TMPDIR",
     "XDG_CONFIG_HOME",
     "HOME",
 )
@@ -2721,19 +2989,18 @@ class CmdUiStringCompatibilityTest(CliSandbox):
 
     def test_cmd_ui_accepts_the_legacy_string_argument(self):
         saved = dict(os.environ)
+        output = io.StringIO()
         try:
             os.environ.clear()
             os.environ.update(self.env())
             module = load_cli_surface(CLI, "vibe_ap18_cli_compat_under_test")
+            with mock.patch.object(
+                module, "tmux_session_exists", lambda session: False
+            ), contextlib.redirect_stdout(output):
+                module.cmd_ui("stop")
         finally:
             os.environ.clear()
             os.environ.update(saved)
-
-        output = io.StringIO()
-        with mock.patch.object(
-            module, "tmux_session_exists", lambda session: False
-        ), contextlib.redirect_stdout(output):
-            module.cmd_ui("stop")
 
         self.assertIn("Dashboard läuft nicht.", output.getvalue())
 

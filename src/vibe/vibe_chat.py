@@ -13,6 +13,7 @@ Oberfläche zeigt sie nie und sie gehören auch nicht in den Verlauf.
 """
 
 import json
+import math
 import os
 import re
 import signal
@@ -420,6 +421,25 @@ def _job_generation(job):
     return _generation_number(job.get("generation"))
 
 
+def _timeout_source_value(value):
+    """Herkunft des Zeitlimits; unbekannte oder alte Werte zählen als Default."""
+    text = str(value or "")
+    return text if text in ("default", "env", "argument") else "default"
+
+
+def _progress_value(value):
+    """Persistierbarer Fortschritt: nur normalisierter Werkzeugname und Zeit."""
+    if not isinstance(value, dict):
+        return None
+    tool = value.get("tool")
+    if not isinstance(tool, str):
+        return None
+    tool = " ".join(tool.split())[:80]
+    if not tool:
+        return None
+    return {"tool": tool, "at": _timestamp_value(value.get("at"))}
+
+
 def _job_record(job):
     """Persistierbare Auftragsmetadaten ohne Prozess- oder Laufzeitobjekte."""
     params = job.get("params")
@@ -431,14 +451,16 @@ def _job_record(job):
         "message": str(job.get("message") or ""),
         "code": str(job.get("code") or ""),
         "params": dict(params) if isinstance(params, dict) else {},
-        "timeout": job.get("timeout", 0),
-        "started": job.get("started", 0),
+        "timeout": _timestamp_value(job.get("timeout")),
+        "timeout_source": _timeout_source_value(job.get("timeout_source")),
+        "started": _timestamp_value(job.get("started")),
         "ended": job.get("ended", 0),
         "generation": _job_generation(job),
         "owner_pid": _owner_pid(job.get("owner_pid")),
         "owner_instance": str(job.get("owner_instance") or ""),
         "agent_pid": _owner_pid(job.get("agent_pid")),
         "agent_pgid": _owner_pid(job.get("agent_pgid")),
+        "progress": _progress_value(job.get("progress")),
     }
 
 
@@ -512,19 +534,26 @@ def _read_job(runtime, sid):
         "message": str(record.get("message") or ""),
         "code": str(record.get("code") or ""),
         "params": dict(params) if isinstance(params, dict) else {},
-        "timeout": record.get("timeout", 0),
-        "started": record.get("started", 0),
+        "timeout": _timestamp_value(record.get("timeout")),
+        "timeout_source": _timeout_source_value(record.get("timeout_source")),
+        "started": _timestamp_value(record.get("started")),
         "ended": record.get("ended", 0),
         "generation": _generation_number(record.get("generation")),
         "owner_pid": _owner_pid(record.get("owner_pid")),
         "owner_instance": str(record.get("owner_instance") or ""),
         "agent_pid": _owner_pid(record.get("agent_pid")),
         "agent_pgid": _owner_pid(record.get("agent_pgid")),
+        "progress": _progress_value(record.get("progress")),
     }
 
 
-def _public(job):
-    """Öffentliche Auftragssicht mit stabilem ``code`` und ``params`` für die UI."""
+def _public(job, can_cancel=False):
+    """Öffentliche Auftragssicht mit stabilem ``code`` und ``params`` für die UI.
+
+    ``can_cancel`` ist nur für einen laufenden Auftrag mit lokalem Eintrag im
+    aktuellen Prozess wahr; der Aufrufer bestimmt das anhand des gewählten
+    Auftrags und der lokalen ``JOBS``-Zuordnung.
+    """
     params = job.get("params")
     return {
         "id": job.get("id", ""),
@@ -533,6 +562,11 @@ def _public(job):
         "message": job.get("message", "") or "",
         "code": job.get("code", "") or "",
         "params": dict(params) if isinstance(params, dict) else {},
+        "timeout": _timestamp_value(job.get("timeout")),
+        "timeout_source": _timeout_source_value(job.get("timeout_source")),
+        "started": _timestamp_value(job.get("started")),
+        "progress": _progress_value(job.get("progress")),
+        "can_cancel": bool(can_cancel),
     }
 
 
@@ -665,7 +699,10 @@ def _effective_job(runtime, sid):
     if persisted is not None:
         persisted = _reconcile_orphan(runtime, persisted)
     chosen = _choose_job(local, persisted)
-    return _public(chosen) if chosen is not None else None
+    if chosen is None:
+        return None
+    can_cancel = bool(local is not None and chosen is local and local.get("state") == "running")
+    return _public(chosen, can_cancel=can_cancel)
 
 
 def _next_generation(runtime, sid):
@@ -877,6 +914,42 @@ def _audit(job, event, tool="", args=None, result_size=None, decision="allow", r
         pass
 
 
+def _tool_progress_name(part):
+    """Nur der normalisierte Werkzeugname für die öffentliche Fortschrittssicht.
+
+    Akzeptiert ausschließlich echte Strings aus ``part.tool``/``part.name``;
+    strukturierte Werte (Objekte, Listen, Zahlen, Booleans) werden nie in
+    einen Namen umgewandelt.
+    """
+    for key in ("tool", "name"):
+        value = part.get(key)
+        if not isinstance(value, str):
+            continue
+        name = " ".join(value.split())[:80]
+        if name:
+            return name
+    return "?"
+
+
+def _record_progress(job, line):
+    """Setzt und persistiert den letzten Werkzeugnamen eines laufenden Auftrags.
+
+    Argumente, Beschreibung, Pfad und Ergebnis werden bewusst nie übernommen.
+    Ein Schreibfehler darf den Auftrag nicht anhalten.
+    """
+    event = _event_dict(line)
+    part = event.get("part") if isinstance(event.get("part"), dict) else {}
+    progress = {"tool": _tool_progress_name(part), "at": time.time()}
+    try:
+        with JOBS_LOCK:
+            if job.get("state") != "running" or job.get("cancelled"):
+                return
+            job["progress"] = progress
+            _persist_job(job)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 def _audit_tool(job, line, text):
     """Protokolliert einen Werkzeugaufruf samt (redigiertem) Rohteil."""
     event = _event_dict(line)
@@ -901,6 +974,7 @@ def _monitor(job):
                 if kind == "session":
                     _capture_session(job, text)
                 elif kind == "tool":
+                    _record_progress(job, line)
                     _audit_tool(job, line, text)
                 elif kind == "error":
                     _persist(job, text)
@@ -1030,6 +1104,34 @@ def _assistant_argv(argv, runtime):
     return vibe_assistant.wrap(argv, cwd=runtime)
 
 
+def _env_timeout():
+    """Gültiges ``VIBE_CHAT_TIMEOUT`` oder ``None``.
+
+    Gültig ist nur eine positive, endliche Zahl (Float, Whitespace erlaubt);
+    ungültige Werte dürfen das Schutzlimit nie abschalten.
+    """
+    raw = os.environ.get("VIBE_CHAT_TIMEOUT")
+    if raw is None:
+        return None
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def _resolve_timeout(timeout):
+    """Zeitlimit und Herkunft: Argument schlägt gültige Umgebung schlägt Default."""
+    if timeout is not None:
+        return max(0.05, float(timeout)), "argument"
+    env_value = _env_timeout()
+    if env_value is not None:
+        return env_value, "env"
+    return max(0.05, float(JOB_TIMEOUT)), "default"
+
+
 def start_job(runtime, sid, prompt, popen=None, timeout=None):
     """Startet einen Agentenauftrag für eine Chat-Sitzung.
 
@@ -1058,7 +1160,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             record.get("opencode_session") or "",
             _capability_hint(runtime) + "\n\n" + str(prompt),
         )
-        limit = max(0.05, float(JOB_TIMEOUT if timeout is None else timeout))
+        limit, limit_source = _resolve_timeout(timeout)
         job = {
             "id": "cj_" + uuid.uuid4().hex[:12],
             "chat": sid,
@@ -1070,9 +1172,11 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             "params": {},
             "cancelled": False,
             "timeout": limit,
+            "timeout_source": limit_source,
             "started": time.time(),
             "ended": 0,
             "generation": generation,
+            "progress": None,
             "owner_pid": os.getpid(),
             "owner_instance": OWNER_INSTANCE,
             "agent_pid": 0,
@@ -1103,7 +1207,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.") from error
                 JOBS[sid] = job
                 _persist_job(job)
-            return _public(job)
+            return _public(job, can_cancel=False)
         persisted = True
         with JOBS_LOCK:
             existing = JOBS.get(sid)
@@ -1125,8 +1229,8 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     job["params"] = {"detail": "persist failed"}
                     job["ended"] = time.time()
                     _persist_job(job)
-            return _public(job)
-    public = _public(job)
+            return _public(job, can_cancel=(job.get("state") == "running"))
+    public = _public(job, can_cancel=(job.get("state") == "running"))
     threading.Thread(target=_monitor, args=(job,), daemon=True).start()
     threading.Thread(target=_watchdog, args=(job,), daemon=True).start()
     return public
@@ -1154,7 +1258,7 @@ def cancel_job(sid):
         if job is None:
             return None
         if job["state"] != "running":
-            return _public(job)
+            return _public(job, can_cancel=False)
         job["cancelled"] = True
         job["cancel_pending"] = True
         proc = job["proc"]
@@ -1162,4 +1266,4 @@ def cancel_job(sid):
     if _stop_confirmed(proc, pgid):
         _finish(job, "cancelled", "Abgebrochen.", code="job.cancelled", allow_pending=True)
     with JOBS_LOCK:
-        return _public(job)
+        return _public(job, can_cancel=(job.get("state") == "running"))

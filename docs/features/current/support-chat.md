@@ -42,7 +42,28 @@ conversation, size and scroll position when the user switches views.
   stays in `sessionStorage`.
 - The panel has a header (title, new session, minimize, close), a session
   selector, the message log, open questions, an optional apply area, the
-  composer, and a status line.
+  composer (with a cancel button shown while a job runs), and a status line.
+- While a job is `running`, the status line shows the localized progress base
+  (`Der Assistent antwortet …` / `The assistant is replying …`), the last tool
+  name when one has been reported (` · letztes Werkzeug: <tool>` / ` · last
+  tool: <tool>`) and the elapsed time since the job started
+  (` · seit <N> s` / ` · <N> s elapsed`). The elapsed seconds are refreshed by
+  the existing one-second timer while the chat stays open, not only when an API
+  response arrives. Only the normalized tool name is shown; tool arguments,
+  descriptions, paths and results never appear.
+- The cancel button is visible only while a job is running and cancellable from
+  the current dashboard (`job.can_cancel` is not `false`), and carries the
+  localized label `Abbrechen` / `Cancel`. It triggers the same cancel action as
+  the API (`action: cancel` for the active session); after the confirmed stop
+  the status shows `Abgebrochen.` / `Cancelled.`, the button disappears and
+  sending is enabled again (`GH-473`). A recovered running job of another or
+  older process has `can_cancel: false`: the button is hidden and the running
+  status appends the localized hint `Abbruch nur im startenden Dashboard
+  möglich` / `cancellation only possible in the starting dashboard`. If the
+  cancel action is rejected by the API (`data.ok === false`, for example
+  `chat.job_not_cancellable`), the localized error is shown with
+  `data-state=error` and kept across the one-second poll until a new send, a
+  session switch or a successful cancel clears it.
 - The widget is styled with the Nova design tokens and follows light, dark and
   accent themes. The chat is fully localized (German source keys, English
   translations).
@@ -92,21 +113,59 @@ conversation, size and scroll position when the user switches views.
 - The hint is passed to the process on every job, including follow-up jobs with
   a stored opencode session. It is never written to the chat session file; only
   the caller stores messages, unchanged.
-- Only one job runs per chat session. The job has a timeout and is stopped as a
-  process group; a cancel action is available through the API.
+- Only one job runs per chat session. Every job has a total timeout measured
+  from its start (not an idle timeout) and is stopped as a process group; a
+  cancel action is available through the API and through the UI cancel button.
+  The timeout defaults to `JOB_TIMEOUT = 300` seconds. It can be configured
+  with the environment variable `VIBE_CHAT_TIMEOUT`; valid values are positive,
+  finite numbers (float parsing, surrounding whitespace tolerated), and
+  precedence is explicit `start_job(..., timeout=...)` over a valid
+  `VIBE_CHAT_TIMEOUT` over the default. An explicit argument keeps the minimum
+  normalization `max(0.05, float(...))`. Invalid values (empty, non-numeric,
+  zero, negative, NaN or infinity) are ignored and fall back to the safe
+  default, so the environment can never disable the protective limit. When the
+  limit expires, the process is stopped and the job ends as
+  `error`/`job.timeout` with `params={"seconds": ...}`; continuing a job after
+  a timeout is deliberately not implemented. `vibe ui start` (including the
+  start without an explicit `start` subcommand) explicitly exports the
+  caller's `VIBE_CHAT_TIMEOUT` into the dashboard tmux session after sourcing
+  `~/.bashrc`, using `shlex.quote` so whitespace and shell special characters
+  arrive literally without shell evaluation. This also overrides a stale value
+  held by an already running tmux server; when the caller leaves the variable
+  unset or empty, the session gets an empty value (removing the stale server
+  value), so the safe default 300 seconds applies.
+- Progress for a running job is the last tool name and its timestamp
+  (`progress: {"tool": <name>, "at": <epoch seconds>}` or `null` before the
+  first tool event), persisted to the job file when a tool event arrives. The
+  tool name comes from `part.tool` or `part.name` (fallback `?`), has its
+  whitespace normalized and is truncated to at most 80 characters. Tool
+  arguments, descriptions, paths, results and status details are never copied
+  into `progress`; the separate audit log still records redacted tool events.
 - Job metadata (`id`, `chat`, `state`, `session`, `message`, `code`, `params`,
-  `timeout`, `started`, `ended`, `generation`, `owner_pid`, `owner_instance`,
-  `agent_pid`, `agent_pgid`, without process or runtime objects) is written
+  `timeout`, `timeout_source`, `started`, `ended`, `generation`, `owner_pid`,
+  `owner_instance`, `agent_pid`, `agent_pgid`, `progress`, without process or
+  runtime objects) is written
   through the shared storage layer
   (`vibe_storage.write_text(..., mode=0o600)`) to
-  `<runtime>/chat/jobs/<id>.json`. That requests atomic replacement via a
-  temporary file in the directory and owner-only mode; actual atomicity,
+  `<runtime>/chat/jobs/<id>.json`. `timeout_source` is `default`, `env` or
+  `argument`. The public job view returned by `_public`, `job_view`,
+  `GET /api/chat` and `POST /api/chat` exposes `timeout`, `timeout_source`,
+  `started`, `progress` and the boolean `can_cancel` in addition to the
+  existing fields. `can_cancel` is `true` only for a `running` job with a local
+  `JOBS` entry of the current process; persisted/recovered running jobs without
+  a local entry and all non-running states report `false`. Legacy or partial
+  job files without these fields get safe defaults
+  (`timeout_source="default"`, `progress=None`, numeric `timeout`/`started`,
+  `can_cancel=false`).
+  Writing requests atomic replacement via a temporary file in the directory
+  and owner-only mode; actual atomicity,
   `flock` mutual exclusion and permission enforcement depend on filesystem
   support and are best effort on FUSE/NTFS, as documented for `vibe_storage`
   (V-005 in [baseline](../../baseline.md), security and data integrity in
   [SPEC.md](../../../SPEC.md)). It is persisted when the job starts in state
   `running`, whenever the captured opencode session changes while the job is
-  still `running`, and on every terminal path (`done`, `error` for
+  still `running`, when progress is updated for a tool event while `running`,
+  and on every terminal path (`done`, `error` for
   exit/timeout/spawn failures, and `cancelled`). `owner_instance` is a fresh
   random identifier per process image (`OWNER_INSTANCE`), so an `execv` restart
   with the same PID still produces a different owner instance; `agent_pid` is
@@ -188,7 +247,13 @@ conversation, size and scroll position when the user switches views.
   `job.cancelled` is persisted) and replacement starts are rejected. Live
   process ownership remains with the starting process: a restarted or other
   process can read the persisted running or terminal state, but it cannot
-  cancel a job owned by another process or a live job. An unknown-owner stale
+  cancel a job owned by another process or a live job. `POST /api/chat` with
+  `action: cancel` rejects such a recovered running job with `ok: false`, the
+  stable code `chat.job_not_cancellable` and the German fallback message
+  `Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.`
+  (without any job it stays `chat.no_job`); local running jobs are cancelled as
+  before, and no cross-process kill is attempted (scope exception; the GH-472
+  ownership limit remains). An unknown-owner stale
   `running` record cannot be replaced by a new job; a dead known owner (or old
   owner image) with a dead leader/group is reconciled as described above. PID
   reuse is a remaining limit of the liveness check: a reused PID or process
@@ -213,7 +278,9 @@ conversation, size and scroll position when the user switches views.
   redacted from the audit log.
 - Every tool event and error of the job is recorded in
   `<runtime>/assistant-audit.jsonl` with the session ID, redacted arguments and
-  result size; a failing audit write never stops the job.
+  result size; a failing audit write never stops the job. Tool events also
+  update the public job progress with only the normalized tool name and
+  timestamp, never the arguments or result.
 
 ## Questions and answers
 
@@ -255,8 +322,13 @@ conversation, size and scroll position when the user switches views.
 
 ## Limits
 
-- Messages are limited to 8000 characters, jobs time out after 300 seconds, and
-  a session has at most one running job.
+- Messages are limited to 8000 characters, jobs time out after 300 seconds by
+  default (configurable via `VIBE_CHAT_TIMEOUT`, still a total time limit from
+  job start; see Agent jobs), and a session has at most one running job. A
+  locally owned running job can be cancelled explicitly through the API or the
+  chat UI; a recovered running job of another or older process remains running
+  and blocking and is not cancellable from this dashboard (GH-472 ownership
+  limit, see Agent jobs).
 - Chat session and job files are written through the shared storage layer,
   which requests atomic replacement and owner-only permissions (`0600`); actual
   enforcement depends on the filesystem and is not guaranteed on FUSE/NTFS.
@@ -299,5 +371,16 @@ conversation, size and scroll position when the user switches views.
   initial-persistence fail-closed and cancellation with unconfirmed blocking
   keep stale states from hiding or overwriting newer ones, and pruning removes
   the job file with its session.
+- `GH-473` makes the job timeout configurable through `VIBE_CHAT_TIMEOUT`
+  (default 300 seconds, explicit argument wins, invalid values fall back to the
+  safe default, total limit from start) and propagates it literally from
+  `vibe ui start` into the dashboard session including stale tmux-server
+  override; exposes `timeout`, `timeout_source`, `started`, the last tool
+  name/timestamp as `progress` (without arguments or results) and `can_cancel`
+  in the job metadata and public view; rejects cancellation of recovered
+  running jobs with `chat.job_not_cancellable`; ignores non-string tool fields
+  in progress; and shows localized progress with live elapsed time, an explicit
+  cancel button only for locally cancellable jobs plus the localized hint and
+  error state in the chat UI.
 - `GH-541` keeps the floating chat clear of the right-side context panel so it
   no longer covers the ticket detail controls, including the delete button.
