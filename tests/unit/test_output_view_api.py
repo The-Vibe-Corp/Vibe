@@ -5,6 +5,7 @@ Aufruf: python3 -m unittest tests.unit.test_output_view_api -v
 
 
 import base64
+import errno
 import http.client
 import importlib.machinery
 import importlib.util
@@ -68,6 +69,23 @@ def free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def _cleanup_temp_dir(tmp, attempts=5, delay=0.05):
+    """Remove a TemporaryDirectory, retrying only transient ENOTEMPTY.
+
+    Late file operations from a just-stopped child or server thread can
+    briefly leave entries behind while rmtree runs. Persistent ENOTEMPTY and
+    every other cleanup error propagate to the caller.
+    """
+    for attempt in range(attempts):
+        try:
+            tmp.cleanup()
+            return
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY or attempt + 1 >= attempts:
+                raise
+            time.sleep(delay)
 
 
 def load_cli_module(name="vibe_f19_api_under_test"):
@@ -183,7 +201,7 @@ class ApiFixture(unittest.TestCase):
         cls._fake_http = ThreadingHTTPServer(
             ("127.0.0.1", cls.oc_port), make_fake_handler(cls.context)
         )
-        cls._fake_http.daemon_threads = True
+        cls._fake_http.daemon_threads = False
         cls._fake_thread = threading.Thread(target=cls._fake_http.serve_forever)
         cls._fake_thread.daemon = True
         cls._fake_thread.start()
@@ -294,7 +312,7 @@ class ApiFixture(unittest.TestCase):
             capture_output=True,
             timeout=20,
         )
-        cls.tmp.cleanup()
+        _cleanup_temp_dir(cls.tmp)
 
     @classmethod
     def stop_fake_server(cls):
@@ -314,7 +332,7 @@ class ApiFixture(unittest.TestCase):
             cls._fake_http = ThreadingHTTPServer(
                 ("127.0.0.1", cls.oc_port), make_fake_handler(cls.context)
             )
-            cls._fake_http.daemon_threads = True
+            cls._fake_http.daemon_threads = False
             cls._fake_thread = threading.Thread(target=cls._fake_http.serve_forever)
             cls._fake_thread.daemon = True
             cls._fake_thread.start()
@@ -1147,7 +1165,7 @@ class Ap14ApiFixture(unittest.TestCase):
         cls._fake_http = ThreadingHTTPServer(
             ("127.0.0.1", cls.oc_port), make_ap14_fake_handler(cls.context)
         )
-        cls._fake_http.daemon_threads = True
+        cls._fake_http.daemon_threads = False
         cls._fake_thread = threading.Thread(target=cls._fake_http.serve_forever)
         cls._fake_thread.daemon = True
         cls._fake_thread.start()
@@ -1233,7 +1251,7 @@ class Ap14ApiFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        cls.tmp.cleanup()
+        _cleanup_temp_dir(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -1927,7 +1945,7 @@ class B11ApiFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         cls.project.mkdir()
@@ -1984,7 +2002,7 @@ class B11ApiFixture(unittest.TestCase):
         }
         cls._fake_http = ThreadingHTTPServer(
             ("127.0.0.1", cls.oc_port), make_b11_fake_handler(cls.context))
-        cls._fake_http.daemon_threads = True
+        cls._fake_http.daemon_threads = False
         cls._fake_thread = threading.Thread(target=cls._fake_http.serve_forever)
         cls._fake_thread.daemon = True
         cls._fake_thread.start()
@@ -2058,7 +2076,7 @@ class B11ApiFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        cls.tmp.cleanup()
+        _cleanup_temp_dir(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -2699,7 +2717,7 @@ class ActiveAgentApiFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.server_log.close()
-        cls.tmp.cleanup()
+        _cleanup_temp_dir(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -2968,7 +2986,7 @@ class F30ApiFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         cls.project.mkdir()
@@ -3020,7 +3038,7 @@ class F30ApiFixture(unittest.TestCase):
         }
         cls._fake_http = ThreadingHTTPServer(
             ("127.0.0.1", cls.oc_port), make_f30_fake_handler(cls.context))
-        cls._fake_http.daemon_threads = True
+        cls._fake_http.daemon_threads = False
         cls._fake_thread = threading.Thread(target=cls._fake_http.serve_forever)
         cls._fake_thread.daemon = True
         cls._fake_thread.start()
@@ -3094,7 +3112,7 @@ class F30ApiFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        cls.tmp.cleanup()
+        _cleanup_temp_dir(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -3640,7 +3658,7 @@ class B14ApiFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.projects = {}
         for name in ("proj", "proj2"):
@@ -3694,7 +3712,7 @@ class B14ApiFixture(unittest.TestCase):
         cls._common_http = ThreadingHTTPServer(
             ("127.0.0.1", cls.oc_port),
             make_handler(_CommonServerHandler, record_path=str(cls.common_record)))
-        cls._common_http.daemon_threads = True
+        cls._common_http.daemon_threads = False
         cls._common_thread = threading.Thread(target=cls._common_http.serve_forever)
         cls._common_thread.daemon = True
         cls._common_thread.start()
@@ -3765,7 +3783,7 @@ class B14ApiFixture(unittest.TestCase):
         cls._common_http.shutdown()
         cls._common_http.server_close()
         cls._common_thread.join(timeout=5)
-        cls.tmp.cleanup()
+        _cleanup_temp_dir(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -3783,6 +3801,9 @@ class B14ApiFixture(unittest.TestCase):
                 path.unlink()
         self.stop_run_servers()
         self.global_password(PASSWORD_GLOBAL)
+
+    def tearDown(self):
+        self.stop_run_servers()
 
     def stop_run_servers(self):
         for entry in getattr(self, "privates", {}).values():
@@ -3816,7 +3837,7 @@ class B14ApiFixture(unittest.TestCase):
         httpd = ThreadingHTTPServer(
             ("127.0.0.1", port),
             make_handler(_RunServerHandler, context=context))
-        httpd.daemon_threads = True
+        httpd.daemon_threads = False
         thread = threading.Thread(target=httpd.serve_forever)
         thread.daemon = True
         thread.start()
@@ -4337,7 +4358,7 @@ class BrokenServerFileTest(B14ApiFixture):
         catcher = ThreadingHTTPServer(
             ("127.0.0.1", catch_port),
             make_handler(_CommonServerHandler, record_path=str(catch_record)))
-        catcher.daemon_threads = True
+        catcher.daemon_threads = False
         thread = threading.Thread(target=catcher.serve_forever)
         thread.daemon = True
         thread.start()

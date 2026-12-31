@@ -1,6 +1,26 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-547",
+   "dateien": [
+    "bin/web/nova-home.js",
+    "tests/browser/test_home_ui.py",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_project_guide.py",
+    "tests/unit/test_output_view_api.py",
+    "docs/features/GH-547.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "docs/known-issues.md",
+    "docs/reviews/GH-547-review-1.md",
+    "docs/reviews/GH-547-review-2.md",
+    "docs/reviews/GH-547-review-3.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-547 (Startseite blockiert nicht mehr auf GET /api/setup): bin/web/nova-home.js laedt GET /api/setup im Hintergrund und rendert Projektsuche, angeheftete und normale Projektkarten, Schnellaktionen, Neuanlage, optionales Klonen und Entwicklungsordner sofort; nach Antwort ersetzt die Fortschrittskarte das statische Fallback-Banner an seiner Position, der Erststart leitet weiterhin einmalig nach #/setup um (POST seen, NV.stale-Schutz), Schliessen und der statische Fallback bleiben erhalten. docs/features/current/ui-shell.md und docs/features/GH-547.md beschreiben dieses Verhalten; Browser-Regressionstest in tests/browser/test_home_ui.py; lastabhaengige Test-Fixtures bereinigt (Timeout 60 s nur fuer /api/setup-Pfade, strikter Temp-Cleanup mit Join der HTTP-Handler-Threads und begrenztem ENOTEMPTY-Retry, Private-Run-Server-Teardown) und der erledigte known-issues-Eintrag entfernt. Groesse und SHA-256 von bin/web/nova-home.js aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-548",
    "dateien": [
     "src/vibe/vibe_runner.py",
@@ -5018,9 +5038,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 23084,
+   "bytes": 23888,
    "path": "bin/web/nova-home.js",
-   "sha256": "686ce5a6100d4e03c4b8f309cbd8b983112317a401997c69a4049484df91cb51"
+   "sha256": "d87bf0f371b6199359ce186f6f7bc630a55152ff31ead7b6e82374e28eebb117"
   },
   {
    "bytes": 10123,

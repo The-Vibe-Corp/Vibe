@@ -363,7 +363,13 @@ without a static sidebar.
   erledigt`) with clickable step chips and the `Weiter einrichten` button; the
   existing dismiss control stays local (`nv-guide-dismissed`). Only the very
   first start (no progress file and no project) redirects to `#/setup`; the
-  redirect marks the start as `seen` and never repeats.
+  redirect marks the start as `seen` and never repeats. The Home view renders
+  its project content (search, pinned and project cards, quick actions, new
+  project, optional clone, roots) without waiting for `GET /api/setup`: it
+  starts that request in the background, shows the static guide fallback until
+  the answer arrives, and then updates the guide progress card or performs the
+  first-run redirect in place. If the request fails or returns no state, the
+  static fallback guide stays.
 - Entry points: a header button (`data-nv-setup-link`) and a quick action on
   the Home view. The step rail is a `tablist` with roving `tabindex`,
   Arrow/Home/End keys, and a visible focus; the layout works at 390 px without

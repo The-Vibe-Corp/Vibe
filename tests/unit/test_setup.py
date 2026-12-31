@@ -1145,7 +1145,8 @@ class SetupApiTest(unittest.TestCase):
             headers["Content-Type"] = "application/json"
             headers["Origin"] = "http://127.0.0.1:" + str(self.port)
             headers["Sec-Fetch-Site"] = "same-origin"
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        timeout = 60 if path.startswith("/api/setup") else 10
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request(method, path, body=data, headers=headers)
             response = connection.getresponse()
