@@ -748,10 +748,6 @@ class RemoteAdaptor:  # pylint: disable=too-few-public-methods
                 deleted = _git(self.project, "branch", "-d", branch)
                 if deleted.returncode != 0:
                     if verified_squash:
-                        warnings.append(
-                            "WARNUNG: Branch " + branch + " nach verifiziertem "
-                            "Squash-Merge mit -D entfernt."
-                        )
                         forced = _git(self.project, "branch", "-D", branch)
                         if forced.returncode != 0:
                             warnings.append(

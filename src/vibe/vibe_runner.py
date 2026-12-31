@@ -3191,6 +3191,10 @@ def recover_blocked_pending_packages(config, summary):
             package_base=str(entry.get("base_commit") or ""),
             baseline=baseline if os.path.isdir(baseline) else "",
             pr_url=str(entry.get("pr_url") or ""),
+            # Ein Paket erreicht den closed-pending-Marker nur nach
+            # erfolgreichem Merge; ein Squash-Merge ist deshalb auch bei der
+            # Wiederherstellung als verifiziert erlaubt (GH-548).
+            verified_squash=1,
         )
         commit = git.short_head(worktree) or str(record.get("commit") or "")
         summary.closed_states.append(state)

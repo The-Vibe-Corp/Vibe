@@ -75,6 +75,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
 - [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated (closure behavior superseded by [GH-501.md](GH-501.md))
 - [GH-423.md](GH-423.md) — assistant commits new README/SPEC; plain-language dirty-tree finding and preselected agent option
+- [GH-548.md](GH-548.md) — recovered blocked squash-merged packages clean up their branch as a verified merge
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
