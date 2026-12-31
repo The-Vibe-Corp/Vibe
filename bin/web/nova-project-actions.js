@@ -969,6 +969,17 @@ function nvpOpenTicketDetail(name, token, row, kind) {
     actions.append(el('span', {class: 'nv-pill nv-warn', 'data-nv-done-notice': '',
       title: tr('Abgeschlossene Einträge bleiben als Nachweis erhalten')},
     tr('Abgeschlossene Einträge bleiben als Nachweis erhalten')));
+    actions.append(el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-action': 'ticket-reopen', on: {click: function () {
+        var path = kind === 'package' ? '/api/ticket' : '/api/feedback';
+        nvpPost(name, path, {action: 'reopen', id: id},
+          'Ticket wieder geöffnet', token)
+          .then(function (result) {
+            if (NV.stale(token) || !result || result.ok === false) return;
+            NV.context.close();
+            NV.render();
+          });
+      }}}, tr('Ticket wieder öffnen')));
   } else {
     var rawState = nvpRawState(row);
     if (rawState === 'blocked' || rawState === 'waiting-merge') {

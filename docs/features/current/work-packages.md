@@ -55,6 +55,14 @@ web interface.
   (`Paket abschließen`) or with `vibe package close <project> <id>`; the close
   path verifies the merge and cleans up the worktree. The ticket API still
   rejects `action=close` (GH-82, GH-180).
+- A done ticket can be reopened explicitly (`GH-544`): `POST /api/ticket` or
+  `POST /api/feedback` with `action=reopen`, or the `Ticket wieder öffnen`
+  button in the detail panel. Reopening leaves `done` and keeps `commit`,
+  `test`, `costs`, and sessions unchanged as prior proof. Without a GitHub
+  link the target state is `open`; with an active issue sync the linked issue
+  is patched to `state=open` and the target state and labels follow the current
+  remote labels (`ready` → `open`, `in-progress` → `in-progress`, otherwise
+  `draft`). `action=state` on a done ticket remains rejected.
 - `mark-start`, `mark-blocked`, and `mark-waiting-merge` are idempotent. The
   only automatic transition is `open` → `in-progress` when a package starts.
 - `POST /api/ticket` validates `dependencies` before every write (GH-405):

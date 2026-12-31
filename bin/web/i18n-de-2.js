@@ -763,5 +763,7 @@ export const de2 = {
 "Benutzerlokal installieren (ohne Administratorrechte)": "Benutzerlokal installieren (ohne Administratorrechte)",
 "Systempakete (Administratorrechte)": "Systempakete (Administratorrechte)",
 "Benutzerlokale Werkzeuge (ohne Administratorrechte)": "Benutzerlokale Werkzeuge (ohne Administratorrechte)",
-"Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.": "Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung."
+"Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.": "Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.",
+"Ticket wieder öffnen": "Ticket wieder öffnen",
+"Ticket wieder geöffnet": "Ticket wieder geöffnet"
 };

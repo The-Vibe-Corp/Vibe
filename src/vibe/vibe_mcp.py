@@ -644,7 +644,7 @@ def toggle(scope, name, enabled=None, expected=None):
         raise ValueError("MCP-Server nicht gefunden: " + name)
     old_servers = json.loads(json.dumps(servers))
     e = servers[name]
-    active = entry_enabled(e) if enabled is None else bool(enabled)
+    active = (not entry_enabled(e)) if enabled is None else bool(enabled)
     e["enabled"] = active
     e["disabled"] = not active
     _store(

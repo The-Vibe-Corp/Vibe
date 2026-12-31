@@ -72,29 +72,6 @@ an accepted signature only for the named environment.
 - **Next step:** Make the remaining case deterministic or isolate its
   temporary directory; do not add a baseline entry for a flaky unit test.
 
-## Load-dependent timeout in `tests.unit.test_setup`
-
-- **Observation:** In the GH-510 `full` run (parallel load),
-  `SetupApiTest.test_get_setup_returns_no_project_guide_by_default` failed
-  with `TimeoutError: timed out` in `http.client`, giving module signature
-  `sha256:0d74a32dd3fb24b0f60ccfd5d10ef12ab08819a158e7bf1984515785701f3fc8`.
-  The module is not in `tests/verify-baseline.json` for `head_of_vibe`, so
-  `full` exited 7 with it as a new regression.
-- **Impact:** The `full` gate can report this module as a new regression even
-  though no package change touches it; the GH-510 module
-  `tests.unit.test_setup_systemcheck` was green in the same run.
-- **Evidence:** The single test passes in isolation on both the GH-510
-  worktree (1 test OK, 2.954 s) and the unchanged scratch baseline copy
-  (1 test OK, 3.007 s); no package change touches that module, so this is
-  consistent with a pre-existing load-dependent flake. The GH-541 `full` run
-  (4770 tests, 125/126 modules, exit 7) hit the same module signature with
-  `test_post_project_guide_saved_skipped_and_retracked`; the isolated test
-  passed on the GH-541 worktree (3.658 s) and on its unchanged baseline
-  (4.203 s), and no GH-541 change touches that module. A full parallel run on
-  the unchanged baseline was not performed.
-- **Next step:** Make the setup HTTP fixture wait robust under parallel load
-  or raise its timeout; do not add a baseline entry for a flaky unit test.
-
 ## Pre-existing failure in `tests.unit.test_settings`
 
 - **Observation:** `PrepareRuntimeOwnerTest.test_dead_owner_is_taken_over`
@@ -332,26 +309,30 @@ an accepted signature only for the named environment.
   their command line, or persist the PATH entry; keep the doctor/probe
   behavior as is.
 
-## Three pre-existing settings browser tests fail or hang
+## Two pre-existing settings browser tests fail or hang
 
-- **Observation:** In `tests/browser/test_settings_ui.py`, three cases fail on
-  the untouched start state: `McpLayoutTest.test_mcp_cards_show_state_toggle_and_no_entry_button`
-  fails with "Der Umschaltzustand ist nicht über GET /api/mcp persistiert: True",
+- **Observation:** In `tests/browser/test_settings_ui.py`,
   `McpTest.test_mcp_masks_secrets_toggles_and_reports_test_failure` hangs past a
-  240 s timeout, and `ParityTest.test_every_feature_toggle_and_project_sections`
-  with `project_section='priority'` times out waiting for
-  `div[data-nv-priority-strip]`.
+  240 s timeout in the Playwright/greenlet loop, and
+  `ParityTest.test_every_feature_toggle_and_project_sections` with
+  `project_section='priority'` times out waiting for
+  `div[data-nv-priority-strip]`. `McpLayoutTest.test_mcp_cards_show_state_toggle_and_no_entry_button`
+  failed with "Der Umschaltzustand ist nicht über GET /api/mcp persistiert: True";
+  GH-539 fixed the toggle and that case is green now.
 - **Impact:** The full `tests/browser/test_settings_ui.py` run cannot be green in
-  this environment; the three cases must be run separately from the settings
-  navigation and structure checks.
-- **Evidence:** The same three outcomes reproduce on the ephemeral start-state
-  copy next to the package worktree (`vibe-GH-381-wcup24qk-baseline`) with the
-  same commands, while the GH-381 navigation test and the classes
+  this environment; the two remaining cases must be run separately from the
+  settings navigation and structure checks.
+- **Evidence:** The MCP-layout failure was reproduced on the GH-381 start-state
+  copy next to the package worktree (`vibe-GH-381-wcup24qk-baseline`); the
+  `McpTest` hang and the `ParityTest` timeout reproduce there with the same
+  commands, while the GH-381 navigation test and the classes
   `SettingsNavigationTest`, `SettingsStructureTest`, `FeaturesSectionTest`,
-  `SettingsTest` and `ShellAndEditViewTest` are green in both runs.
-- **Next step:** Fix MCP toggle persistence over `GET /api/mcp`, give the MCP
-  secret-mask test a bounded wait, and restore the `priority` project section
-  that `ParityTest` expects.
+  `SettingsTest` and `ShellAndEditViewTest` are green. After GH-539,
+  `McpLayoutTest` passes; the `McpTest` hang shows the main thread in
+  Playwright's greenlet loop, independent of the toggle persistence assertion.
+- **Next step:** Give the MCP secret-mask test a bounded wait (localize the
+  hanging Playwright call) and restore the `priority` project section that
+  `ParityTest` expects.
 
 ## GH-379: web template scaffold — review low findings not fixed
 

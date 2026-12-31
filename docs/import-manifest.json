@@ -8,12 +8,62 @@
     "docs/features/GH-541.md",
     "docs/features/README.md",
     "docs/features/current/support-chat.md",
-    "docs/known-issues.md",
     "docs/import-manifest.json",
     "docs/reviews/GH-541-review-1.md"
    ],
    "datum": "2026-12-31",
-   "grund": "GH-541 (Assistent-Launcher ueberdeckt im Ticket-Detailpanel den Loeschen-Knopf): bin/web/nova.css gibt dem schwebenden Assistenten bei geoeffnetem Kontext-Panel (body[data-nv-context-open=true]) einen seitlichen Versatz neben das rechte Panel (Launcher ab 600px, offenes Chatfenster ab 880px, ueber die vorhandene Breite --nv-toast-context); auf schmalen Viewports liegt das offene Chatfenster hinter dem Kontext-Panel (z-index 68 unter Panel 69, weiter ueber der Edit-View 67) und unter 600px erhaelt das Panel unten Innenabstand fuer den unversetzten Launcher; Links-Position und Vollbild bleiben unveraendert. tests/browser/test_work_ui.py ergaenzt AssistantLauncherOverlapTest fuer 1440x1000, 1280x800 und 375x800 in den Chat-Zustaenden closed, open und min mit getBoundingClientRect, elementFromPoint auf der Knopfmitte, echtem Mittelpunkt-Klick samt Bestaetigungsdialog und Launcher-Erreichbarkeit nach Panel-Schluss. Lebende Doku support-chat.md, Feature-Eintrag GH-541.md, README-Index und Manifestgroesse/SHA-256 von bin/web/nova.css aktualisiert. known-issues.md vermerkt das erneute Auftreten des bereits dokumentierten lastabhaengigen test_setup-Timeouts im GH-541-full-Lauf."
+   "grund": "GH-541 (Assistent-Launcher ueberdeckt im Ticket-Detailpanel den Loeschen-Knopf): bin/web/nova.css gibt dem schwebenden Assistenten bei geoeffnetem Kontext-Panel (body[data-nv-context-open=true]) einen seitlichen Versatz neben das rechte Panel (Launcher ab 600px, offenes Chatfenster ab 880px, ueber die vorhandene Breite --nv-toast-context); auf schmalen Viewports liegt das offene Chatfenster hinter dem Kontext-Panel (z-index 68 unter Panel 69, weiter ueber der Edit-View 67) und unter 600px erhaelt das Panel unten Innenabstand fuer den unversetzten Launcher; Links-Position und Vollbild bleiben unveraendert. tests/browser/test_work_ui.py ergaenzt AssistantLauncherOverlapTest fuer 1440x1000, 1280x800 und 375x800 in den Chat-Zustaenden closed, open und min mit getBoundingClientRect, elementFromPoint auf der Knopfmitte, echtem Mittelpunkt-Klick samt Bestaetigungsdialog und Launcher-Erreichbarkeit nach Panel-Schluss. Lebende Doku support-chat.md, Feature-Eintrag GH-541.md, README-Index und Manifestgroesse/SHA-256 von bin/web/nova.css aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-547",
+   "dateien": [
+    "bin/web/nova-home.js",
+    "tests/browser/test_home_ui.py",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_project_guide.py",
+    "tests/unit/test_output_view_api.py",
+    "docs/features/GH-547.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "docs/known-issues.md",
+    "docs/reviews/GH-547-review-1.md",
+    "docs/reviews/GH-547-review-2.md",
+    "docs/reviews/GH-547-review-3.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-547 (Startseite blockiert nicht mehr auf GET /api/setup): bin/web/nova-home.js laedt GET /api/setup im Hintergrund und rendert Projektsuche, angeheftete und normale Projektkarten, Schnellaktionen, Neuanlage, optionales Klonen und Entwicklungsordner sofort; nach Antwort ersetzt die Fortschrittskarte das statische Fallback-Banner an seiner Position, der Erststart leitet weiterhin einmalig nach #/setup um (POST seen, NV.stale-Schutz), Schliessen und der statische Fallback bleiben erhalten. docs/features/current/ui-shell.md und docs/features/GH-547.md beschreiben dieses Verhalten; Browser-Regressionstest in tests/browser/test_home_ui.py; lastabhaengige Test-Fixtures bereinigt (Timeout 60 s nur fuer /api/setup-Pfade, strikter Temp-Cleanup mit Join der HTTP-Handler-Threads und begrenztem ENOTEMPTY-Retry, Private-Run-Server-Teardown) und der erledigte known-issues-Eintrag entfernt. Groesse und SHA-256 von bin/web/nova-home.js aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-548",
+   "dateien": [
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_remote.py",
+    "tests/unit/test_runner_package_gates.py",
+    "docs/features/GH-548.md",
+    "docs/features/GH-501.md",
+    "docs/features/current/runner.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-548-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-548 (Aufraeumen wiederhergestellter squash-gemergter Paketbranches): recover_blocked_pending_packages markiert den rekonstruierten Paketzustand als verified_squash, weil der closed-pending-Marker nur nach erfolgreichem Merge gesetzt wird; dadurch entfernt cleanup einen per Squash gemergten Branch mit git branch -D statt einer Warnung. Erfolgreiches erzwungenes Loeschen erzeugt keine Warnung mehr; die Schutzpruefungen fuer in anderen Arbeitskopien ausgecheckte und nicht gemergte Branches bleiben erhalten. Doku und Manifest-Groessen/SHA-256 aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-496",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_setup_opencode.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-496.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-496-review-2.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-496 (Restproblem nach #508: Speichern und Schluesselpruefung serialisieren): bin/web/nova-setup.js gibt openCodePost bei laufender OpenCode-Aktion ein eigenes Skip-Ergebnis statt null zurueck und behandelt es in allen Aufrufern als No-op; runKeyCheck wertet einen wegen opencodeBusy uebersprungenen check_key nicht mehr als Prueffehler, setzt keinen roten Fehlerzustand und rendert nach Freigabe von keyCheckActive den Endzustand. maybeAutoCheckKey, scheduleKeyCheck und requestKeyCheck starten waehrend laufendem add_key/select_key keinen Check; nach Abschluss laeuft genau ein check_key. openCodeKeyCheckRunning zeigt den ruhigen Pending-Status auch waehrend Schluessel-Schreibvorgang und aktiver Pruefung (vorrangig vor altem rejected/unchecked) und blendet D-Banner, Modellstatus, Busy- und Ladezeile aus. Abgelehnte Schluessel behalten den role=alert und erhalten den Erneut-pruefen-Knopf mit Retry. Browser-Tests decken verzoegertes add_key mit zwischenzeitlichem pending-Poll bis Connected/Reachable/Ready sowie Ablehnung mit Retry ab; der Unit-Test bestaetigt pending vor dem Sync fuer add_key und select_key. Groesse und SHA-256 von bin/web/nova-setup.js erneuert."
   },
   {
    "arbeitspaket": "GH-517",
@@ -4888,6 +4938,73 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-530 (Bazzite- und Host-spezifische Inhalte aus Vibe entfernt): Bazzite-Namen und -Sonderfälle aus Starter, Setup, Distro-/Guide-Erkennung, mitgelieferten Guides, Tests und lebender Dokumentation entfernt; unveränderliche Systeme werden generisch über /run/ostree-booted und das ostree-Token in ID/ID_LIKE/VARIANT_ID erkannt. Der host-spezifische Standardcontainer android-dev wurde durch einen leeren Standard ersetzt: ohne Konfiguration (VIBE_CONTAINER oder config container) nimmt der Starter keinen Container an und die CLI betritt keinen Distrobox-Container. Die host-gebundene Abnahmeanleitung wurde durch die hostneutrale docs/abnahme.md ersetzt; Tests, Doku und Größen/SHA-256 der geänderten Programmdateien sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-537",
+   "dateien": [
+    "bin/web/nova-home.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-setup.js",
+    "docs/features/GH-537.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-537-review-1.md",
+    "docs/reviews/GH-537-review-2.md",
+    "tests/browser/test_home_ui.py",
+    "tests/browser/test_project_ui.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_github_issues.py",
+    "tests/unit/test_lifecycle.py",
+    "tests/unit/test_output_view_api.py",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_work_packages.py",
+    "tests/verify-baseline.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-537 (Statusanzeigen nach Aktionen/Reload sofort und widerspruchsfrei aktualisieren): nova-setup.js zeigt vor dem ersten /api/setup-State einen Ladezustand statt 0 von 6, blendet während Sync/Refresh einen Aktualisierungshinweis ein, reiht einen währenddessen ausgelösten Sync als genau einen Nachlauf ein und stellt nach select_model mit refresh:true das gewählte Modell optimistisch dar, bis GET /api/setup/opencode den Serverstand liefert. nova-project.js zählt alle sechs Übersichtskacheln über Arbeitspakete, Bugs und Feedback (inkl. Entwürfe) mit präzisierten Titeln; nova-home.js beschriftet die Kachel ausdrücklich als Offene Arbeitspakete (inkl. Entwürfe). Browser-Tests mit verzögerten Antworten und ein Unit-Test zur Zählweise decken die Zwischenzustände ab; tests/verify-baseline.json entfernt den inzwischen grünen test_runner_package_gates-Eintrag (head_of_vibe). Größen/SHA-256 der geänderten Web-Dateien sind aktualisiert; nach dem Runner-Full-Lauf wurden die drei lastabhängigen Alt-Tests gehärtet (test_lifecycle: Start-/Stream-Fristen, test_output_view_api: ignore_cleanup_errors im Fixture, test_setup: Start-Deadline und HTTP-Timeout für /api/setup), statt sie zu baselinigen."
+  },
+  {
+   "arbeitspaket": "GH-544",
+   "dateien": [
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/nova-project-actions.js",
+    "docs/features/GH-544.md",
+    "docs/features/README.md",
+    "docs/features/current/github.md",
+    "docs/features/current/work-packages.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-544-review-1.md",
+    "docs/reviews/GH-544-review-2.md",
+    "src/vibe/vibe_issues.py",
+    "src/vibe/vibe_web.py",
+    "tests/browser/test_work_ui.py",
+    "tests/unit/test_github_issues.py"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-544 (wiedereroeffnetes GitHub-Issue bleibt nicht dauerhaft erledigt): sync_issues erkennt ein beobachtet geschlossenes und danach wieder geoeffnetes Issue (inklusive Altnachweis GitHub-Issue #N geschlossen) und leitet den lokalen Zustand aus den Remote-Labels ab (ready -> open, in-progress -> in-progress, sonst draft), waehrend Label-Aenderungen an weiterhin offenen Issues erledigte Tickets nicht wiedereroeffnen. Neue Aktion reopen an /api/ticket und /api/feedback (Detailknopf Ticket wieder oeffnen) oeffnet lokal mit open und setzt bei GitHub-Bezug das Issue auf state open plus passende Status-Labels; Nachweisfelder (commit, test, Kosten) bleiben erhalten. Groessen und SHA-256 der geaenderten Programmdateien sowie Doku, Uebersetzungstexte und Tests sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-539",
+   "dateien": [
+    "bin/web/nova-settings-mcp.js",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_mcp_config.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/browser/test_settings_ui.py",
+    "docs/features/current/mcp.md",
+    "docs/features/GH-539.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/reviews/GH-539-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-539 (MCP-Server-Umschalter aendert die Konfiguration nicht und zeigt falschen Zustand): vibe_mcp.toggle negiert ohne enabled-Angabe den gespeicherten Zustand statt ihn erneut zu setzen; der Web-Handler POST /api/mcp action=toggle liefert den resultierenden Zustand als boolesches Feld enabled; der Karten-Umschalter in nova-settings-mcp.js uebernimmt answer.enabled (Fallback GET /api/mcp) statt lokal zu invertieren. Unit-/Integrationstests pruefen Toggle und Web-Handler gegen die echte temporaere opencode.json in beiden Richtungen sowie den verweigerten Verbindungstest gegen einen deaktivierten Server; der Browserfall prueft Umschalten, Reload-Konsistenz und Deaktivierungsmeldung ohne gemockte Toggle-Antwort. Lebende Doku (MCP, Handbuch), bekannte Fehler und Manifestgroessen/SHA-256 der geaenderten Programmdateien sind aktualisiert."
   }
  ],
  "files": [
@@ -4922,9 +5039,9 @@
    "sha256": "76e233c3e83cd17098ebf332dd11c0e642d6cad2c6861d6260856f499e64a879"
   },
   {
-   "bytes": 47943,
+   "bytes": 48047,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "cdf9a7434ea83972d0588d39dd9ca23a01272a1abd65ad07a6afa20147fc9a2c"
+   "sha256": "be73a8b0b5e426ba2bbc0d993ec14fc0c6e2f08a849c610268bc00d3daf1492e"
   },
   {
    "bytes": 36705,
@@ -4932,9 +5049,9 @@
    "sha256": "75053446f75b98aa6a35c1f46fdf7e0bddbd53e0ad63af2a515d401920cf44da"
   },
   {
-   "bytes": 41229,
+   "bytes": 41317,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "a2724575aafcef62f45414198a031b57a6e6bac1a7e162772d3dacf391b9d281"
+   "sha256": "ff998d1f573ce70ad2c2b93d08e2d3a5cf95ca37a2946289a376defcd9c966d6"
   },
   {
    "bytes": 10521,
@@ -5002,9 +5119,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 23084,
+   "bytes": 24525,
    "path": "bin/web/nova-home.js",
-   "sha256": "686ce5a6100d4e03c4b8f309cbd8b983112317a401997c69a4049484df91cb51"
+   "sha256": "1417de62ad6066ce15f7b536e16bf94d67cbc03f656bb27526d7c88b5143819c"
   },
   {
    "bytes": 10123,
@@ -5017,9 +5134,9 @@
    "sha256": "1893838fcca13095e654fc8b68e1ff09d6348da93c1e87dd9ac168aea817b5f6"
   },
   {
-   "bytes": 69828,
+   "bytes": 70369,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "11a41eafd0c917a62d872a55281fcbccca8bc132f0f000775b47a11d83c38d4f"
+   "sha256": "704c2998962c0848777717b4cdacccf78599292bb24de790a2648b34151710da"
   },
   {
    "bytes": 22400,
@@ -5047,9 +5164,9 @@
    "sha256": "ee2fadb59a211e77c0ee84766c7869e65de76d98e3d81bb139caed625ae2b362"
   },
   {
-   "bytes": 52490,
+   "bytes": 55464,
    "path": "bin/web/nova-project.js",
-   "sha256": "fabd7dc58fe5226a4ea11c846cc1e16fc514681e10981b1fa62b187260e6f9f8"
+   "sha256": "9f9d9c4265615d7ac84e973a508c09a3e8c799c9a759628226139a4940e03520"
   },
   {
    "bytes": 45274,
@@ -5057,9 +5174,9 @@
    "sha256": "fe270cf12583712cfa848ee112212e2938c4530879ca0f3845395bae6a7079fb"
   },
   {
-   "bytes": 30657,
+   "bytes": 31197,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "2f58e459e03d008f8926af37d5567a17483411dde53171f27dbf81d32b14c914"
+   "sha256": "c57740b9ce36e6983ce92e5a13231478c6466a9e87a241223e53ceb728e254d4"
   },
   {
    "bytes": 22771,
@@ -5072,9 +5189,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 326724,
+   "bytes": 330454,
    "path": "bin/web/nova-setup.js",
-   "sha256": "529c2570aef7fe1757b2df091e2ae304ac26dcd62b92ef56ba4d177dc1a6169c"
+   "sha256": "0ab783605865c081c804bebbf867c52b25383cbc6170e44f505d9aa7b4136cbf"
   },
   {
    "bytes": 48193,
@@ -5282,9 +5399,9 @@
    "sha256": "4df42f50327ed0e6357fbb7f4b2886bd9a28ac647a6d3945cfe1be58c3648ffc"
   },
   {
-   "bytes": 24730,
+   "bytes": 28276,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "f192e11caa4ca716ae57157baab1b16791b0cd1ad52b0ee2f5ed61bcf95925f0"
+   "sha256": "b1ea29f76081d6d03bbf24098382f530c351a305b16fa8ead28d22f98f8a5ca3"
   },
   {
    "bytes": 42629,
@@ -5292,9 +5409,9 @@
    "sha256": "15fb1bbb1b7869422b0cb6b30fa8b540272c6697717fbb52d372e5c29b722c1d"
   },
   {
-   "bytes": 58825,
+   "bytes": 58831,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "3dc09a7a38608cf13037d882cbfa9c0986819197443ebbdfc073b204e53739ca"
+   "sha256": "512be3762e9c5f078a0f663368bf398c13e503a9d069e123995821fadf287b6a"
   },
   {
    "bytes": 5481,
@@ -5342,9 +5459,9 @@
    "sha256": "1c26d0079c21356fc0fab2e1eacdec83e95ddd43db43ab7ce03d757e63557288"
   },
   {
-   "bytes": 38405,
+   "bytes": 38197,
    "path": "src/vibe/vibe_remote.py",
-   "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
+   "sha256": "79fcd6caea193c57f5a4cb2014c44836e01183a8f60ee86817b0a87c17cbfb07"
   },
   {
    "bytes": 27626,
@@ -5352,9 +5469,9 @@
    "sha256": "d0bbc9bdb803558b48cf1f67b96c2181214de47aad2d5925a2b765be7dabd106"
   },
   {
-   "bytes": 180561,
+   "bytes": 180803,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "6045386e223b28c7fd670720030f6bf49f560af5456501f4e6e1f855044d9305"
+   "sha256": "29e3d701a3dda54ecdd3b4e6bcac250ffeb9e6202dec61134568cfb53091a950"
   },
   {
    "bytes": 5287,
@@ -5447,9 +5564,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 219441,
+   "bytes": 220439,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ab385c588384ebe4547923fd2b78c759189297795e808decb9c6254c378f2fc6"
+   "sha256": "c5d082c6df210cb08893ca7e2383b46bf0533b89f4d0737459cf901bc4bdaa2c"
   },
   {
    "bytes": 359,

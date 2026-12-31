@@ -1466,8 +1466,9 @@ class GuideApiFixture(unittest.TestCase):
             req.add_header("X-Token", self.token)
         if data:
             req.add_header("Content-Type", "application/json")
+        timeout = 60 if path.startswith("/api/setup") else 10
         try:
-            with urllib.request.urlopen(req, timeout=10) as response:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
                 return response.status, response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8")

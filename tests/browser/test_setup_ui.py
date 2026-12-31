@@ -90,6 +90,17 @@ if [ "$1" = "auth" ]; then
         exit 0 ;;
     esac
     data=$(cat)
+    if [ -n "${VIBE_FAKE_AUTH_IMPORT_DELAY:-}" ] && [ -f "$VIBE_FAKE_AUTH_IMPORT_DELAY" ]; then
+      # GH-496: Einmalige Verzoegerung nur fuer den ersten echten Import.
+      # ``add_key``/``select_key`` schreiben vor dem Sync den ``pending``-
+      # Stand; der Import haelt den Schreibvorgang danach offen, waehrend
+      # die Anmeldeliste (GET/Poll) sofort antwortet. Der Marker wird
+      # verbraucht, damit die spaetere ``check_key``-Synchronisation und
+      # alle Polls schnell bleiben.
+      import_delay="$(cat "$VIBE_FAKE_AUTH_IMPORT_DELAY")"
+      rm -f "$VIBE_FAKE_AUTH_IMPORT_DELAY"
+      sleep "$import_delay"
+    fi
     if [ -n "${VIBE_FAKE_AUTH_IMPORT_FAIL:-}" ] && [ -f "$VIBE_FAKE_AUTH_IMPORT_FAIL" ]; then
       printf 'import failed\\n' >&2
       exit 1
@@ -347,6 +358,7 @@ class SetupUIBase(unittest.TestCase):
         cls.run_subscription_marker = cls.root / "opencode.run.subscription"
         cls.run_delay_marker = cls.root / "opencode.run.delay"
         cls.auth_delay_marker = cls.root / "opencode.auth.delay"
+        cls.auth_import_delay_marker = cls.root / "opencode.auth.import.delay"
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
         cls.models_extra_marker = cls.root / "opencode.models.extra"
@@ -389,6 +401,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_AUTH_EXTRA": str(cls.auth_extra_marker),
             "VIBE_FAKE_AUTH_IMPORT_FAIL": str(cls.import_fail_marker),
             "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
+            "VIBE_FAKE_AUTH_IMPORT_DELAY": str(cls.auth_import_delay_marker),
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
             "VIBE_FAKE_MODELS_EXTRA": str(cls.models_extra_marker),
@@ -471,6 +484,7 @@ class SetupUIBase(unittest.TestCase):
         self.import_fail_marker.unlink(missing_ok=True)
         self.store_file.unlink(missing_ok=True)
         self.auth_delay_marker.unlink(missing_ok=True)
+        self.auth_import_delay_marker.unlink(missing_ok=True)
         self.models_delay_marker.unlink(missing_ok=True)
         self.models_fail_marker.unlink(missing_ok=True)
         self.models_extra_marker.unlink(missing_ok=True)
@@ -2083,6 +2097,141 @@ class OpencodeStepUITest(SetupUIBase):
         )
         self.assert_no_page_errors()
 
+    def test_model_save_shows_new_model_and_server_state_wins_after_refresh(self):
+        """Vorbedingung: Zustand F ohne gewähltes Modell, DE.
+
+        Aktion: Ein Modell wählen; der ``select_model``-POST antwortet
+        schlank mit ``{ok: true, refresh: true}`` (``page.route``), das
+        nachfolgende GET ``/api/setup/opencode`` wird um 4 s verzögert
+        und liefert danach einen abweichenden Serverstand.
+        Erwartung: Sofort nach dem POST steht „Modell gespeichert.“, ein
+        sichtbarer Aktualisierungshinweis läuft („Modelle werden
+        geladen …“ bzw. ``[data-nv-setup-updating]``) und der Status
+        „Modell“ nennt bereits das neu gewählte Modell statt
+        „Kein Modell gewählt“; nach dem GET gilt der Serverstand.
+        Fehlerfall: Der Status zeigt bis zum GET das alte Modell.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        toggle = self.find("[data-nv-opencode-models-toggle]")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        selection = "[data-nv-opencode-select-model='%s']" % OC_FREE_MODEL
+        self.assertTrue(self.find(selection).is_visible(),
+                        "Das nutzbare Modell ist nicht wählbar")
+
+        def model_status_text():
+            item = self.page.locator(
+                "[data-nv-opencode-status-item='model']")
+            return (item.first.inner_text() or "") if item.count() else ""
+
+        self.assertIn("Kein Modell gewählt", model_status_text(),
+                      "Vorbedingung: kein Modell ist gewählt: "
+                      + repr(model_status_text()))
+
+        fresh = json.loads(json.dumps(self.opencode_state()))
+        fresh["model"]["selected"] = "opencode/extra-test"
+        posts = []
+        gets = []
+
+        def route_opencode(route):
+            request = route.request
+            if "/api/setup/opencode" not in request.url:
+                route.continue_()
+                return
+            if request.method == "POST":
+                try:
+                    payload = json.loads(request.post_data or "{}")
+                except ValueError:
+                    payload = {}
+                if payload.get("action") == "select_model":
+                    posts.append(payload)
+                    route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps({"ok": True, "refresh": True}))
+                    return
+                route.continue_()
+                return
+            if request.method == "GET":
+                gets.append(request.url)
+                if len(gets) == 1:
+                    time.sleep(4)
+                route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(fresh, ensure_ascii=False))
+                return
+            route.continue_()
+
+        self.page.route("**/api/setup/opencode", route_opencode)
+        self.page.evaluate("""() => {
+          window.__nvModelSamples = [];
+          const vis = n => !!n && n.getClientRects().length > 0;
+          const upd = () => document.querySelector(
+            '[data-nv-setup-updating]');
+          window.__nvModelTimer = setInterval(() => {
+            const panel = document.querySelector(
+              "[role='tabpanel'][data-nv-setup-panel]");
+            if (!panel) return;
+            const text = panel.innerText || '';
+            const item = panel.querySelector(
+              "[data-nv-opencode-status-item='model']");
+            const loading = panel.querySelector(
+              '[data-nv-opencode-models-loading]');
+            window.__nvModelSamples.push({
+              feedback: text.indexOf('Modell gespeichert.') !== -1,
+              updatingVisible: vis(upd()) || vis(loading),
+              updatingText: ((upd() && vis(upd())) ? (upd().innerText || '') : '')
+                + ((loading && vis(loading)) ? (loading.innerText || '') : ''),
+              modelStatus: item ? (item.innerText || '') : ''
+            });
+          }, 20);
+        }""")
+
+        def samples():
+            return self.page.evaluate("() => window.__nvModelSamples || []")
+
+        def updating_now():
+            return self.page.evaluate("""() => {
+              const vis = n => !!n && n.getClientRects().length > 0;
+              return vis(document.querySelector('[data-nv-setup-updating]'))
+                || vis(document.querySelector(
+                  '[data-nv-opencode-models-loading]'));
+            }""")
+
+        self.page.locator(selection).click()
+        self.wait_until(
+            lambda: any(
+                sample["feedback"] and sample["updatingVisible"]
+                and OC_FREE_MODEL in sample["modelStatus"]
+                for sample in samples()),
+            timeout=25,
+            message="Nach dem Speichern nennt der Modell-Status das neue "
+                    "Modell nicht, während aktualisiert wird; Proben: "
+                    + json.dumps(samples()[-5:] if samples() else [],
+                                 ensure_ascii=False))
+        self.assertEqual(
+            [{"action": "select_model", "model": OC_FREE_MODEL}], posts,
+            "Der schlanke select_model-POST fehlt: " + repr(posts))
+        self.assertTrue(gets, "Das GET nach dem Speichern fehlt")
+
+        self.wait_until(
+            lambda: "opencode/extra-test" in model_status_text()
+            and not updating_now(),
+            timeout=25,
+            message="Nach dem GET gilt der Serverstand nicht: "
+                    + repr(model_status_text()))
+        panel_text = self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text() or ""
+        self.assertIn("Modell gespeichert.", panel_text,
+                      "Die Erfolgsmeldung fehlt im Panel: " + repr(panel_text))
+        self.assert_no_page_errors()
+
     def test_model_choice_lists_deviating_agents_and_updates_all_on_one_click(self):
         """Vorbedingung: Zustand F, ein rollenloser globaler Agent
         ``lonely`` trägt ein altes Modell, DE.
@@ -3683,6 +3832,7 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         self.run_network_marker.unlink(missing_ok=True)
         self.run_delay_marker.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
+        self.auth_import_delay_marker.unlink(missing_ok=True)
 
     def panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
@@ -3694,6 +3844,18 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         ``reset_key_state`` und ``setUp`` entfernen ihn für alle anderen.
         """
         self.run_delay_marker.write_text(str(seconds), encoding="utf-8")
+
+    def set_auth_import_delay(self, seconds=4):
+        """Verzögert den ersten echten ``auth import`` der Attrappe.
+
+        ``add_key`` schreibt vor dem Sync den ``pending``-Stand; der
+        einmalige Import-Delay hält den Schreibvorgang danach offen,
+        während GET/Polls den ``pending``-Stand schon lesen können. Der
+        Marker wird von der Attrappe verbraucht, sodass die spätere
+        ``check_key``-Synchronisation nicht erneut wartet.
+        """
+        self.auth_import_delay_marker.write_text(
+            str(seconds), encoding="utf-8")
 
     @staticmethod
     def key_check_texts(language):
@@ -3713,6 +3875,7 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                 "reachable": "Erreichbar",
                 "ready": "OpenCode ist bereit.",
                 "rejected_alert": "abgelehnt",
+                "retry": "Erneut prüfen",
                 "not_checked": "nicht geprüft",
                 "timeout_alert": "zeitüberschreitung",
             }
@@ -3730,6 +3893,7 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             "reachable": "Reachable",
             "ready": "OpenCode is ready.",
             "rejected_alert": "rejected",
+            "retry": "Check again",
             "not_checked": "not checked",
             "timeout_alert": "timeout",
         }
@@ -3900,6 +4064,110 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             message="Nach dem Speichern wurde kein automatischer "
                     "check_key-POST mit consent: true gesendet")
         return posts
+
+    def save_key_with_delayed_add_key(self, language, secret,
+                                      rejected=False):
+        """Speichert einen Schlüssel, dessen ``add_key`` verzögert läuft.
+
+        Die Attrappe wartet im ersten ``auth import`` (also im Sync nach
+        dem serverseitigen ``pending``-Schreiben). Gewartet wird, bis der
+        Server den ``pending``-Stand meldet; danach stößt ein
+        ``visibilitychange`` einen Poll an, der den Stand rendert, während
+        ``add_key`` noch läuft. Zurückkommen die mitgeschnittenen POSTs.
+        """
+        self.reset_key_state()
+        if rejected:
+            self.run_rejected_marker.write_text("rejected", encoding="utf-8")
+        self.set_auth_import_delay(4)
+        self.post_language(language)
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        posts = self.capture_opencode_posts()
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Der Schlüsselbereich (Zustand D) erschien nicht")
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        self.wait_until(
+            lambda: self.check_record().get("result") == "pending",
+            timeout=15,
+            message="add_key schrieb keinen pending-Prüfdatensatz, "
+                    "während der Sync verzögert läuft")
+        self.assertEqual(
+            "visible",
+            self.page.evaluate("() => document.visibilityState"),
+            "Der Poll-Trigger visibilitychange braucht einen sichtbaren Tab")
+        # Derselbe Ladevorgang wie beim Rückkehr-Poll: frischer Zustand,
+        # Rendern bei Änderung, Auto-Check nur aus dem pending-Stand.
+        self.page.evaluate(
+            "() => document.dispatchEvent(new Event('visibilitychange'))")
+        return posts
+
+    def assert_quiet_while_add_key_runs(self, language, posts):
+        """Prüft den Zwischenzustand, bis der erste ``check_key`` startet.
+
+        Solange ``add_key`` noch läuft und der Poll den ``pending``-Stand
+        gerendert hat, muss der ruhige Prüfzustand sichtbar bleiben: keine
+        Warnung (role=alert), kein D-Banner und keine Gegenmeldung
+        „kein Anbieter verbunden“ — und noch kein ``check_key``-POST, weil
+        Speichern und Prüfung serialisiert laufen. Der erste
+        ``check_key``-POST beendet die Beobachtung; danach muss genau
+        dieser eine Lauf mit ``consent: true`` stehen.
+        """
+        texts = self.key_check_texts(language)
+        pending = self.panel().locator(
+            "[data-nv-opencode-key-check='pending']")
+        seen_pending = False
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            checks = self.posts_with(posts, "check_key")
+            if checks:
+                break
+            if pending.count() > 0 and pending.first.is_visible():
+                if not seen_pending:
+                    seen_pending = True
+                    pending_text = pending.first.inner_text() or ""
+                    for phrase in texts["running"]:
+                        self.assertIn(
+                            phrase, pending_text,
+                            "Der ruhige Zustand während add_key nennt %r "
+                            "nicht (%s): %r"
+                            % (phrase, language, pending_text))
+                panel_text = self.panel().inner_text() or ""
+                self.assertEqual(
+                    [], self.visible_alert_texts(),
+                    "Während add_key steht eine Fehlermeldung im Panel "
+                    "(%s): %r" % (language, panel_text))
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-banner='D']").count(),
+                    "Während add_key steht das D-Banner im Panel (%s): %r"
+                    % (language, panel_text))
+                for phrase in texts["forbidden"]:
+                    self.assertNotIn(
+                        phrase, panel_text,
+                        "Während add_key steht die Gegenmeldung %r (%s) "
+                        "weiter im Panel: %r" % (phrase, language, panel_text))
+            elif seen_pending:
+                self.fail(
+                    "Der ruhige Prüfzustand verschwand, während add_key "
+                    "noch lief (%s); Panel: %r"
+                    % (language, self.panel().inner_text() or ""))
+            self.page.wait_for_timeout(150)
+        self.assertTrue(
+            seen_pending,
+            "Während add_key wurde nie der ruhige Prüfzustand gerendert; "
+            "Panel: %r" % (self.panel().inner_text() or ""))
+        checks = self.posts_with(posts, "check_key")
+        self.assertEqual(
+            1, len(checks),
+            "Nach add_key startete nicht genau ein check_key (%s): %r"
+            % (language, posts))
+        self.assertIs(
+            True, checks[0].get("consent"),
+            "check_key ohne consent: true: " + repr(checks[0]))
 
     def assert_secret_nowhere(self, secret):
         self.assertNotIn(secret, self.panel().inner_text() or "")
@@ -4360,6 +4628,164 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
             + repr(self.run_log_lines()))
         self.assert_secret_nowhere(secret)
         self.assert_no_page_errors()
+
+    def test_delayed_add_key_with_pending_poll_stays_quiet_then_connected(self):
+        """Vorbedingung: Zustand D; ``add_key`` wartet im Sync nach dem
+        serverseitigen ``pending``-Schreiben.
+
+        Aktion: Schlüssel speichern und während des laufenden ``add_key``
+        einen Poll mit dem ``pending``-Stand rendern lassen. Erwartung:
+        der ruhige Prüfzustand bleibt sichtbar — keine rote Fehlermeldung,
+        kein D-Banner und kein „Noch kein Modellanbieter verbunden“ /
+        „No model provider is connected yet“ — und kein ``check_key``
+        läuft parallel zum Speichern. Nach dem Abschluss von ``add_key``
+        startet genau ein ``check_key`` mit ``consent: true``; der
+        gültige Schlüssel endet in Verbunden/Erreichbar/Bereit
+        (Connected/Reachable/Ready) in beiden Sprachen.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                secret = "sk-" + "KeyCheck" + language + "SlowAdd1234"
+                posts = self.save_key_with_delayed_add_key(language, secret)
+                self.assert_quiet_while_add_key_runs(language, posts)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F"
+                    and self.check_record().get("result") == "ok",
+                    timeout=30,
+                    message="Nach dem verzögerten add_key wurde F/ok "
+                            "nicht erreicht")
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: all(
+                        phrase in (self.panel().inner_text() or "")
+                        for phrase in (texts["connected"],
+                                       texts["reachable"],
+                                       texts["ready"])),
+                    timeout=20,
+                    message="Verbunden/Erreichbar/Bereit fehlt nach der "
+                            "Prüfung in " + language)
+                self.assert_connected_ready_texts(language)
+                self.assert_no_pending_busy_or_loading(
+                    "nach der Prüfung mit verzögertem add_key")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "add_key")),
+                    "add_key lief nicht genau einmal: " + repr(posts))
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "check_key")),
+                    "check_key lief nicht genau einmal: " + repr(posts))
+                self.assert_check_posted_after_save(posts)
+                self.assertEqual(
+                    1, len(self.run_log_lines()),
+                    "Die Prüfung rief run nicht genau einmal auf: "
+                    + repr(self.run_log_lines()))
+                self.wait_until(
+                    lambda: self.guide_provider_state() == "done",
+                    timeout=20,
+                    message="Die Karte provider ist nach der Prüfung "
+                            "nicht erledigt")
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
+    def test_delayed_add_key_with_pending_poll_then_rejected_with_retry(self):
+        """Vorbedingung: wie oben, aber die Attrappe lehnt ``run`` ab.
+
+        Aktion: Schlüssel mit verzögertem ``add_key`` und zwischen-
+        zeitlichem ``pending``-Poll speichern. Erwartung: derselbe ruhige
+        Zwischenzustand ohne Fehlermeldung, D-Banner oder Gegenmeldung
+        und ohne paralleles ``check_key``; danach genau ein ``check_key``
+        mit ``consent: true`` und ein echter Prüffehler (Ablehnung,
+        role=alert) mit Retry-Knopf („Erneut prüfen“ / „Check again“).
+        Erneut prüfen nach Wegfall der Ablehnungs-Attrappe führt ohne
+        Neuladen zu F mit Verbunden/Erreichbar/Bereit.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                secret = "sk-" + "KeyCheck" + language + "SlowAddRej1234"
+                posts = self.save_key_with_delayed_add_key(
+                    language, secret, rejected=True)
+                self.assert_quiet_while_add_key_runs(language, posts)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "D"
+                    and self.check_record().get("result") == "rejected",
+                    timeout=30,
+                    message="Nach dem verzögerten add_key wurde "
+                            "D/rejected nicht erreicht")
+                texts = self.key_check_texts(language)
+                self.wait_until(
+                    lambda: any(
+                        texts["rejected_alert"] in alert.lower()
+                        for alert in self.visible_alert_texts()),
+                    timeout=20,
+                    message="Die Ablehnung zeigt keine sichtbare Warnung "
+                            "in " + language + ": "
+                            + repr(self.visible_alert_texts()))
+                self.assert_no_pending_busy_or_loading(
+                    "nach der Ablehnung mit verzögertem add_key")
+                panel_text = self.panel().inner_text() or ""
+                self.assertNotIn(
+                    texts["ready"], panel_text,
+                    "Abgelehnter Schlüssel gilt als bereit")
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-setup-badge='connected']").count(),
+                    "Abgelehnter Schlüssel trägt die Connected-Badge")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "check_key")),
+                    "Die abgelehnte Prüfung lief nicht genau einmal: "
+                    + repr(posts))
+                self.assertEqual(
+                    1, len(self.run_log_lines()),
+                    "Die Ablehnung rief run nicht genau einmal auf: "
+                    + repr(self.run_log_lines()))
+
+                retry = self.panel().locator(
+                    "[data-nv-opencode-key-check-retry]")
+                self.wait_until(
+                    lambda: retry.count() > 0 and retry.first.is_visible(),
+                    timeout=15,
+                    message="Die Ablehnung bietet keinen Retry-Knopf "
+                            "[data-nv-opencode-key-check-retry]")
+                self.assertIn(
+                    texts["retry"], retry.first.inner_text() or "",
+                    "Der Retry-Knopf heißt nicht %r (%s): %r"
+                    % (texts["retry"], language,
+                       retry.first.inner_text() or ""))
+
+                self.run_rejected_marker.unlink(missing_ok=True)
+                retry.first.click()
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F"
+                    and self.check_record().get("result") == "ok",
+                    timeout=30,
+                    message="Nach dem Retry wurde F/ok nicht erreicht")
+                self.wait_until(
+                    lambda: all(
+                        phrase in (self.panel().inner_text() or "")
+                        for phrase in (texts["connected"],
+                                       texts["reachable"],
+                                       texts["ready"])),
+                    timeout=20,
+                    message="Verbunden/Erreichbar/Bereit fehlt nach dem "
+                            "Retry in " + language)
+                self.assert_connected_ready_texts(language)
+                self.assert_no_pending_busy_or_loading("nach dem Retry")
+                self.assertEqual(
+                    1, len(self.posts_with(posts, "add_key")),
+                    "add_key lief nicht genau einmal: " + repr(posts))
+                self.assertEqual(
+                    2, len(self.posts_with(posts, "check_key")),
+                    "Ablehnung plus Retry müssen je einen check_key "
+                    "senden: " + repr(posts))
+                self.assert_check_posted_after_save(posts)
+                self.assertEqual(
+                    2, len(self.run_log_lines()),
+                    "Ablehnung und Retry müssen je einmal run rufen: "
+                    + repr(self.run_log_lines()))
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
 
 
 class ProviderModelCheckUITest(SetupUIBase):
@@ -5599,6 +6025,213 @@ class FinishMissingListUITest(SetupUIBase):
         self.assertEqual(
             "done", tab.get_attribute("data-state"),
             "Die Navigation zeigt OpenCode mit Zugang nicht als erledigt")
+        self.assert_no_page_errors()
+
+
+class SetupProgressUITest(SetupUIBase):
+    """Fortschrittszeile vor dem ersten State und während eines Syncs.
+
+    Die Antworten auf ``POST /api/setup`` (``action: "sync"``) werden
+    über ``page.route`` um wenige Sekunden verzögert; ein Sampler im
+    Browser hält die Fortschrittszeile alle 20 ms fest, damit auch kurze
+    Zwischenzustände (Ladezustand, „0 von 6“, Aktualisierungshinweis)
+    nach dem Abschluss geprüft werden können.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    @staticmethod
+    def _sync_payload(done):
+        steps = []
+        for index, step_id in enumerate(STEP_IDS):
+            finished = index < done
+            steps.append({
+                "id": step_id,
+                "state": "done" if finished else "open",
+                "code": "synthetic_%s" % step_id if finished else "",
+                "params": {}, "message": "", "hint": "", "updated": None,
+            })
+        return {"ok": True, "done": done, "total": len(STEP_IDS),
+                "steps": steps}
+
+    def _install_delayed_sync(self, payloads, delay=3.5):
+        """Verzögert jeden ``sync``-POST; liefert der Reihe nach ``payloads``."""
+        calls = []
+
+        def handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if (request.method == "POST" and url.endswith("/api/setup")):
+                try:
+                    body = json.loads(request.post_data or "{}")
+                except ValueError:
+                    body = {}
+                calls.append(body)
+                if body.get("action") == "sync":
+                    sync_index = len(
+                        [call for call in calls
+                         if call.get("action") == "sync"]) - 1
+                    payload = payloads[min(sync_index, len(payloads) - 1)]
+                    time.sleep(delay)
+                    route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps(payload, ensure_ascii=False))
+                    return
+            route.continue_()
+
+        self.page.route("**/api/setup*", handler)
+        return calls
+
+    def _install_progress_sampler(self, extra_js=""):
+        self.page.add_init_script("""(() => {
+          window.__nvProgressSamples = [];
+          const start = performance.now();
+          const vis = n => !!n && n.getClientRects().length > 0;
+          window.__nvProgressTimer = setInterval(() => {
+            const p = document.querySelector('[data-nv-setup-progress]');
+            const u = document.querySelector('[data-nv-setup-updating]');
+            const tab = document.querySelector(
+              "[role='tab'][data-nv-step='opencode']");
+            window.__nvProgressSamples.push({
+              t: Math.round(performance.now() - start),
+              progress: p ? (p.innerText || p.textContent || '') : null,
+              updatingVisible: vis(u),
+              updatingText: u ? (u.innerText || u.textContent || '') : null,
+              opencodeTabState: tab ? tab.getAttribute('data-state') : null
+            });
+          }, 20);
+        })()""" + extra_js)
+
+    def _progress_samples(self):
+        return self.page.evaluate("() => window.__nvProgressSamples || []")
+
+    def _direct_load(self, step):
+        self.page.goto("about:blank")
+        self.page.goto(self.base + "/#/setup/" + step)
+
+    def _assert_loading_before_first_state(self, samples, loading_texts,
+                                           wrong_texts):
+        bad = [sample for sample in samples
+               if sample.get("progress")
+               and any(text in sample["progress"] for text in wrong_texts)]
+        self.assertEqual(
+            [], bad,
+            "Vor dem ersten State stand ein falscher Fortschritt "
+            "(%r) in der Zeile: %s" % (wrong_texts, bad[:3]))
+        loading = [sample for sample in samples
+                   if sample.get("progress")
+                   and any(text in sample["progress"]
+                           for text in loading_texts)]
+        self.assertTrue(
+            loading,
+            "Vor dem ersten State fehlte der Ladezustand (%r); "
+            "letzte Proben: %s" % (loading_texts, samples[-5:]))
+
+    def _run_direct_subpage_load(self, language, step, done):
+        self.post_language(language)
+        self.boot()
+        payload = self._sync_payload(done)
+        self._install_delayed_sync([payload], delay=3.5)
+        self._install_progress_sampler()
+        self._direct_load(step)
+        if language == "de":
+            expected = "%d von 6 Schritten erledigt" % done
+            loading_texts = ("Lade Einrichtung",)
+            wrong_texts = ("0 von 6",)
+        else:
+            expected = "%d of 6 steps done" % done
+            loading_texts = ("Loading setup",)
+            wrong_texts = ("0 of 6",)
+        progress = self.page.locator("[data-nv-setup-progress]")
+        self.wait_until(
+            lambda: expected in (progress.inner_text() or ""),
+            timeout=25,
+            message="Die Fortschrittszeile zeigt nach dem Sync nicht %r: %r"
+                    % (expected, progress.inner_text() or ""))
+        self._assert_loading_before_first_state(
+            self._progress_samples(), loading_texts, wrong_texts)
+        self.assert_no_page_errors()
+
+    def test_direct_security_page_shows_loading_until_first_state(self):
+        """Vorbedingung: DE, verzögerter erster Sync (3,5 s).
+
+        Aktion: ``#/setup/security`` direkt laden.
+        Erwartung: Vor dem ersten State mit ``steps`` zeigt die
+        Fortschrittszeile den Ladezustand („Lade Einrichtung …“),
+        nie „0 von 6“; danach den Serverstand (2 von 6).
+        """
+        self._run_direct_subpage_load("de", "security", 2)
+
+    def test_direct_finish_page_shows_loading_until_first_state(self):
+        """Vorbedingung: EN, verzögerter erster Sync (3,5 s).
+
+        Aktion: ``#/setup/finish`` direkt laden.
+        Erwartung: Vor dem ersten State mit ``steps`` zeigt die
+        Fortschrittszeile „Loading setup …“, nie „0 of 6“; ein bereits
+        als erledigt angezeigter OpenCode-Tab widerspricht dem nicht,
+        solange die Zeile lädt; danach den Serverstand (3 von 6).
+        """
+        self._run_direct_subpage_load("en", "finish", 3)
+
+    def test_running_sync_shows_updating_hint_and_followup_is_not_dropped(self):
+        """Vorbedingung: DE, jeder Sync um 3,5 s verzögert; während des
+        ersten Syncs wird die Ansicht zweimal „sichtbar“ gemeldet
+        (Timer im Init-Skript).
+
+        Aktion: ``#/setup/security`` direkt laden.
+        Erwartung: Während des ersten Syncs kein „0 von 6“, sondern der
+        Ladezustand; während des (genau einen) Folge-Syncs bleibt der
+        Fortschritt stehen (1 von 6) und ein sichtbarer Hinweis
+        ``[data-nv-setup-updating]`` („wird aktualisiert …“) läuft;
+        danach ist er ausgeblendet, der frische State (4 von 6) ist
+        gerendert und es liefen genau zwei Sync-POSTs.
+        Fehlerfall: Der Folge-Sync wird verworfen oder der Fortschritt
+        fällt auf 0 zurück.
+        """
+        self.post_language("de")
+        self.boot()
+        calls = self._install_delayed_sync(
+            [self._sync_payload(1), self._sync_payload(4)], delay=3.5)
+        self._install_progress_sampler(
+            extra_js=""";(() => {
+              const fire = () => document.dispatchEvent(
+                new Event('visibilitychange'));
+              setTimeout(fire, 1200);
+              setTimeout(fire, 2200);
+            })()""")
+        self._direct_load("security")
+        progress = self.page.locator("[data-nv-setup-progress]")
+        self.wait_until(
+            lambda: "4 von 6 Schritten erledigt" in (progress.inner_text() or ""),
+            timeout=30,
+            message="Der frische State des Folge-Syncs wurde nicht "
+                    "gerendert")
+        samples = self._progress_samples()
+        self._assert_loading_before_first_state(
+            samples, ("Lade Einrichtung",), ("0 von 6",))
+        kept = [sample for sample in samples
+                if sample.get("progress")
+                and "1 von 6" in sample["progress"]
+                and sample.get("updatingVisible")
+                and "aktualisiert" in (sample.get("updatingText") or "")]
+        self.assertTrue(
+            kept,
+            "Während des Folge-Syncs fehlte der Aktualisierungshinweis "
+            "bei stehen gebliebenem Fortschritt (1 von 6); Proben: %s"
+            % ([s for s in samples if s.get('progress')][-8:],))
+        self.assertTrue(
+            samples and not samples[-1].get("updatingVisible"),
+            "Der Aktualisierungshinweis blieb nach dem Sync sichtbar")
+        syncs = [call for call in calls if call.get("action") == "sync"]
+        self.assertEqual(
+            2, len(syncs),
+            "Es liefen nicht genau zwei Syncs (erster + ein Folge-Sync): "
+            + repr(syncs))
         self.assert_no_page_errors()
 
 

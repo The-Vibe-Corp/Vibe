@@ -708,5 +708,7 @@ export const en2 = {
 "Benutzerlokal installieren (ohne Administratorrechte)": "Install user-local (without administrator rights)",
 "Systempakete (Administratorrechte)": "System packages (administrator rights)",
 "Benutzerlokale Werkzeuge (ohne Administratorrechte)": "User-local tools (without administrator rights)",
-"Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.": "Install the missing tool with the command for your environment."
+"Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.": "Install the missing tool with the command for your environment.",
+"Ticket wieder öffnen": "Reopen ticket",
+"Ticket wieder geöffnet": "Ticket reopened"
 };
