@@ -1,6 +1,6 @@
 # Independent review — GH-419 (round 1)
 
-**Scope:** working-tree change set of the GH-419 package against start commit `e47f088` (worktree `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-419-yt2fh6bw`), including the new `docs/features/GH-419.md`.
+**Scope:** working-tree change set of the GH-419 package against start commit `e47f088` (worktree `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-419-yt2fh6bw`), including the new `docs/features/GH-419.md`.
 **Session limit:** this session has no shell/git tool (only file read/search), so I could not produce a real `git diff`, run tests or recompute manifest hashes. I compared the changed files against the untouched baseline copy (`…-baseline`) by reading both versions; all test/check results below are supplied evidence, not my own runs.
 
 ## Findings

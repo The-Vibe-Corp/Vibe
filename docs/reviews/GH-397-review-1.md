@@ -56,7 +56,7 @@ None.
 
 - **Change set:** HEAD `28e6d81e9cafa95945115c8827838c0915ed7ccc`, all package
   changes uncommitted in
-  `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-397-tdcsrmix`, compared
+  `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-397-tdcsrmix`, compared
   against the adjacent committed scratch baseline
   `vibe-GH-397-tdcsrmix-baseline`. Manifest GH-397 lists 40 changed/new files
   (5 program files, 30 test files, 5 docs incl. new `docs/features/GH-397.md`

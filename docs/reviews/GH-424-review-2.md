@@ -1,6 +1,6 @@
 ## Review Report — GH-424 (Round 2)
 
-**Scope and start state.** Re-reviewed the current working tree in `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-424-1p1a6t7_` against the package baseline `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-424-1p1a6t7_-baseline` (start commit `28e6d81`), focusing on the two round-1 blockers and the minor findings from `docs/reviews/GH-424-review-1.md`, then re-checking the full change set for regressions. No code, tests, or documentation were modified by this review. The reviewed change set is `src/vibe/vibe_setup_opencode.py`, `src/vibe/vibe_cli.py`, `src/vibe/vibe_cli_run.py`, `src/vibe/vibe_runner.py`, `bin/web/nova-setup.js`, `docs/features/GH-424.md`, `docs/import-manifest.json`, and six test modules.
+**Scope and start state.** Re-reviewed the current working tree in `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-424-1p1a6t7_` against the package baseline `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-424-1p1a6t7_-baseline` (start commit `28e6d81`), focusing on the two round-1 blockers and the minor findings from `docs/reviews/GH-424-review-1.md`, then re-checking the full change set for regressions. No code, tests, or documentation were modified by this review. The reviewed change set is `src/vibe/vibe_setup_opencode.py`, `src/vibe/vibe_cli.py`, `src/vibe/vibe_cli_run.py`, `src/vibe/vibe_runner.py`, `bin/web/nova-setup.js`, `docs/features/GH-424.md`, `docs/import-manifest.json`, and six test modules.
 
 ### Check table
 

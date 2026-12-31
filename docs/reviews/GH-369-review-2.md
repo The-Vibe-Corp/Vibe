@@ -2,7 +2,7 @@
 
 ## Scope and method
 
-- Reviewed the final, uncommitted worktree state of `/home/vibe/vibe-workspace/_logs/worktrees/vibe-B6-1m69_d10` by reading the changed files in full (backend, frontend, tests, docs, manifest). `TICKET-GH-369.json` was left out of scope as runtime state, and nothing under `/home/vibe/projects/vibe` was read.
+- Reviewed the final, uncommitted worktree state of `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-B6-1m69_d10` by reading the changed files in full (backend, frontend, tests, docs, manifest). `TICKET-GH-369.json` was left out of scope as runtime state, and nothing under `/home/nutzer/projects/vibe` was read.
 - **Limitation of this session:** no shell/execution tool is available to me here, so I could not run `bash scripts/verify.sh quick`, focused test modules, pylint or `check-import-manifest.py`, and I could not obtain a `git diff` against `ed244ec` (the worktree `.git` points into the protected integration checkout, and no git operations were allowed). Everything below is a static review of the final file state; test counts were cross-checked against the test sources, not by execution.
 
 ## Ticket acceptance

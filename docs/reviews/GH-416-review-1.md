@@ -1,9 +1,9 @@
 # Independent review — GH-416
 
 **Ticket:** GH-416 (bug, medium) — confusing "unknown project type" message for `generic` in the project settings
-**Package worktree:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-416-uml5p2x1` (branch `feature/m0p/gh-416`)
+**Package worktree:** `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-416-uml5p2x1` (branch `feature/m0p/gh-416`)
 **Start state:** `28e6d81`
-**Comparison basis:** the worktree files versus the same files in the ephemeral start-state copy `...-baseline`, plus grep across the worktree. The integration checkout `/home/vibe/projects/vibe` was not inspected.
+**Comparison basis:** the worktree files versus the same files in the ephemeral start-state copy `...-baseline`, plus grep across the worktree. The integration checkout `/home/nutzer/projects/vibe` was not inspected.
 
 ## Scope and method
 

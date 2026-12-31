@@ -3,7 +3,7 @@
 ## Outcome and revision
 
 Reviewed the GH-370 working-tree changes in the assigned worktree
-(/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-370-5fo0l7h6, branch
+(/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-370-5fo0l7h6, branch
 feature/m0p/gh-370, base commit 469b114). Analysis only; no code, test,
 config, lockfile or Git state was modified. Only the review record was
 written. Revision: working tree of 469b114 plus the unstaged package

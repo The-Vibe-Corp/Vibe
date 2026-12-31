@@ -1,7 +1,7 @@
 # Review GH-374 — round 2
 
 **Work package:** GH-374 "Auth-Fehler im Lauf: klare Meldung, keine Retries, konsistenter Status"
-**Worktree:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-374-0pn9wwmg` (branch `feature/m0p/gh-374`, base `469b114`)
+**Worktree:** `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-374-0pn9wwmg` (branch `feature/m0p/gh-374`, base `469b114`)
 **Reviewer:** read-only; no file was changed and no test was executed by me (see verification limits).
 
 **Summary.** Round 1 raised one Medium (F1), two Minor (F2, F3), two Nits (F4, F5), and an evidence note (F6). I verified each claimed resolution directly against the final code, re-derived the F1 model chain end-to-end, checked that no existing expectation was weakened, and reviewed the two `I001` fixes, the docs, and the manifest entry. All round-1 findings are resolved; no new defect was found.
