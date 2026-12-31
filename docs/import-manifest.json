@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-511",
+   "dateien": [
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_cli.py",
+    "tests/unit/test_lifecycle.py",
+    "docs/features/GH-511.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-511-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-511 (instabiler test_lifecycle im parallelen full-Lauf, \"Sitzung vibe-server nach dem Beenden nicht pruefbar\"): Nach erfolgreichem kill-session baut der letzte tmux-Server asynchron ab; ein sofortiges has-session kann mit \"server exited unexpectedly\" enden und gilt als None (nicht pruefbar). vibe_tmux ergaenzt tmux_wait_session_state, das nur ein None bis zu einem begrenzten Zeitraum (3 s, 50 ms Intervall) wiederholt abfragt und True/False sofort zurueckgibt; ein bleibendes None bleibt ehrlich nicht pruefbar. vibe_cli nutzt den Helfer in _stop_instances auf dem Register- und dem Legacy-Pfad nach _kill_managed_session; Abbruchmeldungen, Registerbereinigung und Baseline bleiben unveraendert, tmux_results_state klassifiziert weiterhin nur bestaetigte Abwesenheit als False. Tests decken voruebergehendes \"server exited unexpectedly\" (Register- und Legacy-Pfad) sowie dauerhaft nicht pruefbaren Zustand mit erhaltenem Registereintrag ab. Manifestgroessen und SHA-256 fuer vibe_cli.py und vibe_tmux.py erneuert."
+  },
+  {
    "arbeitspaket": "GH-510",
    "dateien": [
     "tests/unit/test_setup_systemcheck.py",
@@ -5018,9 +5032,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 139813,
+   "bytes": 139852,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "13a9b520e52feb7977aff068915bd8f8d2cda63ff25475d6da41419c6e0d9604"
+   "sha256": "9c7d0811a16b08640a4c462f95df6e06beda90721def59bd2991fc67c15ddcb5"
   },
   {
    "bytes": 9915,
@@ -5223,9 +5237,9 @@
    "sha256": "db97210be12c7d0bc6d50827c4a66d67c533e1c812a8a4c7fa6765d7e1b13f3d"
   },
   {
-   "bytes": 23671,
+   "bytes": 24767,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "4530fcf1150da62c8e205fbb585255ff73088b9fab52bec5319609b725a8c2a6"
+   "sha256": "6219b25f8678a3c9b9bf178e8964456f88f3cca550711801cb2ee8652c4430b5"
   },
   {
    "bytes": 13285,
