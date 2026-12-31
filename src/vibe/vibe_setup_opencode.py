@@ -330,9 +330,7 @@ def _create_default_agent(agent, model):
     # schreiben und die Shell nutzen. Der Reviewer bleibt rein lesend.
     mode = "primary" if agent == "coder" else "subagent"
     perm = "voll" if agent in ("coder", "tester") else "lesen"
-    text = vibe_agents.agent_template(
-        description, mode=mode, model=model, perm=perm, prompt=prompt
-    )
+    text = vibe_agents.agent_template(description, mode=mode, model=model, perm=perm, prompt=prompt)
     vibe_agents.agent_write("global", agent, text, create=True)
 
 
@@ -453,9 +451,7 @@ def ensure_standard_setup(paths, model=""):
         )
         changed = False
         if team is None:
-            team = vibe_teams.normalize_team(
-                {"name": vibe_teams.DEFAULT_TEAM, "agents": []}
-            )
+            team = vibe_teams.normalize_team({"name": vibe_teams.DEFAULT_TEAM, "agents": []})
             teams.insert(0, team)
             changed = True
         present = {entry.get("name") for entry in team.get("agents") or []}
@@ -601,9 +597,7 @@ def _resolve_deps(paths, overrides=None):
     deps.setdefault("npm_prefix", lambda: vibe_harness.user_npm_prefix())
 
     def _install_default(name):
-        return vibe_harness.install(
-            name, npm_prefix=_call(deps["npm_prefix"])
-        )
+        return vibe_harness.install(name, npm_prefix=_call(deps["npm_prefix"]))
 
     deps.setdefault("install", _install_default)
     deps.setdefault("install_local", vibe_harness.install_local)
@@ -781,9 +775,7 @@ def _read_model_checks(paths):
 
 def _write_provider_check(paths, record):
     """Schreibt den Anbieter-Prüfdatensatz."""
-    _write_check_map(
-        paths, PROVIDER_CHECK_FILE, "providers", record.get("provider"), record
-    )
+    _write_check_map(paths, PROVIDER_CHECK_FILE, "providers", record.get("provider"), record)
 
 
 def _write_model_check(paths, record):
@@ -1023,10 +1015,9 @@ def _matching_key_check(selected, key_check):
     """Passender Prüfdatensatz zum gewählten Tresoreintrag oder ``None``."""
     if not isinstance(selected, dict) or not isinstance(key_check, dict):
         return None
-    if (
-        _text(key_check.get("name")) != _text(selected.get("name"))
-        or _text(key_check.get("provider")) != _text(selected.get("provider"))
-    ):
+    if _text(key_check.get("name")) != _text(selected.get("name")) or _text(
+        key_check.get("provider")
+    ) != _text(selected.get("provider")):
         return None
     return dict(key_check)
 
@@ -1082,16 +1073,14 @@ def _keyless_free_models(models_state, blocked_provider=""):
 
 def _blocked_keyless_provider(vault, matching_check):
     """Vom GH-373-Gate gesperrter Anbieter für keylose Modelle."""
-    if (
-        isinstance(matching_check, dict)
-        and matching_check.get("result") != "ok"
-    ):
+    if isinstance(matching_check, dict) and matching_check.get("result") != "ok":
         return _vault_provider(vault)
     return ""
 
 
-def _access_view(auth, vault, models_state, catalog, key_check=None,
-                 provider_checks=None, allow_keyless=True):
+def _access_view(
+    auth, vault, models_state, catalog, key_check=None, provider_checks=None, allow_keyless=True
+):
     """Anbieter, Katalog und Zugangsquelle ohne Geheimnisse."""
     provider_checks = provider_checks if isinstance(provider_checks, dict) else {}
     auth_providers = _auth_providers(auth)
@@ -1134,10 +1123,9 @@ def _access_view(auth, vault, models_state, catalog, key_check=None,
     # GH-490: Keylose Free-Modelle des Harness verbinden den Zugang ohne
     # Anmeldung/Tresor; das GH-373-Gate sperrt sie für den betroffenen Anbieter.
     keyless_models = (
-        _keyless_free_models(
-            models_state, _blocked_keyless_provider(vault, matching_check)
-        )
-        if allow_keyless else []
+        _keyless_free_models(models_state, _blocked_keyless_provider(vault, matching_check))
+        if allow_keyless
+        else []
     )
     if source == "none" and keyless_models:
         source = "keyless"
@@ -1197,8 +1185,7 @@ def _access_view(auth, vault, models_state, catalog, key_check=None,
         # Ein keyloses Free-Modell macht den Zugang erreichbar, wenn kein
         # verbundener Anbieter mit eigenem Prüfurteil existiert; ein
         # fehlgeschlagener Anbieter-Check bleibt so sichtbar nicht erreichbar.
-        "reachable": provider_row_reachable
-        or (bool(keyless_models) and not connected),
+        "reachable": provider_row_reachable or (bool(keyless_models) and not connected),
         "keyless": bool(keyless_models),
         "keyless_models": keyless_models,
         "providers": rows,
@@ -1211,8 +1198,7 @@ def _access_view(auth, vault, models_state, catalog, key_check=None,
     }
 
 
-def _models_view(models_state, connected, provider_checks=None, model_checks=None,
-                 keyless=None):
+def _models_view(models_state, connected, provider_checks=None, model_checks=None, keyless=None):
     """Modellzeilen mit Verfügbarkeit, Nutzbarkeit, Preis und Datenbedingungen."""
     provider_checks = provider_checks if isinstance(provider_checks, dict) else {}
     model_checks = model_checks if isinstance(model_checks, dict) else {}
@@ -1236,15 +1222,9 @@ def _models_view(models_state, connected, provider_checks=None, model_checks=Non
         data_terms = vibe_models.model_value(detail, "fakten", "daten") if detail else "unbekannt"
         id_status = _text(detail.get("id_status")) or _text(detail.get("status"))
         provider_connected = provider in connected
-        keyless_flag = (
-            model_id in keyless_set and id_status != "entfernt"
-        )
+        keyless_flag = model_id in keyless_set and id_status != "entfernt"
         available = model_id in live_set or not live
-        usable = (
-            (provider_connected or keyless_flag)
-            and id_status != "entfernt"
-            and available
-        )
+        usable = (provider_connected or keyless_flag) and id_status != "entfernt" and available
         reason = ""
         if id_status == "entfernt":
             reason = "model_removed"
@@ -1270,9 +1250,7 @@ def _models_view(models_state, connected, provider_checks=None, model_checks=Non
                 "reason": reason,
                 "provider_check": provider_check,
                 "check": check,
-                "provider_reachable": bool(
-                    provider_check and provider_check.get("result") == "ok"
-                ),
+                "provider_reachable": bool(provider_check and provider_check.get("result") == "ok"),
                 "verified": bool(check and check.get("result") == "ok"),
             }
         )
@@ -1446,17 +1424,23 @@ def state(paths=None, deps=None):
     # GH-490: Keylose Modelle zählen nur, wenn die CLI nutzbar ist; ein
     # Cache-Treffer in Zustand A/B/X öffnet keinen Zugang ohne Installation.
     cli_usable = (
-        not harness["error"]
-        and probe["status"] in ("ready", "assumed")
-        and bool(probe["version"])
+        not harness["error"] and probe["status"] in ("ready", "assumed") and bool(probe["version"])
     )
     access = _access_view(
-        auth, vault, models_state, catalog, key_check, provider_checks,
+        auth,
+        vault,
+        models_state,
+        catalog,
+        key_check,
+        provider_checks,
         allow_keyless=cli_usable,
     )
     connected = {row["id"] for row in access["providers"] if row.get("connected")}
     models = _models_view(
-        models_state, connected, provider_checks, model_checks,
+        models_state,
+        connected,
+        provider_checks,
+        model_checks,
         keyless=access["keyless_models"],
     )
 
@@ -1501,10 +1485,7 @@ def state(paths=None, deps=None):
         hints.append("install_without_npm")
     if probe["assumed"]:
         hints.append("version_assumed")
-    if any(
-        row.get("connected") and row.get("check") is None
-        for row in access["providers"]
-    ):
+    if any(row.get("connected") and row.get("check") is None for row in access["providers"]):
         hints.append("provider_unchecked")
 
     opencode = {
@@ -1574,16 +1555,12 @@ def _compute_access_connected(resolved, resolved_deps):
     # Cache-Treffer in Zustand A/B/X öffnet keinen Zugang ohne Installation.
     probe = _probe_view(resolved_deps, resolved)
     cli_usable = (
-        not harness["error"]
-        and probe["status"] in ("ready", "assumed")
-        and bool(probe["version"])
+        not harness["error"] and probe["status"] in ("ready", "assumed") and bool(probe["version"])
     )
     if not cli_usable:
         return False
     models_state = _read_models_state(resolved_deps)
-    keyless = _keyless_free_models(
-        models_state, _blocked_keyless_provider(vault, matching_check)
-    )
+    keyless = _keyless_free_models(models_state, _blocked_keyless_provider(vault, matching_check))
     return bool(keyless)
 
 
@@ -1741,9 +1718,7 @@ def _run_install(name, paths, resolved_deps, installer):
 
 def _action_install(paths, resolved_deps, body):
     _require_install_access(body, resolved_deps)
-    return _run_install(
-        "install", paths, resolved_deps, resolved_deps["install"]
-    )
+    return _run_install("install", paths, resolved_deps, resolved_deps["install"])
 
 
 def _action_install_local(paths, resolved_deps, body):
@@ -1870,16 +1845,9 @@ def _action_select_model(paths, resolved_deps, body):
     vault = _vault_view(resolved_deps)
     models_state = _read_models_state(resolved_deps)
     key_check = _read_key_check(paths)
-    connected, matching_check = _gated_connected_providers(
-        auth, vault, key_check
-    )
-    keyless = _keyless_free_models(
-        models_state, _blocked_keyless_provider(vault, matching_check)
-    )
-    rows = {
-        row["id"]: row
-        for row in _models_view(models_state, connected, keyless=keyless)
-    }
+    connected, matching_check = _gated_connected_providers(auth, vault, key_check)
+    keyless = _keyless_free_models(models_state, _blocked_keyless_provider(vault, matching_check))
+    rows = {row["id"]: row for row in _models_view(models_state, connected, keyless=keyless)}
     row = rows.get(model)
     if row is None:
         raise SetupOpenCodeError(400, "invalid_model", "Unbekanntes Modell: " + _short(model, 80))
@@ -2016,10 +1984,7 @@ def _action_test_request(paths, resolved_deps, body):
     if explicit_model:
         models_state = _read_models_state(resolved_deps)
         keyless = _keyless_free_models(models_state, blocked_provider)
-        rows = {
-            row["id"]: row
-            for row in _models_view(models_state, connected, keyless=keyless)
-        }
+        rows = {row["id"]: row for row in _models_view(models_state, connected, keyless=keyless)}
         if model not in rows:
             raise SetupOpenCodeError(
                 400, "model_unknown", "Unbekanntes Modell: " + _short(model, 80)
@@ -2051,9 +2016,7 @@ def _action_test_request(paths, resolved_deps, body):
     if result == "ok":
         _write_provider_check(
             paths,
-            _provider_check_record(
-                _provider_of(model) or HARNESS_ID, model, "ok"
-            ),
+            _provider_check_record(_provider_of(model) or HARNESS_ID, model, "ok"),
         )
     elif result in ("auth_error", "subscription_expired"):
         _write_provider_check(
@@ -2092,15 +2055,9 @@ def _check_key_model(resolved_deps, vault, provider):
         selected = _call(resolved_deps["selected_model"])
     except Exception:  # pylint: disable=broad-exception-caught
         selected = None
-    selected_id = (
-        _text(selected.get("selected")) if isinstance(selected, dict) else ""
-    )
+    selected_id = _text(selected.get("selected")) if isinstance(selected, dict) else ""
     for row in rows:
-        if (
-            row.get("usable")
-            and row.get("provider") == provider
-            and row.get("id") == selected_id
-        ):
+        if row.get("usable") and row.get("provider") == provider and row.get("id") == selected_id:
             return row["id"]
     for row in rows:
         if row.get("usable") and row.get("provider") == provider:
@@ -2155,9 +2112,7 @@ def _action_check_key(paths, resolved_deps, body):
     name = _text(selected.get("name"))
     provider = _text(selected.get("provider"))
     if not name or not provider:
-        raise SetupOpenCodeError(
-            400, "no_selected_key", "Es ist kein Tresorschlüssel ausgewählt."
-        )
+        raise SetupOpenCodeError(400, "no_selected_key", "Es ist kein Tresorschlüssel ausgewählt.")
 
     try:
         sync_result = _call(resolved_deps["key_sync"], paths.state, HARNESS_ID)

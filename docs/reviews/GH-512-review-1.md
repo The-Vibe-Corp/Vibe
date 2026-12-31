@@ -1,0 +1,27 @@
+## Review — GH-512 (round 1)
+
+**Change set reviewed:** uncommitted worktree on `feature/m0p/gh-512` against start commit `6050859`: new `src/vibe/vibe_setup_state.py` and `docs/features/GH-512.md`; modified `src/vibe/vibe_setup.py`, `src/vibe/vibe_projects.py`, `scripts/setup-vibe.py`, `tests/unit/test_install_lifecycle.py`, `tests/unit/test_setup_vibe.py`, `tests/verify-baseline.json`, `docs/features/README.md`, `docs/import-manifest.json`, `docs/known-issues.md`, plus 13 `src/vibe/*.py` files reformatted by `ruff format src/vibe`. `TICKET-GH-512.json` excluded as runtime state. The complete diff and both new files were inspected; no files were changed and no checks were re-executed by this reviewer.
+
+### Satisfied criteria (shared evidence)
+
+- **Acyclic `src/vibe` import graph / no weakened architecture test:** `src/vibe/vibe_setup_state.py:17-22` imports only stdlib plus `vibe_guides`, `vibe_paths`, `vibe_storage` (all lower-level; no `vibe_setup`, `vibe_projects`, or `vibe_cli`, no function-local package imports). `src/vibe/vibe_projects.py:345,356` switches `apply_sandbox_default` from `vibe_setup.load_progress()` to `vibe_setup_state.load_progress()`, removing the single cycle-closing edge `vibe_projects -> vibe_setup`. `tests/unit/test_architecture_refactor.py` is untouched (`:249-277` still walks the full AST graph including function-local imports); supplied run: `12 tests OK`, red before the change with the reported import cycle.
+- **Behavior preserved / complete module surface:** comparing `git show 6050859:src/vibe/vibe_setup.py` with `src/vibe/vibe_setup_state.py:28-236` shows all 19 moved top-level names (7 constants, `SetupError`, 11 functions) extracted verbatim apart from line wrapping; `src/vibe/vibe_setup.py:29-49` re-exports every one of them as module attributes, including private helpers `_checksum`, `_now`, `_write_progress`, `_payload`, `_valid_*` used by tests (`tests/unit/test_setup.py:672,857,927`, `tests/unit/test_setup_security.py:77,173`). Grep found no test or production patching of `vibe_setup.vibe_storage`/`_now` that would break due to relocated global lookups, and no remaining `vibe_setup.*` reference to moved names in `vibe_projects.py`. `scripts/setup-vibe.py:80-83` and the mirrored `PACKAGE_FILES` lists (`tests/unit/test_setup_vibe.py:106-107`, `tests/unit/test_install_lifecycle.py:100-101`) include `vibe_setup_state.py`; these are the only three such lists in the repository. The 13 extra `src/vibe` diffs are formatting-only (string literal joins and line wrapping), consistent with the supplied AST comparison.
+- **Baseline hygiene:** `tests/verify-baseline.json` has only deletions (`:38-49`, removing `tests.unit.test_architecture_refactor` and `tests.unit.test_core_cleanup` under `head_of_vibe`), no additions. The `test_core_cleanup` removal follows `docs/verification-baselines.md:7,11`: the new module raised `ruff format --check src/vibe` from 13 to 14 findings, `ruff format src/vibe` fixed all of them (supplied: "57 files already formatted", exit 0), and `python3 -m unittest tests.unit.test_core_cleanup` then passed (2 tests OK). No test assertion was relaxed.
+- **Manifest and documentation accuracy:** `docs/import-manifest.json:3-30` adds a GH-512 `aenderungen` entry in the established format (including the planned review path as in prior tickets) and refreshes bytes/SHA-256 for the 143 scope files; supplied `quick` (exit 0, 143 files), `package` (exit 0), and `test_documentation_contract` + `test_import_manifest` (27 OK) cover it. `docs/features/GH-512.md:7-69` accurately describes the cycle edge, the extraction, the formatting scope, and the observed verification results; `docs/features/README.md:299` adds the index link.
+
+### Supplied verification and pre-existing `full` deviations
+
+Supplied `bash scripts/verify.sh full` exited 7 (`tests=4763 failed_modules=9`), not `BASELINE-OK`: 7 modules match `head_of_vibe` entries (`tests/verify-baseline.json:34-77`), and 2 signatures are unaccepted. Both are credibly documented as pre-existing without extending the baseline:
+
+- `tests.unit.test_setup` `TimeoutError` with `sha256:0d74a32d…` is the exact signature recorded in `docs/known-issues.md:75-91` for GH-510; supplied isolation run `tests.unit.test_lifecycle tests.unit.test_setup` passed `test_setup` (56 OK).
+- `tests.unit.test_lifecycle` `AssertionError` (`ManagedProcessTest.test_every_combination_of_running_processes`, target `ui`, `sha256:72e40581…`, 4 failures) reproduced identically on the untouched scratch baseline copy `../vibe-GH-512-ldambrd4-baseline`, and is appended to the existing lifecycle entry at `docs/known-issues.md:113-136`.
+
+This is a material, non-blocking limitation for acceptance: the full gate is not clean green, but the two unaccepted signatures are backed by baseline-copy comparison/isolation evidence and do not touch the changed modules. Relevant setup modules were green in the supplied final full run (`test_setup_vibe` 187 OK, `test_install_lifecycle` 86 OK, `test_setup_security` 40 OK, `test_guides` 59 OK, `test_setup_systemcheck` 55 OK).
+
+No Critical, High, or Medium findings.
+
+### Optional suggestions (Minor)
+
+1. `docs/features/GH-512.md:57` records the 592-test focused regression run only *before* the formatting pass; a short note that the post-format full run covered the same seven modules (with `test_setup`'s documented flake) would make the verification table read unambiguously. Already largely mitigated by `:60`.
+
+Verdict: PASS

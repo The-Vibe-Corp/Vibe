@@ -149,9 +149,8 @@ def _project_rank(path, name):
 def _is_project_dir(path):
     """Wahr, wenn ``path`` selbst ein Repository oder Vibe-Projekt ist."""
     try:
-        return (
-            os.path.exists(os.path.join(path, ".git"))
-            or os.path.isdir(os.path.join(path, ".vibe"))
+        return os.path.exists(os.path.join(path, ".git")) or os.path.isdir(
+            os.path.join(path, ".vibe")
         )
     except OSError:
         return False
@@ -343,7 +342,7 @@ def apply_sandbox_default(project):
     wird nie angelegt und Demo-Projekte bleiben unangetastet. Liefert wahr,
     wenn die Datei tatsächlich geändert wurde.
     """
-    from vibe import vibe_sandbox, vibe_setup, vibe_settings  # noqa: PLC0415 - azyklischer Importgraph
+    from vibe import vibe_sandbox, vibe_setup_state, vibe_settings  # noqa: PLC0415 - azyklischer Importgraph
 
     if not project or vibe_demo.is_demo_path(project):
         return False
@@ -354,7 +353,7 @@ def apply_sandbox_default(project):
     disabled = default is False
     if not disabled:
         try:
-            consent = vibe_setup.load_progress().get("sandbox_consent")
+            consent = vibe_setup_state.load_progress().get("sandbox_consent")
             disabled = bool(consent) and vibe_sandbox.platform_state().get("available") is False
         except (OSError, ValueError):
             disabled = False
@@ -474,20 +473,13 @@ def _ticket_row(record, tickets=None):
     """Zeilenform eines Tickets für Oberflächen und Dienste."""
     state = record.get("state")
     raw_dependencies = record.get("dependencies")
-    dependencies = (
-        list(raw_dependencies) if isinstance(raw_dependencies, list) else []
-    )
+    dependencies = list(raw_dependencies) if isinstance(raw_dependencies, list) else []
     blocked = False
     if tickets is not None and dependencies:
         by_id = {
-            item.get("id"): item
-            for item in tickets
-            if isinstance(item, dict) and item.get("id")
+            item.get("id"): item for item in tickets if isinstance(item, dict) and item.get("id")
         }
-        blocked = any(
-            dep in by_id and by_id[dep].get("state") != "done"
-            for dep in dependencies
-        )
+        blocked = any(dep in by_id and by_id[dep].get("state") != "done" for dep in dependencies)
     return {
         "id": record.get("id"),
         "title": record.get("title"),
@@ -520,8 +512,7 @@ def add_feedback(name, title, description="", state="open"):
     return vibe_tickets.add(ppath(name), title, description, type="feedback", state=state)["id"]
 
 
-def add_ticket(name, tid, title, description="", type="task", state="open",
-    dependencies=None):
+def add_ticket(name, tid, title, description="", type="task", state="open", dependencies=None):
     """Legt ein Arbeitspaket an; ohne ID wird eine Auto-ID (AP<n>) vergeben.
 
     ``state`` ist optional (Standard ``open``); gültig sind draft/open/
@@ -532,7 +523,12 @@ def add_ticket(name, tid, title, description="", type="task", state="open",
     if dependencies is not None:
         vibe_tickets.validate_dependencies(ppath(name), actual_tid, dependencies)
     record = vibe_tickets.add(
-        ppath(name), title, description, type=type, tid=actual_tid, state=state,
+        ppath(name),
+        title,
+        description,
+        type=type,
+        tid=actual_tid,
+        state=state,
         dependencies=dependencies,
     )
     return record["id"]
@@ -744,8 +740,7 @@ def ticket_items(name):
     ]
 
 
-def ticket_update(name, fid, title=None, description="", team=None,
-    dependencies=None):
+def ticket_update(name, fid, title=None, description="", team=None, dependencies=None):
     """Ändert Titel/Beschreibung und optional Team/Abhängigkeiten eines Tickets.
 
     Ohne ``title`` bleibt der Text unverändert (GH-226: Teamauswahl je
