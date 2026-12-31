@@ -265,11 +265,7 @@ def _dirty_finding(dirty, en=False):
     entries = _dirty_entries(dirty)
     paths = [path for _status, path in entries]
     docs = [name for name in ("README.md", "SPEC.md") if name in set(paths)]
-    if (
-        docs
-        and len(docs) == len(paths)
-        and all(status == "??" for status, _path in entries)
-    ):
+    if docs and len(docs) == len(paths) and all(status == "??" for status, _path in entries):
         if en:
             if len(docs) == 2:
                 return (
@@ -288,11 +284,7 @@ def _dirty_finding(dirty, en=False):
                 + ", ".join(docs)
                 + ") sind noch nicht committet."
             )
-        return (
-            "Eine vom Assistenten erzeugte Datei ("
-            + docs[0]
-            + ") ist noch nicht committet."
-        )
+        return "Eine vom Assistenten erzeugte Datei (" + docs[0] + ") ist noch nicht committet."
     listing = "\n".join("  " + path for path in paths)
     if en:
         return "Working tree is not empty. These files are not committed yet:\n" + listing
@@ -962,13 +954,8 @@ def _preflight_check(
             if en
             else vibe_verify_scripts.PLACEHOLDER_MESSAGE_DE
         )
-        errors.append(
-            vibe_verify_scripts.ENV_KEYS[key] + " (.vibe/project.env): " + detail
-        )
-    if not (
-        str(verify_scripts["package"]).strip()
-        or str(verify_scripts["full"]).strip()
-    ):
+        errors.append(vibe_verify_scripts.ENV_KEYS[key] + " (.vibe/project.env): " + detail)
+    if not (str(verify_scripts["package"]).strip() or str(verify_scripts["full"]).strip()):
         if en:
             errors.append(
                 "Package check is missing: VERIFY_PACKAGE or VERIFY_FULL must contain a "
@@ -1046,9 +1033,7 @@ def _assist_text(project_name, errors, intro="", language=None, state_dir=None):
         if en:
             lines.append("For roles and team: open [Agents & Teams](#/agents).")
         else:
-            lines.append(
-                "Für Rollen und Team: [Agenten & Teams](#/agents) öffnen."
-            )
+            lines.append("Für Rollen und Team: [Agenten & Teams](#/agents) öffnen.")
         lines.append("")
     # Bei Befunden zur Prüfkonfiguration führt die Rückfrage direkt in die
     # Projekteinstellungen; wie oben steht der Link nur im Fragetext.
@@ -1064,8 +1049,7 @@ def _assist_text(project_name, errors, intro="", language=None, state_dir=None):
             )
         else:
             lines.append(
-                "Für die Prüfkonfiguration: "
-                "[Projekteinstellungen](" + settings_link + ") öffnen."
+                "Für die Prüfkonfiguration: [Projekteinstellungen](" + settings_link + ") öffnen."
             )
         lines.append("")
     if en:
@@ -1304,9 +1288,7 @@ def _barrier_text(project_name, package_id, reason, language=None, state_dir=Non
     en = ui_language(language, state_dir) == "en"
     if en:
         reason_text = (
-            reason.strip()
-            if isinstance(reason, str) and reason.strip()
-            else "not specified"
+            reason.strip() if isinstance(reason, str) and reason.strip() else "not specified"
         )
         lines = [
             "Project '"
@@ -1737,9 +1719,7 @@ def remove_closed_pending(project, package_id):
     ids = read_closed_pending(project)
     if package_id in ids:
         try:
-            write_closed_pending(
-                project, [item for item in ids if item != package_id]
-            )
+            write_closed_pending(project, [item for item in ids if item != package_id])
         except (OSError, ValueError):
             pass
 

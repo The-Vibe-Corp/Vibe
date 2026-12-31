@@ -159,8 +159,7 @@ def _heading(step_id, language):
 
 def _heading_candidates(step_id, language):
     result = []
-    for value in (_heading(step_id, language), HEADINGS[step_id]["en"],
-                  HEADINGS[step_id]["de"]):
+    for value in (_heading(step_id, language), HEADINGS[step_id]["en"], HEADINGS[step_id]["de"]):
         if value not in result:
             result.append(value)
     return result
@@ -250,8 +249,7 @@ def _placeholder(language="en"):
 
 def _clean_value(body):
     stripped = (body or "").strip()
-    empty = ("", PLACEHOLDER, PLACEHOLDER_DE,
-             _placeholder("en"), _placeholder("de"))
+    empty = ("", PLACEHOLDER, PLACEHOLDER_DE, _placeholder("en"), _placeholder("de"))
     if stripped in empty:
         return ""
     return stripped
@@ -298,21 +296,18 @@ def _new_spec(name, answers, language="en"):
             "# " + name + " — Product specification",
             "",
             GUIDE_MARK,
-            "Status: Draft from the project assistant. Open sections are marked "
-            "“Open”.",
+            "Status: Draft from the project assistant. Open sections are marked “Open”.",
             "Language: English",
         ]
     for entry in STEPS:
         value = (answers.get(entry["id"]) or "").strip()
-        parts += ["", "## " + _heading(entry["id"], language), "",
-                  value or placeholder]
+        parts += ["", "## " + _heading(entry["id"], language), "", value or placeholder]
     return "\n".join(parts).rstrip("\n") + "\n"
 
 
 def _readme(name, ziel, language="en"):
     if language == "de":
-        beschreibung = ((ziel or "").strip()
-                        or "Kurzbeschreibung im Projektassistenten ergänzen.")
+        beschreibung = (ziel or "").strip() or "Kurzbeschreibung im Projektassistenten ergänzen."
         return (
             "# "
             + name
@@ -323,8 +318,7 @@ def _readme(name, ziel, language="en"):
             + "- `SPEC.md` – fachliche Wahrheit\n"
             + "- `AGENTS.md` – Regeln für Agenten\n"
         )
-    beschreibung = ((ziel or "").strip()
-                    or "Add a short description in the project assistant.")
+    beschreibung = (ziel or "").strip() or "Add a short description in the project assistant."
     return (
         "# "
         + name
@@ -368,9 +362,7 @@ def _commit_created_documents(project, documents):
     rc, _out = vibe_git.git_run(project, "add", "--", *docs)
     if rc != 0:
         return
-    message = (
-        "chore: Projektassistent-Dokumente (" + ", ".join(docs) + ") übernehmen"
-    )
+    message = "chore: Projektassistent-Dokumente (" + ", ".join(docs) + ") übernehmen"
     rc, _out = vibe_git.git_run(project, "commit", "-q", "-m", message, "--", *docs)
     if rc != 0:
         # Die Dateien waren vorher unversioniert; bei einem Fehlschlag bleibt
@@ -532,8 +524,7 @@ def _validate_replace(replace):
     return result
 
 
-def apply(project, answers, replace=(), name=None, templates_dir=None,
-          language=None):
+def apply(project, answers, replace=(), name=None, templates_dir=None, language=None):
     """Schreibt freigegebene Antworten in SPEC.md und ergänzt Pflichtdateien.
 
     Vorhandene Abschnitte werden nur ersetzt, wenn ``replace`` sie nennt
@@ -926,8 +917,12 @@ def draft_apply(project, step_id, name=None, templates_dir=None, language=None):
     if not body:
         raise ValueError("Entwurf für Schritt '" + entry["title"] + "' ist leer.")
     result = apply(
-        project, {step_id: body}, replace=[step_id], name=name,
-        templates_dir=templates_dir, language=language
+        project,
+        {step_id: body},
+        replace=[step_id],
+        name=name,
+        templates_dir=templates_dir,
+        language=language,
     )
     os.unlink(target)
     return result

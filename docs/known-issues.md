@@ -124,13 +124,23 @@ an accepted signature only for the named environment.
   unaccepted signature although the package changes do not cause it.
 - **Evidence:** The same focused failure reproduces on the unchanged scratch
   baseline copy next to the GH-499 worktree
-  (`DashboardOwnerTest.test_owner_is_taken_over_after_ui_stop`).
+  (`DashboardOwnerTest.test_owner_is_taken_over_after_ui_stop`). The GH-512
+  `full` run additionally hit
+  `ManagedProcessTest.test_every_combination_of_running_processes` (target
+  `ui`) with `AssertionError: ... Sitzung vibe-ui nach dem Beenden nicht
+  prüfbar` (signature `sha256:72e40581…`); `python3 -m unittest
+  tests.unit.test_lifecycle` on the worktree and on the unchanged baseline
+  copy both failed with the same 4 failures.
 - **Next step:** Determine why the stopped dashboard owner PID is still
   visible to `prepare_runtime` or why the session-marker test sees no tmux
   call in this environment; do not add a baseline entry for the flaky module.
 
 ## Load-dependent signature of baseline-known `tests.unit.test_bazzite_starter`
 
+- **Update (GH-514):** the host-`xdg-open` failure (`sha256:01feccf6...`) is
+  fixed and its baseline entry removed; the module passed in the GH-514
+  `full` run. The `RealDashboardTest` parallel-load instability below remains
+  open as a separate concern.
 - **Observation:** Alone, `tests.unit.test_bazzite_starter` fails with the
   recorded baseline signature for `vibe_starter_v017.StarterError: xdg-open
   wurde nicht gefunden` (`sha256:01feccf6...`). Under the parallel `full`
@@ -215,6 +225,11 @@ an accepted signature only for the named environment.
 - **Next step:** Provide a baseline section for this environment through the
   reviewed bootstrap process, or make the browser/xdg-open suites deterministic
   in nested sandboxes. A listed issue does not waive the failing full gate.
+- **Update (GH-514):** `tests.unit.test_bazzite_starter` is now independent of
+  the host's `xdg-open` and its baseline entry was removed. In this worktree
+  the project configuration provides `VERIFY_ENV=head_of_vibe` and
+  `VERIFY_TESTS=tests/unit`, so `bash scripts/verify.sh full` exits 0 as
+  `BASELINE-OK` with the remaining baseline-known modules.
 
 ## GH-369 fresh doctor check: residual review findings
 

@@ -46,9 +46,7 @@ LIST_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])[ \t]+(.*)$")
 CRITERIA_HEADINGS = {"akzeptanzkriterien", "acceptance criteria"}
 # Fallback-Port in der Form der Web-Vorlage:
 # ``process.env.PORT ? Number(process.env.PORT) : 8080``.
-SERVER_DEFAULT_PORT_RE = re.compile(
-    r"process\.env\.PORT\b[^\n]*?(?::|\|\|)\s*([0-9]{1,5})\b"
-)
+SERVER_DEFAULT_PORT_RE = re.compile(r"process\.env\.PORT\b[^\n]*?(?::|\|\|)\s*([0-9]{1,5})\b")
 
 
 # ---------- Pfade, IDs und Dateien ----------
@@ -328,9 +326,7 @@ def _package_port(package):
 def _server_default_port(project):
     """Default-Port aus ``server.js`` im Umfeld von ``process.env.PORT``."""
     try:
-        with open(
-            os.path.join(project, "server.js"), encoding="utf-8", errors="replace"
-        ) as handle:
+        with open(os.path.join(project, "server.js"), encoding="utf-8", errors="replace") as handle:
             text = handle.read()
     except OSError:
         return None
@@ -359,19 +355,11 @@ def acceptance_hint(project, project_type):
     scripts = scripts if isinstance(scripts, dict) else {}
 
     start_script = scripts.get("start")
-    start_command = (
-        "npm start"
-        if isinstance(start_script, str) and start_script.strip()
-        else ""
-    )
+    start_command = "npm start" if isinstance(start_script, str) and start_script.strip() else ""
     if not start_command and os.path.isfile(os.path.join(real, "server.js")):
         start_command = "node server.js"
     test_script = scripts.get("test")
-    test_command = (
-        "npm test"
-        if isinstance(test_script, str) and test_script.strip()
-        else ""
-    )
+    test_command = "npm test" if isinstance(test_script, str) and test_script.strip() else ""
     if not start_command and not test_command:
         return None
 
