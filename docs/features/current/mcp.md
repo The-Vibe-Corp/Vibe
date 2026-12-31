@@ -1,6 +1,6 @@
 # MCP servers
 
-Status: current as of 2026-12-06 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-31 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Vibe manages Model Context Protocol servers in the opencode configuration
@@ -47,6 +47,12 @@ toggles write both keys consistently, and saving merges missing fields from the
 existing entry so unknown or current-schema fields survive an edit. When the
 client does not send either key, the previous state is kept (new servers
 default to active).
+
+Toggling without an explicit target state flips the stored state in the
+configuration file. The `POST /api/mcp` toggle response reports the resulting
+state as a boolean `enabled` field; the dashboard card adopts that value (or
+falls back to reloading `GET /api/mcp`) instead of flipping its local copy, so
+the card, the API, and the file agree after a click and after a page reload.
 
 ## Editing
 
@@ -113,3 +119,4 @@ the configuration itself.
 - [V-014](../V-014.md) — robust and bounded MCP connection tests
 - [GH-224](../GH-224.md) — disabled servers cannot be called
 - [GH-418](../GH-418.md) — MCP editor save label distinguishes it from other save buttons
+- [GH-539](../GH-539.md) — dashboard toggle persists the flipped state and shows the reported server state

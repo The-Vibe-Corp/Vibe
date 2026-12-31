@@ -4971,6 +4971,26 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-544 (wiedereroeffnetes GitHub-Issue bleibt nicht dauerhaft erledigt): sync_issues erkennt ein beobachtet geschlossenes und danach wieder geoeffnetes Issue (inklusive Altnachweis GitHub-Issue #N geschlossen) und leitet den lokalen Zustand aus den Remote-Labels ab (ready -> open, in-progress -> in-progress, sonst draft), waehrend Label-Aenderungen an weiterhin offenen Issues erledigte Tickets nicht wiedereroeffnen. Neue Aktion reopen an /api/ticket und /api/feedback (Detailknopf Ticket wieder oeffnen) oeffnet lokal mit open und setzt bei GitHub-Bezug das Issue auf state open plus passende Status-Labels; Nachweisfelder (commit, test, Kosten) bleiben erhalten. Groessen und SHA-256 der geaenderten Programmdateien sowie Doku, Uebersetzungstexte und Tests sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-539",
+   "dateien": [
+    "bin/web/nova-settings-mcp.js",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_mcp_config.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/browser/test_settings_ui.py",
+    "docs/features/current/mcp.md",
+    "docs/features/GH-539.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/reviews/GH-539-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-539 (MCP-Server-Umschalter aendert die Konfiguration nicht und zeigt falschen Zustand): vibe_mcp.toggle negiert ohne enabled-Angabe den gespeicherten Zustand statt ihn erneut zu setzen; der Web-Handler POST /api/mcp action=toggle liefert den resultierenden Zustand als boolesches Feld enabled; der Karten-Umschalter in nova-settings-mcp.js uebernimmt answer.enabled (Fallback GET /api/mcp) statt lokal zu invertieren. Unit-/Integrationstests pruefen Toggle und Web-Handler gegen die echte temporaere opencode.json in beiden Richtungen sowie den verweigerten Verbindungstest gegen einen deaktivierten Server; der Browserfall prueft Umschalten, Reload-Konsistenz und Deaktivierungsmeldung ohne gemockte Toggle-Antwort. Lebende Doku (MCP, Handbuch), bekannte Fehler und Manifestgroessen/SHA-256 der geaenderten Programmdateien sind aktualisiert."
   }
  ],
  "files": [
@@ -5140,9 +5160,9 @@
    "sha256": "fe270cf12583712cfa848ee112212e2938c4530879ca0f3845395bae6a7079fb"
   },
   {
-   "bytes": 30657,
+   "bytes": 31197,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "2f58e459e03d008f8926af37d5567a17483411dde53171f27dbf81d32b14c914"
+   "sha256": "c57740b9ce36e6983ce92e5a13231478c6466a9e87a241223e53ceb728e254d4"
   },
   {
    "bytes": 22771,
@@ -5375,9 +5395,9 @@
    "sha256": "15fb1bbb1b7869422b0cb6b30fa8b540272c6697717fbb52d372e5c29b722c1d"
   },
   {
-   "bytes": 58825,
+   "bytes": 58831,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "3dc09a7a38608cf13037d882cbfa9c0986819197443ebbdfc073b204e53739ca"
+   "sha256": "512be3762e9c5f078a0f663368bf398c13e503a9d069e123995821fadf287b6a"
   },
   {
    "bytes": 5481,
@@ -5530,9 +5550,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 220395,
+   "bytes": 220439,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "620d8ee2d34d5d75224b22af7fdc9bb003ef6689b791eff95e6d679b0cb1fe0e"
+   "sha256": "c5d082c6df210cb08893ca7e2383b46bf0533b89f4d0737459cf901bc4bdaa2c"
   },
   {
    "bytes": 359,

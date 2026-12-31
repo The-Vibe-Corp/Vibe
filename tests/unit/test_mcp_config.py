@@ -458,6 +458,43 @@ class EnabledStateNormalizationTest(McpConfigTestCase):
         self.assertIs(off.get("enabled"), False)
         self.assertIs(off.get("disabled"), True)
 
+    def test_toggle_without_enabled_negates_the_stored_state_in_servers_layout(self):
+        # Ohne ``enabled``-Angabe muss ``toggle`` den gespeicherten Zustand
+        # negieren — in beide Richtungen und konsistent in ``enabled`` und
+        # ``disabled`` in der echten Datei.
+        self.write(
+            '{"mcp": {"servers": {"srv": {'
+            '"type": "local", "command": ["echo"], "enabled": true'
+            "}}}}\n"
+        )
+
+        self.assertIs(self.mcp.toggle("global", "srv"), False)
+        off = self.mcp.jsonc_loads(self.read())["mcp"]["servers"]["srv"]
+        self.assertIs(off.get("enabled"), False)
+        self.assertIs(off.get("disabled"), True)
+
+        self.assertIs(self.mcp.toggle("global", "srv"), True)
+        on = self.mcp.jsonc_loads(self.read())["mcp"]["servers"]["srv"]
+        self.assertIs(on.get("enabled"), True)
+        self.assertIs(on.get("disabled"), False)
+
+    def test_toggle_without_enabled_negates_the_stored_state_in_classic_layout(self):
+        self.write(
+            '{"mcp": {"srv": {'
+            '"type": "local", "command": ["echo"], "disabled": true'
+            "}}}\n"
+        )
+
+        self.assertIs(self.mcp.toggle("global", "srv"), True)
+        on = self.mcp.jsonc_loads(self.read())["mcp"]["srv"]
+        self.assertIs(on.get("enabled"), True)
+        self.assertIs(on.get("disabled"), False)
+
+        self.assertIs(self.mcp.toggle("global", "srv"), False)
+        off = self.mcp.jsonc_loads(self.read())["mcp"]["srv"]
+        self.assertIs(off.get("enabled"), False)
+        self.assertIs(off.get("disabled"), True)
+
     def test_save_preserves_existing_fields_not_supplied_by_the_client(self):
         self.write(
             '{"mcp": {"servers": {"keep": {'

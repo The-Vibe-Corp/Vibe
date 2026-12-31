@@ -115,6 +115,7 @@ Living documentation: [MCP servers](current/mcp.md)
 - [V-014.md](V-014.md) — robust bounded MCP connection tests
 - [GH-224.md](GH-224.md) — disabled MCP servers cannot be called; version-free adapter
 - [GH-187.md](GH-187.md) — separate transport, handshake, and diagnostics in the MCP test code
+- [GH-539.md](GH-539.md) — dashboard toggle persists the flipped state and shows the reported server state
 
 ### Agent runs and output
 

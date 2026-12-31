@@ -593,6 +593,11 @@ vibe mcp list|show|test|on|off|rm|backups|restore [name] [global|<projekt>]
   `tools/list`, keine fachlichen Werkzeuge.
 - Maskierte Geheimnisse bleiben beim Speichern unverändert. Nicht
   unterstützte Felder werden nicht blind angeboten.
+- Der Umschalter auf der Serverkarte schreibt den neuen Zustand in die
+  Konfigurationsdatei und übernimmt den zurückgemeldeten Serverzustand; Karte,
+  `GET /api/mcp` und Datei stimmen auch nach einem Neuladen überein. Ein
+  deaktivierter Server wird nicht verbunden und der Verbindungstest meldet die
+  Deaktivierung.
 
 ## Kosten
 
