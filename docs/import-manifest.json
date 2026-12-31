@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-514",
+   "dateien": [
+    "scripts/vibe_starter.py",
+    "tests/unit/test_bazzite_starter.py",
+    "tests/verify-baseline.json",
+    "docs/features/GH-514.md",
+    "docs/features/README.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-514-review-1.md"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-514 (tests.unit.test_bazzite_starter von Host-xdg-open entkoppeln): scripts/vibe_starter.py reicht den bereits injizierbaren which-Parameter von start ueber open_browser an browser_command weiter; browser_command loest xdg-open ueber (which or shutil.which) auf, VIBE_BROWSER-Vorrang und Fehlermeldungen bleiben unveraendert. tests/unit/test_bazzite_starter.py injiziert im Fixture einen hermetischen which-Stub (fake_which), nutzt ihn auch fuer report_error und ergaenzt einen Fall fuer fehlendes xdg-open (StarterError, kein Browseraufruf). tests/verify-baseline.json verliert den nun gruenen Baseline-Eintrag fuer das Modul unter head_of_vibe. Keine importierte Programmdatei geaendert; Manifestgroessen und SHA-256 unveraendert; Doku-Eintrag und Feature-Index ergaenzt. known-issues vermerkt den Wegfall des xdg-open-bedingten Modulfehlschlags und den aktuellen full-Befund (BASELINE-OK)."
+  },
+  {
    "arbeitspaket": "GH-510",
    "dateien": [
     "tests/unit/test_setup_systemcheck.py",
