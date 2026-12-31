@@ -41,8 +41,12 @@ conversation, size and scroll position when the user switches views.
 ## Sessions
 
 - Each conversation is one JSON file under `<runtime>/chat/<id>.json`.
+- The last job metadata for a session is stored separately under
+  `<runtime>/chat/jobs/<id>.json`. The session file format is unchanged, so
+  existing sessions without a job file remain readable and simply report no
+  job.
 - The last five sessions are kept; older ones are deleted automatically when a
-  session is listed or created.
+  session is listed or created, together with their matching job file.
 - Opening the chat from the closed state starts a new session. The user can
   start another one with the new-session button or resume one of the stored
   sessions from the selector.
@@ -81,6 +85,106 @@ conversation, size and scroll position when the user switches views.
   the caller stores messages, unchanged.
 - Only one job runs per chat session. The job has a timeout and is stopped as a
   process group; a cancel action is available through the API.
+- Job metadata (`id`, `chat`, `state`, `session`, `message`, `code`, `params`,
+  `timeout`, `started`, `ended`, `generation`, `owner_pid`, `owner_instance`,
+  `agent_pid`, `agent_pgid`, without process or runtime objects) is written
+  through the shared storage layer
+  (`vibe_storage.write_text(..., mode=0o600)`) to
+  `<runtime>/chat/jobs/<id>.json`. That requests atomic replacement via a
+  temporary file in the directory and owner-only mode; actual atomicity,
+  `flock` mutual exclusion and permission enforcement depend on filesystem
+  support and are best effort on FUSE/NTFS, as documented for `vibe_storage`
+  (V-005 in [baseline](../../baseline.md), security and data integrity in
+  [SPEC.md](../../../SPEC.md)). It is persisted when the job starts in state
+  `running`, whenever the captured opencode session changes while the job is
+  still `running`, and on every terminal path (`done`, `error` for
+  exit/timeout/spawn failures, and `cancelled`). `owner_instance` is a fresh
+  random identifier per process image (`OWNER_INSTANCE`), so an `execv` restart
+  with the same PID still produces a different owner instance; `agent_pid` is
+  the spawned child PID (or 0 when unavailable) and `agent_pgid` its process
+  group (on POSIX from `os.getpgid`, fallback PID; elsewhere equal to the PID).
+  A late session capture against an already terminal job is ignored (no session
+  change, no write).
+- Writes are serialized with the session writes under the store lock and then
+  an additional per-session job-write lock. Each write re-reads the current
+  persisted record and rejects a candidate that is not newer: a lower
+  generation never overwrites a higher one, and within the same generation only
+  the same job ID may advance by a later `ended` timestamp. A delayed old
+  writer therefore cannot overwrite a newer persisted job.
+- Each job gets a monotonic integer `generation` assigned under the per-session
+  start lock as `max(local, persisted) + 1`; legacy records without a
+  generation count as 0. `GET /api/chat?session=<id>` and `POST /api/chat` with
+  `action: select` resolve the job from the local process map and persisted file
+  by that generation: the explicitly higher generation wins regardless of wall
+  clock time or `ended=0`. For the same generation and same job ID, the later
+  `ended` timestamp wins; for different job IDs with the same generation,
+  `ended` does not decide and the local entry is preferred on ambiguity. A newer
+  persisted record therefore wins over a stale local entry, so a stale process
+  cannot hide a newer job. Missing or corrupt job files are treated as no job;
+  partial files fall back to empty defaults for missing fields. Persistence is
+  shared through the runtime directory and survives a dashboard restart or a
+  fresh process reading the same runtime. The current binding contract allows
+  only one dashboard owner per runtime and refuses a second dashboard (`SPEC.md`
+  start menu, `GH-479`); cross-process reading works at storage level, but a
+  concurrent second dashboard is not supported.
+- Concurrent job starts for one session (threads or processes sharing a runtime)
+  are serialized through `vibe_storage.locked` on the dedicated lock path
+  `<runtime>/chat/jobs/<id>.start.lock`, held across the running-state check,
+  generation assignment, process spawn and initial state persistence. Inside
+  the lock the start re-checks both the local entry and the effective persisted
+  state and rejects a running job without spawning another process, using the
+  same error as the local single-job guard. A terminal persisted job remains
+  replaceable by a new job. If persisting the initial `running` record fails
+  after the spawn, the start fails closed and no monitor or watchdog thread is
+  started. Termination is bounded and confirmed for the leader AND its process
+  group: SIGTERM/`terminate` is sent to the group and leader, exit and
+  disappearance of the POSIX group are polled against a monotonic grace
+  timeout, then SIGKILL is escalated to the group/PID (even if the leader has
+  already exited, so surviving grandchildren are hit) and both are polled
+  again. Leader exit alone is not success while group members survive. Only
+  after confirmed leader+group stop does the local job become terminal
+  `error`/`job.failed` with message and parameters (and a best-effort terminal
+  write avoids a lingering running file), so the next start can retry. If
+  termination cannot be confirmed, the local job stays `running` (blocking,
+  without a retryable `job.failed`), and a subsequent start is rejected. On
+  filesystems without working `flock`, this serialization is best effort like
+  the rest of `vibe_storage`.
+- Orphan recovery uses both the owner identity and the agent child. A persisted
+  `running` job whose `owner_instance` equals the current process image is
+  never reconciled and keeps blocking. A different nonempty `owner_instance`
+  (including the same PID after an `execv` restart) counts as a gone owner
+  image; a legacy record without `owner_instance` counts as unknown owner and is
+  only considered gone when `owner_pid` is known and dead. In those gone-owner
+  cases, reading the job via the effective lookup or starting a job reconciles
+  it to terminal `error` with code `job.failed`, a nonempty fallback message,
+  parameters (`owner exited`) and an end timestamp, persisted at the same
+  generation, only when the agent is not alive (`agent_pid` is 0, or both its
+  leader and its POSIX process group `agent_pgid` are gone). Agent liveness is
+  zombie-aware: an exited but unreaped leader does not count as alive; on POSIX
+  it is reaped with `waitpid(..., WNOHANG)` when it is our child, and an
+  unreaped zombie is detected via `/proc/<pid>/stat` state `Z` even when it is
+  not our child. Even after the leader is reaped or dead, a surviving group
+  (`os.killpg(agent_pgid, 0)`) keeps the agent alive, such as a grandchild
+  ignoring SIGTERM in the session's process group. Thus an `exec` restart with
+  the same owner PID reconciles an exited agent child even if no one called
+  `wait()`, while a surviving group member blocks replacement until it exits.
+  `job_view` never terminates a surviving child. A legacy `running` job with
+  missing/unknown owner (`owner_pid` 0 or still alive) also remains `running`
+  and blocking.
+- Cancellation uses the same confirmed leader+group termination: the cancel
+  action sets an internal pending flag, stops the monitor from finishing the
+  job early, and only marks/persists `cancelled`/`job.cancelled` after
+  `_stop_confirmed` confirms leader exit and POSIX group disappearance. If
+  termination cannot be confirmed, the job stays `running` and blocking (no
+  `job.cancelled` is persisted) and replacement starts are rejected. Live
+  process ownership remains with the starting process: a restarted or other
+  process can read the persisted running or terminal state, but it cannot
+  cancel a job owned by another process or a live job. An unknown-owner stale
+  `running` record cannot be replaced by a new job; a dead known owner (or old
+  owner image) with a dead leader/group is reconciled as described above. PID
+  reuse is a remaining limit of the liveness check: a reused PID or process
+  group can make a dead owner/agent look alive and delay reconciliation, which
+  is why the deterministic `owner_instance` covers the same-PID `execv` case.
 - The JSON event stream is parsed line by line. Only `text` and `error` parts
   are stored as assistant messages. Reasoning/thinking parts are discarded and
   never reach the transcript or the UI.
@@ -144,8 +248,10 @@ conversation, size and scroll position when the user switches views.
 
 - Messages are limited to 8000 characters, jobs time out after 300 seconds, and
   a session has at most one running job.
-- Chat session files are written with owner-only permissions through the shared
-  storage layer; prompts and model credentials are never returned by the API.
+- Chat session and job files are written through the shared storage layer,
+  which requests atomic replacement and owner-only permissions (`0600`); actual
+  enforcement depends on the filesystem and is not guaranteed on FUSE/NTFS.
+  Prompts and model credentials are never returned by the API.
 - The chat does not run Vibe commands on its own; it can only do what the
   configured Vibe agent is allowed to do.
 
@@ -175,3 +281,12 @@ conversation, size and scroll position when the user switches views.
 - `GH-471` passes the standard proxy variables into the sandboxed chat job so
   the model provider is reachable through the host proxy, while host secrets
   stay excluded and proxy credentials are redacted in the audit log.
+- `GH-472` persists the chat job state under `<runtime>/chat/jobs/<id>.json` so
+  terminal states and their localized codes remain visible after a dashboard
+  restart or from a fresh process reading the same runtime; monotonic
+  generations, ordered writes, per-session start serialization, owner/agent
+  identity checks with zombie-aware dead-owner-plus-dead-agent recovery,
+  surviving process-group blocking, confirmed leader+group termination for
+  initial-persistence fail-closed and cancellation with unconfirmed blocking
+  keep stale states from hiding or overwriting newer ones, and pruning removes
+  the job file with its session.

@@ -13,6 +13,8 @@ dieser Hinweis bleibt aus dem Sitzungsverlauf fern.
 
 import json
 import os
+import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -56,6 +58,13 @@ if hold:
     deadline = time.time() + 25
     while os.path.exists(hold) and time.time() < deadline:
         time.sleep(0.05)
+exit_marker = os.environ.get("VIBE_TEST_CHAT_EXIT", "")
+if exit_marker and os.path.exists(exit_marker):
+    try:
+        code = int(open(exit_marker, encoding="utf-8").read().strip())
+    except (OSError, ValueError):
+        code = 1
+    raise SystemExit(code if code else 1)
 print(json.dumps({"type": "text", "part": {"text": "Antwort nach Freigabe"},
                   "sessionID": "ses_chat_persist"}), flush=True)
 raise SystemExit(0)
@@ -107,7 +116,8 @@ class FakeProcess:
 
     Ohne ``pid`` fällt ``_stop`` auf ``terminate`` zurück; so kann der Test
     Abbruch und Zeitüberschreitung prüfen, ohne die eigene Prozessgruppe zu
-    treffen.
+    treffen. Nach ``terminate``/``kill`` gilt der Prozess als bestätigt
+    beendet (``poll`` liefert den Code, ``wait(timeout=...)`` kehrt zurück).
     """
 
     def __init__(self, lines=(), code=0, block=False):
@@ -115,20 +125,77 @@ class FakeProcess:
         self.gate = threading.Event() if block else None
         self.wait_gate = threading.Event()
         self.terminated = threading.Event()
+        self.exited = threading.Event()
+        if not block:
+            self.exited.set()
         self.stdout = FakeStream(lines, self.gate)
 
-    def wait(self):
+    def poll(self):
+        return self.returncode if self.exited.is_set() else None
+
+    def wait(self, timeout=None):
+        if timeout is not None:
+            if not self.exited.wait(timeout):
+                raise subprocess.TimeoutExpired("fake", timeout)
+            return self.returncode
         if self.gate is not None:
             self.wait_gate.wait(10)
         return self.returncode
 
     def terminate(self):
         self.terminated.set()
+        self.exited.set()
         if self.gate is not None:
             self.gate.set()
 
     def kill(self):
         self.terminate()
+
+
+class UnconfirmableProcess:
+    """Ersatzprozess, dessen Beendigung sich nicht bestätigen lässt.
+
+    ``terminate`` und ``kill`` werden verzeichnet, ``poll`` bleibt aber
+    ``None`` und ``wait`` läuft in ein Zeitlimit. So bleibt nur die blockierende
+    ``running``-Sicht, statt einen Wiederholungsstart freizugeben.
+    """
+
+    returncode = None
+
+    def __init__(self):
+        self.terminated = threading.Event()
+        self.killed = threading.Event()
+        self.stdout = FakeStream(())
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        raise subprocess.TimeoutExpired("fake", timeout if timeout is not None else 0)
+
+    def terminate(self):
+        self.terminated.set()
+
+    def kill(self):
+        self.killed.set()
+
+
+class BrokenStream:
+    """Lesestrom, dessen erster Zugriff mit einem Betriebsfehler scheitert."""
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise OSError("kaputt")
+
+
+class BrokenProcess(FakeProcess):
+    """Ersatzprozess, dessen Ausgabe nicht gelesen werden kann."""
+
+    def __init__(self):
+        super().__init__()
+        self.stdout = BrokenStream()
 
 
 class FakePopen:
@@ -183,6 +250,36 @@ class ChatSessionStoreTest(unittest.TestCase):
         if mtime is not None:
             os.utime(path, (mtime, mtime))
         return path
+
+    def write_job(self, sid, state="error", code="job.exit"):
+        """Schreibt eine Auftragsdatei im vertraglichen Format ``jobs/<sid>.json``."""
+        folder = self.folder() / "jobs"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / (sid + ".json")
+        path.write_text(
+            json.dumps(
+                {
+                    "id": "cj_" + sid,
+                    "chat": sid,
+                    "state": state,
+                    "session": "",
+                    "message": "Fehler",
+                    "code": code,
+                    "params": {},
+                    "timeout": 300,
+                    "started": 1.0,
+                    "ended": 2.0,
+                },
+                ensure_ascii=False,
+                indent=1,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def jobs_folder(self):
+        return self.folder() / "jobs"
 
     def test_session_id_matches_the_contract_pattern(self):
         """Vorbedingung: keine.
@@ -337,6 +434,50 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertIsNone(vibe_chat.load_session(self.runtime, ids[0]))
         self.assertIsNone(vibe_chat.load_session(self.runtime, ids[1]))
         self.assertIsNotNone(vibe_chat.load_session(self.runtime, ids[6]))
+
+    def test_prune_removes_the_job_file_of_pruned_sessions(self):
+        """Vorbedingung: sieben Sitzungen mit je einer Auftragsdatei.
+
+        Aktion: ``prune`` ausführen.
+
+        Erwartung: Die Auftragsdateien der beiden ältesten, gelöschten
+        Sitzungen sind ebenfalls entfernt; die der neuesten fünf bleiben
+        lesbar.
+        """
+        ids = ["c%012x" % index for index in range(1, 8)]
+        for index, sid in enumerate(ids):
+            self.write_session(sid, mtime=1000 + index)
+            self.write_job(sid)
+
+        vibe_chat.prune(self.runtime)
+
+        for sid in ids[:2]:
+            with self.subTest(sid=sid):
+                self.assertFalse(
+                    (self.jobs_folder() / (sid + ".json")).exists(),
+                    "Die Auftragsdatei einer gelöschten Sitzung blieb liegen",
+                )
+                self.assertIsNone(vibe_chat.job_view(self.runtime, sid))
+        for sid in ids[2:]:
+            with self.subTest(sid=sid):
+                self.assertTrue((self.jobs_folder() / (sid + ".json")).is_file())
+                self.assertIsNotNone(vibe_chat.job_view(self.runtime, sid))
+
+    def test_legacy_session_without_a_job_file_stays_readable(self):
+        """Vorbedingung: eine alte Sitzungsdatei ohne Auftragsdatei.
+
+        Aktion: Sitzung laden und ``job_view`` abfragen.
+
+        Erwartung: Die Sitzung bleibt vollständig lesbar; ein Auftrag fehlt
+        ohne Ausnahme (``None``).
+        """
+        sid = "c0000000000aa"
+        self.write_session(sid, title="Alte Sitzung")
+
+        record = vibe_chat.load_session(self.runtime, sid)
+        self.assertEqual(sid, record["id"])
+        self.assertEqual("Alte Sitzung", record["title"])
+        self.assertIsNone(vibe_chat.job_view(self.runtime, sid))
 
     def test_new_session_prunes_older_sessions(self):
         """Vorbedingung: sechs ältere Sitzungen.
@@ -537,6 +678,7 @@ class ChatJobTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.runtime = Path(self.tmp.name) / "_logs"
+        self.modes = modes_supported(self.tmp.name)
         self.session = vibe_chat.new_session(self.runtime, title="Probe")
         self.sid = self.session["id"]
         vibe_chat.JOBS.clear()
@@ -582,10 +724,14 @@ class ChatJobTest(unittest.TestCase):
         job = vibe_chat.start_job(self.runtime, self.sid, prompt, popen=spawn)
         return job, proc, spawn
 
+    def job_file(self, sid=None):
+        sid = self.sid if sid is None else sid
+        return Path(vibe_chat.chat_dir(self.runtime)) / "jobs" / (sid + ".json")
+
     def wait_state(self, state, timeout=5):
         deadline = time.time() + timeout
         while time.time() < deadline:
-            view = vibe_chat.job_view(self.sid)
+            view = vibe_chat.job_view(self.runtime, self.sid)
             if view is not None and view["state"] == state:
                 return view
             time.sleep(0.01)
@@ -593,7 +739,329 @@ class ChatJobTest(unittest.TestCase):
             "Zustand "
             + state
             + " nicht erreicht: "
-            + repr(vibe_chat.job_view(self.sid))
+            + repr(vibe_chat.job_view(self.runtime, self.sid))
+        )
+
+    def wait_job(self, state, code, timeout=5):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            view = vibe_chat.job_view(self.runtime, self.sid)
+            if (
+                view is not None
+                and view["state"] == state
+                and view.get("code") == code
+            ):
+                return view
+            time.sleep(0.01)
+        self.fail(
+            "Zustand "
+            + state
+            + "/"
+            + code
+            + " nicht erreicht: "
+            + repr(vibe_chat.job_view(self.runtime, self.sid))
+        )
+
+    def wait_persisted(self, state, code, timeout=5):
+        """Wartet, bis der Endzustand in der Auftragsdatei angekommen ist."""
+        deadline = time.time() + timeout
+        data = None
+        while time.time() < deadline:
+            try:
+                data = json.loads(self.job_file().read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+            if (
+                isinstance(data, dict)
+                and data.get("state") == state
+                and data.get("code") == code
+            ):
+                return data
+            time.sleep(0.01)
+        self.fail(
+            "Auftragsdatei zeigt nicht "
+            + state
+            + "/"
+            + code
+            + ": "
+            + repr(data)
+        )
+
+    def write_job_file(
+        self,
+        job_id="cj_neu",
+        state="error",
+        code="job.exit",
+        params=None,
+        message="Der Agent endete mit Fehler (Exit 7).",
+        session="",
+        timeout=300,
+        started=200.0,
+        ended=205.0,
+        generation=0,
+        owner_pid=None,
+        owner_instance=None,
+        agent_pid=None,
+        agent_pgid=None,
+    ):
+        """Schreibt einen persistierten Auftrag im vertraglichen Format.
+
+        ``generation`` wird mitgeschrieben; Besitzer- und Agentenfelder nur,
+        wenn gesetzt, so dass Aufrufer ohne Besitzerangabe einen Altbestand
+        ohne Besitzer erzeugen.
+        """
+        path = self.job_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": job_id,
+            "chat": self.sid,
+            "state": state,
+            "session": session,
+            "message": message,
+            "code": code,
+            "params": dict(params or {}),
+            "timeout": timeout,
+            "started": started,
+            "ended": ended,
+            "generation": generation,
+        }
+        if owner_pid is not None:
+            record["owner_pid"] = owner_pid
+        if owner_instance is not None:
+            record["owner_instance"] = str(owner_instance)
+        if agent_pid is not None:
+            record["agent_pid"] = int(agent_pid)
+        if agent_pgid is not None:
+            record["agent_pgid"] = int(agent_pgid)
+        path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        return record
+
+    def local_job(
+        self,
+        job_id="cj_lokal",
+        state="done",
+        started=100.0,
+        ended=105.0,
+        generation=0,
+        owner_pid=None,
+    ):
+        """Legt einen nur prozesslokalen Auftrag in ``JOBS`` ab."""
+        job = {
+            "id": job_id,
+            "chat": self.sid,
+            "runtime": str(self.runtime),
+            "state": state,
+            "session": "",
+            "message": "",
+            "code": "",
+            "params": {},
+            "cancelled": False,
+            "timeout": 300,
+            "started": started,
+            "ended": ended,
+            "generation": generation,
+            "owner_pid": owner_pid,
+            "proc": None,
+        }
+        with vibe_chat.JOBS_LOCK:
+            vibe_chat.JOBS[self.sid] = job
+        return job
+
+    def spawn_sleeping_child(self):
+        """Startet einen echten, schlafenden Kindprozess und räumt ihn auf."""
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        def cleanup():
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=5)
+
+        self.addCleanup(cleanup)
+        return child
+
+    def track_real_process(self, proc):
+        """Räumt einen echten Kindprozess auf, auch wenn er schon geerntet ist."""
+        def cleanup():
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            finally:
+                stream = getattr(proc, "stdout", None)
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+
+        self.addCleanup(cleanup)
+        return proc
+
+    def real_script_spawn(self, script):
+        """Startet ein echtes Python-Skript als Agentenersatz.
+
+        Der Rückgabewert ist ``(spawn, calls, spawned)``. ``spawn`` meldet sich
+        erst zurück, nachdem das Skript seine Signalbehandlung eingerichtet und
+        die Bereitschaftsdatei geschrieben hat; so läuft das Signal nicht mit
+        dem Interpreterstart um die Wette.
+        """
+        ready = Path(self.tmp.name) / ("ready-" + str(time.time_ns()))
+        calls = []
+        spawned = []
+
+        def spawn(argv, **kwargs):
+            calls.append(list(argv))
+            proc = subprocess.Popen(
+                [sys.executable, "-c", script, str(ready)], **kwargs
+            )
+            spawned.append(proc)
+            self.track_real_process(proc)
+            deadline = time.time() + 10
+            while not ready.exists():
+                if proc.poll() is not None:
+                    raise AssertionError(
+                        "Der Ersatzprozess endete vor der Bereitschaft: "
+                        + str(proc.returncode)
+                    )
+                if time.time() > deadline:
+                    proc.kill()
+                    raise AssertionError("Der Ersatzprozess wurde nicht bereit")
+                time.sleep(0.01)
+            return proc
+
+        return spawn, calls, spawned
+
+    def spawn_session_with_grandchild(self):
+        """Startet einen echten Sitzungsführer mit SIGTERM-trotzendem Enkel.
+
+        Der Rückgabewert ist ``(spawn, calls, spawned, ready, child_pid_file)``.
+        Der Führer ist Prozessgruppenführer (``start_new_session=True``),
+        schreibt seinen Enkel in dieselbe Gruppe und meldet sich erst bereit,
+        wenn das Enkelkind SIGTERM ignoriert und bereit ist. Ein späteres
+        SIGTERM beendet den Führer, während das Enkelkind in der Gruppe
+        weiterlebt. Die Aufräumfunktion tötet die gesamte Gruppe.
+        """
+        ready = Path(self.tmp.name) / ("group-ready-" + str(time.time_ns()))
+        child_pid_file = Path(str(ready) + ".child")
+        child_ready = Path(str(ready) + ".childready")
+        child_code = (
+            "import pathlib, signal, sys, time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "pathlib.Path(sys.argv[1]).write_text('r'); "
+            "time.sleep(60)"
+        )
+        script = (
+            "import pathlib, subprocess, sys, time\n"
+            "ready = pathlib.Path(sys.argv[1])\n"
+            "child_pid = pathlib.Path(str(ready) + '.child')\n"
+            "child_ready = pathlib.Path(str(ready) + '.childready')\n"
+            "child_code = " + repr(child_code) + "\n"
+            "child = subprocess.Popen(\n"
+            "    [sys.executable, '-c', child_code, str(child_ready)],\n"
+            "    stdout=subprocess.DEVNULL,\n"
+            "    stderr=subprocess.DEVNULL,\n"
+            ")\n"
+            "child_pid.write_text(str(child.pid))\n"
+            "deadline = time.time() + 10\n"
+            "while not child_ready.exists():\n"
+            "    if time.time() > deadline:\n"
+            "        raise SystemExit(1)\n"
+            "    time.sleep(0.01)\n"
+            "ready.write_text('ready')\n"
+            "while True:\n"
+            "    time.sleep(1)\n"
+        )
+        calls = []
+        spawned = []
+
+        def spawn(argv, **kwargs):
+            calls.append(list(argv))
+            proc = subprocess.Popen(
+                [sys.executable, "-c", script, str(ready)], **kwargs
+            )
+            spawned.append(proc)
+            pgid = proc.pid
+
+            def cleanup():
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                stream = getattr(proc, "stdout", None)
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+
+            self.addCleanup(cleanup)
+            deadline = time.time() + 10
+            while not ready.exists():
+                if proc.poll() is not None:
+                    raise AssertionError(
+                        "Der Gruppenführer endete vor der Bereitschaft: "
+                        + str(proc.returncode)
+                    )
+                if time.time() > deadline:
+                    raise AssertionError("Der Gruppenführer wurde nicht bereit")
+                time.sleep(0.01)
+            return proc
+
+        return spawn, calls, spawned, ready, child_pid_file
+
+    def pid_alive(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return True
+        return True
+
+    def group_alive(self, pgid):
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return True
+        return True
+
+    def fail_job_file_writes(self):
+        """Lässt Schreibvorgänge auf die Auftragsdatei scheitern."""
+        real_write_text = vibe_chat.vibe_storage.write_text
+        target = self.job_file()
+
+        def fail_write(path, text, *args, **kwargs):
+            if Path(path) == target:
+                raise OSError("Auftragsdatei nicht schreibbar")
+            return real_write_text(path, text, *args, **kwargs)
+
+        return mock.patch.object(
+            vibe_chat.vibe_storage, "write_text", side_effect=fail_write
         )
 
     def hint_of(self, spawn, user_text):
@@ -871,7 +1339,7 @@ class ChatJobTest(unittest.TestCase):
         beendet (``terminate``).
         """
         _job, proc, _spawn = self.start(block=True)
-        self.assertEqual("running", vibe_chat.job_view(self.sid)["state"])
+        self.assertEqual("running", vibe_chat.job_view(self.runtime, self.sid)["state"])
 
         view = vibe_chat.cancel_job(self.sid)
 
@@ -879,6 +1347,51 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.cancelled", view["code"])
         self.assertIsInstance(view["params"], dict)
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
+
+    def test_cancel_with_unconfirmed_termination_stays_running_and_blocks_restart(self):
+        """Vorbedingung: Ein lokaler Auftrag läuft mit einem Prozess, dessen
+        Beendigung sich weder nach SIGTERM noch nach Eskalation bestätigen
+        lässt.
+
+        Aktion: ``cancel_job`` aufrufen, die Sicht und die Auftragsdatei lesen
+        und sofort einen Ersatzstart versuchen.
+
+        Erwartung: Der Auftrag bleibt ``running`` und blockiert; es wird kein
+        ``job.cancelled`` persistiert, und der Ersatzstart wird ohne Spawn
+        abgewiesen.
+        """
+        proc = UnconfirmableProcess()
+        spawn = FakePopen(proc)
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+        self.assertEqual("running", job["state"], job)
+
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            view = vibe_chat.cancel_job(self.sid)
+
+        self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
+        self.assertIsNotNone(view)
+        self.assertEqual("running", view["state"], view)
+        self.assertNotEqual("job.cancelled", view.get("code"), view)
+        self.assertTrue(
+            proc.killed.is_set(), "Die fehlgeschlagene Beendigung wurde nicht eskaliert"
+        )
+        after = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(after)
+        self.assertEqual("running", after["state"], after)
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data.get("state"), data)
+        self.assertNotEqual("job.cancelled", data.get("code"), data)
+
+        retry_spawn = FakePopen(FakeProcess())
+        with self.assertRaises(ValueError):
+            vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=retry_spawn
+            )
+        self.assertEqual(
+            [],
+            retry_spawn.calls,
+            "Trotz unbestätigtem Abbruch wurde ein Ersatz gestartet",
+        )
 
     def test_timeout_marks_the_job_as_error_and_stops_the_process(self):
         """Vorbedingung: ``JOB_TIMEOUT`` ist kurz, der Ersatzprozess blockiert.
@@ -898,6 +1411,1513 @@ class ChatJobTest(unittest.TestCase):
                       "Die Zeitgrenze fehlt in den Parametern")
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
         self.assertTrue(view["message"], "Der Zeitfehler hat keine Meldung")
+
+    def test_terminal_states_are_persisted_and_readable_after_clearing_the_map(self):
+        """Vorbedingung: Ersatzprozesse für Timeout, Exit, Prozessfehler und
+        Abbruch; der lokale Auftragsspeicher ist danach verworfen.
+
+        Aktion: Je Endzustand einen Auftrag bis zum Abschluss fahren, die
+        Auftragsdatei unter ``<runtime>/chat/jobs/<sid>.json`` lesen und
+        anschließend ``JOBS`` leeren.
+
+        Erwartung: Jede Auftragsdatei trägt Kennung, Chat-ID, Zustand,
+        Sitzung, Meldung, Code, Parameter, Timeout und Zeitpunkte (ohne
+        Prozessobjekt) und ist auf rechtefähigen Dateisystemen 0600. Nach dem
+        Leeren der Map liefert ``job_view(runtime, sid)`` denselben
+        Endzustand samt Code und Parametern.
+        """
+        cases = (
+            ("timeout", "error", "job.timeout", {"seconds": "0.2"}),
+            ("exit", "error", "job.exit", {"code": "2"}),
+            ("failed", "error", "job.failed", {"detail": "kaputt"}),
+            ("cancelled", "cancelled", "job.cancelled", {}),
+        )
+        for label, state, code, params in cases:
+            with self.subTest(end="job." + label):
+                vibe_chat.JOBS.clear()
+                self.job_file().unlink(missing_ok=True)
+                expected_session = ""
+                if code == "job.timeout":
+                    with mock.patch.object(vibe_chat, "JOB_TIMEOUT", 0.2):
+                        _job, proc, _spawn = self.start(block=True)
+                    view = self.wait_job(state, code)
+                    self.assertTrue(
+                        proc.terminated.is_set(), "Der Prozess wurde nicht beendet"
+                    )
+                elif code == "job.exit":
+                    expected_session = "ses_ende"
+                    lines = [
+                        json.dumps(
+                            {"type": "session", "sessionID": expected_session}
+                        )
+                        + "\n"
+                    ]
+                    _job, _proc, _spawn = self.start(lines=lines, code=2)
+                    view = self.wait_job(state, code)
+                elif code == "job.failed":
+                    proc = BrokenProcess()
+                    self.procs.append(proc)
+                    vibe_chat.start_job(
+                        self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+                    )
+                    view = self.wait_job(state, code)
+                else:
+                    _job, _proc, _spawn = self.start(block=True)
+                    self.wait_state("running")
+                    vibe_chat.cancel_job(self.sid)
+                    view = self.wait_job(state, code)
+
+                self.assertEqual(state, view["state"])
+                self.assertEqual(code, view["code"])
+                self.assertEqual(params, view["params"])
+                self.assertTrue(view["message"], "Der Endzustand hat keine Meldung")
+                self.assertEqual(expected_session, view["session"])
+
+                data = self.wait_persisted(state, code)
+                for field in (
+                    "id",
+                    "chat",
+                    "state",
+                    "session",
+                    "message",
+                    "code",
+                    "params",
+                    "timeout",
+                    "started",
+                    "ended",
+                    "generation",
+                    "owner_pid",
+                    "owner_instance",
+                    "agent_pid",
+                    "agent_pgid",
+                ):
+                    self.assertIn(field, data, "Feld fehlt in der Auftragsdatei: " + field)
+                self.assertNotIn("proc", data, "Das Prozessobjekt wurde persistiert")
+                self.assertIsInstance(data["generation"], int, "Generation ist keine Ganzzahl")
+                self.assertGreaterEqual(data["generation"], 1, "Generation muss positiv sein")
+                self.assertEqual(
+                    os.getpid(),
+                    data["owner_pid"],
+                    "Der Besitzerprozess wurde nicht persistiert",
+                )
+                self.assertEqual(
+                    vibe_chat.OWNER_INSTANCE,
+                    data["owner_instance"],
+                    "Die Besitzerinstanz wurde nicht persistiert",
+                )
+                self.assertIsInstance(
+                    data["agent_pid"], int, "agent_pid ist keine Ganzzahl"
+                )
+                self.assertGreaterEqual(data["agent_pid"], 0, "agent_pid ist negativ")
+                self.assertIsInstance(
+                    data["agent_pgid"], int, "agent_pgid ist keine Ganzzahl"
+                )
+                self.assertGreaterEqual(data["agent_pgid"], 0, "agent_pgid ist negativ")
+                self.assertEqual(view["id"], data["id"])
+                self.assertEqual(self.sid, data["chat"])
+                self.assertEqual(state, data["state"])
+                self.assertEqual(code, data["code"])
+                self.assertEqual(params, data["params"])
+                self.assertEqual(view["message"], data["message"])
+                self.assertEqual(expected_session, data["session"])
+                self.assertAlmostEqual(
+                    0.2 if code == "job.timeout" else float(vibe_chat.JOB_TIMEOUT),
+                    float(data["timeout"]),
+                )
+                self.assertTrue(data["started"], "Startzeit fehlt")
+                self.assertTrue(data["ended"], "Endzeit fehlt")
+                if isinstance(data["started"], (int, float)) and isinstance(
+                    data["ended"], (int, float)
+                ):
+                    self.assertGreaterEqual(data["ended"], data["started"])
+                if self.modes:
+                    self.assertEqual(
+                        0o600,
+                        stat.S_IMODE(self.job_file().stat().st_mode),
+                        "Die Auftragsdatei ist nicht nur für den Eigentümer lesbar",
+                    )
+
+                vibe_chat.JOBS.clear()
+                persisted = vibe_chat.job_view(self.runtime, self.sid)
+                self.assertIsNotNone(
+                    persisted, "Der Endzustand ging beim Verwerfen der Map verloren"
+                )
+                for field in ("id", "state", "session", "message", "code", "params"):
+                    self.assertEqual(
+                        view[field],
+                        persisted.get(field),
+                        "Abweichendes Feld nach Map-Wechsel: " + field,
+                    )
+
+    def test_spawn_failure_is_persisted_as_a_failed_job(self):
+        """Vorbedingung: Der Prozessstart scheitert mit einem Betriebsfehler.
+
+        Aktion: Auftrag starten und danach den lokalen Auftragsspeicher leeren.
+
+        Erwartung: Der Auftrag endet als ``error`` mit Code ``job.failed`` und
+        der Fehlermeldung; derselbe Endzustand ist aus der Auftragsdatei ohne
+        lokale Map lesbar.
+        """
+        spawn = mock.Mock(side_effect=OSError("kein Start"))
+
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+
+        self.assertEqual("error", job["state"])
+        self.assertEqual("job.failed", job["code"])
+        self.assertEqual({"detail": "kein Start"}, job["params"])
+        self.assertTrue(job["message"])
+        data = self.wait_persisted("error", "job.failed")
+        self.assertEqual(job["id"], data["id"])
+        self.assertEqual(self.sid, data["chat"])
+        self.assertEqual({"detail": "kein Start"}, data["params"])
+        self.assertIsInstance(data.get("generation"), int, data)
+        self.assertGreaterEqual(data["generation"], 1, data)
+        self.assertEqual(os.getpid(), data.get("owner_pid"), data)
+        self.assertEqual(
+            vibe_chat.OWNER_INSTANCE, data.get("owner_instance"), data
+        )
+        self.assertIsInstance(data.get("agent_pid"), int, data)
+        self.assertGreaterEqual(data["agent_pid"], 0, data)
+        self.assertIsInstance(data.get("agent_pgid"), int, data)
+        self.assertGreaterEqual(data["agent_pgid"], 0, data)
+
+        vibe_chat.JOBS.clear()
+        persisted = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(persisted)
+        self.assertEqual("error", persisted["state"])
+        self.assertEqual("job.failed", persisted["code"])
+        self.assertEqual({"detail": "kein Start"}, persisted["params"])
+        self.assertEqual(job["message"], persisted["message"])
+
+    def test_running_job_state_is_persisted_for_a_second_process(self):
+        """Vorbedingung: Ein blockierender Auftrag läuft.
+
+        Aktion: Die Auftragsdatei lesen und mit geleerter Map ``job_view``
+        abfragen.
+
+        Erwartung: Schon der laufende Zustand steht samt Kennung, Chat-ID,
+        Timeout und Startzeit in der Datei; ohne lokale Map ist derselbe
+        Auftrag sichtbar.
+        """
+        _job, _proc, _spawn = self.start(block=True)
+        view = self.wait_state("running")
+
+        data = self.wait_persisted("running", "")
+        self.assertEqual(view["id"], data["id"])
+        self.assertEqual(self.sid, data["chat"])
+        self.assertEqual("running", data["state"])
+        self.assertTrue(data["started"])
+        self.assertAlmostEqual(float(vibe_chat.JOB_TIMEOUT), float(data["timeout"]))
+        self.assertIsInstance(data.get("generation"), int, data)
+        self.assertGreaterEqual(data["generation"], 1, data)
+        self.assertEqual(os.getpid(), data.get("owner_pid"), data)
+        self.assertEqual(
+            vibe_chat.OWNER_INSTANCE, data.get("owner_instance"), data
+        )
+        self.assertIsInstance(data.get("agent_pid"), int, data)
+        self.assertGreaterEqual(data["agent_pid"], 0, data)
+        self.assertIsInstance(data.get("agent_pgid"), int, data)
+        self.assertGreaterEqual(data["agent_pgid"], 0, data)
+
+        saved = dict(vibe_chat.JOBS)
+        vibe_chat.JOBS.clear()
+        try:
+            other = vibe_chat.job_view(self.runtime, self.sid)
+        finally:
+            vibe_chat.JOBS.update(saved)
+        self.assertIsNotNone(other, "Der laufende Auftrag ist ohne lokale Map unsichtbar")
+        self.assertEqual(view["id"], other["id"])
+        self.assertEqual("running", other["state"])
+        vibe_chat.cancel_job(self.sid)
+        self.wait_persisted("cancelled", "job.cancelled")
+
+    def test_newer_persisted_job_wins_over_a_stale_local_entry(self):
+        """Vorbedingung: Ein älterer lokaler Auftrag (Generation 1) steht in
+        ``JOBS``; die Auftragsdatei enthält einen neueren Auftrag (Generation 2)
+        mit anderer Kennung und Endzustand.
+
+        Aktion: ``job_view(runtime, sid)`` abfragen; danach die Generationen
+        umkehren (lokaler Auftrag Generation 3, Datei Generation 2).
+
+        Erwartung: Bei neuerer Datei gewinnt der persistierte Auftrag samt
+        Zustand, Code und Parametern. Ist der lokale Auftrag neuer, bleibt er
+        maßgeblich. So verdeckt ein veralteter Prozessspeicher keinen
+        neueren Auftrag einer anderen Dashboard-Instanz.
+        """
+        self.local_job(
+            job_id="cj_lokal",
+            state="done",
+            started=100.0,
+            ended=105.0,
+            generation=1,
+        )
+        self.write_job_file(
+            job_id="cj_neu",
+            state="error",
+            code="job.exit",
+            params={"code": "7"},
+            message="Der Agent endete mit Fehler (Exit 7).",
+            session="ses_neu",
+            started=200.0,
+            ended=205.0,
+            generation=2,
+            owner_pid=os.getpid(),
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_neu", view["id"])
+        self.assertEqual("error", view["state"])
+        self.assertEqual("job.exit", view["code"])
+        self.assertEqual({"code": "7"}, view["params"])
+        self.assertEqual("ses_neu", view["session"])
+
+        self.local_job(
+            job_id="cj_lokal",
+            state="done",
+            started=100.0,
+            ended=105.0,
+            generation=3,
+        )
+        self.write_job_file(
+            job_id="cj_alt",
+            state="done",
+            code="",
+            params={},
+            message="",
+            started=50.0,
+            ended=55.0,
+            generation=2,
+            owner_pid=os.getpid(),
+        )
+        local = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertEqual("cj_lokal", local["id"], local)
+        self.assertEqual("done", local["state"], local)
+
+    def test_generation_beats_equal_timestamps_and_nonzero_ended(self):
+        """Vorbedingung: Ein älterer lokaler Auftrag (Generation 1) endete mit
+        Zeitstempel und Endzeit; die Datei enthält einen neueren laufenden
+        Auftrag (Generation 2) mit identischem Start und ``ended=0``.
+
+        Aktion: ``job_view`` abfragen; danach die Generationen umkehren, sodass
+        der lokale Auftrag neuer ist und die Datei trotz höherer Endzeit älter
+        bleibt.
+
+        Erwartung: Die höhere Generation gewinnt unabhängig von gleichen
+        Wanduhrzeiten und davon, dass der laufende neuere Auftrag noch keine
+        Endzeit hat. Umgekehrt verliert eine ältere Datei auch mit größerem
+        ``ended`` gegen den neueren lokalen Auftrag.
+        """
+        self.local_job(
+            job_id="cj_alt",
+            state="done",
+            started=200.0,
+            ended=500.5,
+            generation=1,
+        )
+        self.write_job_file(
+            job_id="cj_neu",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=200.0,
+            ended=0,
+            generation=2,
+            owner_pid=os.getpid(),
+            owner_instance=vibe_chat.OWNER_INSTANCE,
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_neu", view["id"])
+        self.assertEqual("running", view["state"])
+
+        self.local_job(
+            job_id="cj_lokal",
+            state="done",
+            started=200.0,
+            ended=105.0,
+            generation=3,
+        )
+        self.write_job_file(
+            job_id="cj_alt",
+            state="error",
+            code="job.exit",
+            params={"code": "7"},
+            message="Fehler",
+            started=200.0,
+            ended=999.0,
+            generation=2,
+            owner_pid=os.getpid(),
+        )
+
+        local = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertEqual("cj_lokal", local["id"], local)
+        self.assertEqual("done", local["state"], local)
+
+    def test_same_generation_orders_versions_by_ended_not_across_jobs(self):
+        """Vorbedingung: Zuerst tragen lokaler und persistierter Auftrag
+        dieselbe Kennung und Generation; der lokale ist ``running`` mit
+        ``ended=0``, der persistierte ist terminal mit späterer Endzeit.
+        Danach haben lokaler und persistierter Auftrag dieselbe Generation,
+        aber verschiedene Kennungen; die Datei hat die weit größere Endzeit.
+
+        Aktion: ``job_view`` jeweils abfragen.
+
+        Erwartung: Bei gleicher Kennung und Generation gewinnt die spätere
+        Endzeit (terminaler Zustand). Bei verschiedenen Kennungen darf
+        ``ended`` nicht entscheiden; der lokale Auftrag bleibt maßgeblich.
+        """
+        self.local_job(
+            job_id="cj_gleich",
+            state="running",
+            started=200.0,
+            ended=0,
+            generation=4,
+        )
+        self.write_job_file(
+            job_id="cj_gleich",
+            state="error",
+            code="job.exit",
+            params={"code": "2"},
+            message="Der Agent endete mit Fehler (Exit 2).",
+            started=200.0,
+            ended=205.0,
+            generation=4,
+            owner_pid=os.getpid(),
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertEqual("cj_gleich", view["id"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.exit", view["code"], view)
+
+        self.local_job(
+            job_id="cj_lokal",
+            state="done",
+            started=200.0,
+            ended=10.0,
+            generation=5,
+        )
+        self.write_job_file(
+            job_id="cj_fremd",
+            state="error",
+            code="job.exit",
+            params={"code": "2"},
+            message="Fehler",
+            started=200.0,
+            ended=999.0,
+            generation=5,
+            owner_pid=os.getpid(),
+        )
+
+        local = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertEqual("cj_lokal", local["id"], local)
+        self.assertEqual("done", local["state"], local)
+
+    def test_records_without_generation_default_to_zero(self):
+        """Vorbedingung: Die Auftragsdatei ist ein Altbestand ohne
+        ``generation``-Feld, aber mit späteren Zeitstempeln; der lokale
+        Auftrag hat Generation 1 und ältere Zeitstempel.
+
+        Aktion: ``job_view`` abfragen.
+
+        Erwartung: Die fehlende Generation zählt als 0; der lokale Auftrag mit
+        Generation 1 gewinnt, statt aus Zeitstempeln eine Generation
+        abzuleiten.
+        """
+        self.write_job_file(
+            job_id="cj_alt",
+            state="error",
+            code="job.exit",
+            params={"code": "7"},
+            message="Fehler",
+            started=999.0,
+            ended=1999.0,
+            generation=0,
+            owner_pid=os.getpid(),
+        )
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        data.pop("generation", None)
+        self.job_file().write_text(
+            json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        self.local_job(
+            job_id="cj_lokal",
+            state="done",
+            started=100.0,
+            ended=105.0,
+            generation=1,
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_lokal", view["id"], view)
+        self.assertEqual("done", view["state"], view)
+
+    def test_clock_regression_keeps_generation_monotonic(self):
+        """Vorbedingung: Zwei Aufträge nacheinander; die gemockte Wanduhr
+        liefert beim zweiten Start eine kleinere Zeit als beim ersten.
+
+        Aktion: Ersten Auftrag abschließen, zweiten mit blockierendem Prozess
+        starten, dann ``job_view`` abfragen und einen dritten Start versuchen.
+
+        Erwartung: Die Generation des zweiten Auftrags ist größer; ``job_view``
+        und der Startschutz sehen den zweiten (laufenden) Auftrag und nicht den
+        ersten. Der dritte Start wird abgelehnt und spawnt nicht.
+        """
+        now = time.time()
+        with mock.patch.object(vibe_chat.time, "time", return_value=now):
+            first, _first_proc, _first_spawn = self.start()
+        self.wait_state("done")
+        first_data = self.wait_persisted("done", "")
+        self.assertIsInstance(first_data.get("generation"), int, first_data)
+        self.assertGreaterEqual(first_data["generation"], 1, first_data)
+
+        with mock.patch.object(vibe_chat.time, "time", return_value=now - 50.0):
+            second, _second_proc, _second_spawn = self.start(block=True)
+        running = self.wait_persisted("running", "")
+
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(second["id"], running["id"], running)
+        self.assertGreater(
+            running["generation"],
+            first_data["generation"],
+            "Die Generation muss trotz rückwärts laufender Uhr steigen",
+        )
+        self.assertLess(
+            running["started"],
+            first_data["started"],
+            "Der Test benötigt eine tatsächlich rückwärts laufende Startzeit",
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual(second["id"], view["id"], view)
+        self.assertEqual("running", view["state"], view)
+
+        third_proc = FakeProcess()
+        self.procs.append(third_proc)
+        third_spawn = FakePopen(third_proc)
+        with self.assertRaises(ValueError):
+            vibe_chat.start_job(
+                self.runtime, self.sid, "Dritter", popen=third_spawn
+            )
+        self.assertEqual(
+            [], third_spawn.calls, "Der Schutz sah nicht den zweiten Auftrag"
+        )
+        vibe_chat.cancel_job(self.sid)
+        self.wait_persisted("cancelled", "job.cancelled")
+
+    def test_delayed_old_writer_does_not_overwrite_a_newer_persisted_job(self):
+        """Vorbedingung: Ein alter Auftrag (Generation n) läuft; seine
+        Persistierung ist durch den blockierenden Prozess angehalten. Danach
+        wird ein neuerer Auftrag (Generation n+1) in die Auftragsdatei
+        geschrieben.
+
+        Aktion: Den alten Auftrag abbrechen, sodass sein Schreiber jetzt den
+        Endzustand persistieren will; anschließend Datei und ``job_view``
+        lesen.
+
+        Erwartung: Der ältere Schreiber wird abgelehnt; Datei und Sicht bleiben
+        beim neueren Auftrag samt Zustand und Code.
+        """
+        _job, _proc, _spawn = self.start(block=True)
+        self.wait_state("running")
+        running = json.loads(self.job_file().read_text(encoding="utf-8"))
+        old_generation = running["generation"]
+        self.assertIsInstance(old_generation, int)
+        newer_generation = old_generation + 1
+        self.write_job_file(
+            job_id="cj_neu",
+            state="error",
+            code="job.exit",
+            params={"code": "9"},
+            message="Der neue Auftrag endete mit Fehler (Exit 9).",
+            session="ses_neu",
+            started=running["started"],
+            ended=running["started"] + 5.0,
+            generation=newer_generation,
+            owner_pid=os.getpid(),
+        )
+
+        vibe_chat.cancel_job(self.sid)
+
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("cj_neu", data["id"], data)
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual("job.exit", data["code"], data)
+        self.assertEqual(newer_generation, data["generation"], data)
+        self.assertEqual("ses_neu", data["session"], data)
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual("cj_neu", view["id"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.exit", view["code"], view)
+
+    def test_post_terminal_session_capture_does_not_persist_or_overwrite(self):
+        """Vorbedingung: Ein lokaler und persistierter Auftrag derselben
+        Generation ist bereits terminal und hat keine opencode-Session; danach
+        liegt ein neuerer persistierter Auftrag (Generation +1) mit eigener
+        Session vor.
+
+        Aktion: Jeweils ``_capture_session`` mit einer späten Session-ID auf
+        den terminalen alten Auftrag anwenden.
+
+        Erwartung: Der terminale Auftrag wird nicht fortgeschrieben; Datei und
+        Sicht behalten die leere Session. Der zweite späte Capture-Versuch
+        überschreibt den neueren persistierten Auftrag nicht.
+        """
+        old = self.local_job(
+            job_id="cj_alt",
+            state="error",
+            started=200.0,
+            ended=205.0,
+            generation=1,
+            owner_pid=os.getpid(),
+        )
+        self.write_job_file(
+            job_id="cj_alt",
+            state="error",
+            code="job.exit",
+            params={"code": "7"},
+            message="Fehler",
+            session="",
+            started=200.0,
+            ended=205.0,
+            generation=1,
+            owner_pid=os.getpid(),
+        )
+
+        vibe_chat._capture_session(old, "ses_spaet")
+
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("", data["session"], data)
+        self.assertEqual("error", data["state"], data)
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual("", view["session"], view)
+        self.assertEqual("cj_alt", view["id"], view)
+
+        fresh = self.local_job(
+            job_id="cj_alt2",
+            state="error",
+            started=200.0,
+            ended=205.0,
+            generation=1,
+            owner_pid=os.getpid(),
+        )
+        self.write_job_file(
+            job_id="cj_neu",
+            state="done",
+            code="",
+            params={},
+            message="",
+            session="ses_neu",
+            started=300.0,
+            ended=305.0,
+            generation=2,
+            owner_pid=os.getpid(),
+        )
+
+        vibe_chat._capture_session(fresh, "ses_noch_spaeter")
+
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("cj_neu", data["id"], data)
+        self.assertEqual("done", data["state"], data)
+        self.assertEqual("ses_neu", data["session"], data)
+        self.assertEqual(2, data["generation"], data)
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual("cj_neu", view["id"], view)
+        self.assertEqual("ses_neu", view["session"], view)
+
+    def test_start_job_rejects_a_persisted_running_job_without_local_entry(self):
+        """Vorbedingung: Leere lokale ``JOBS``; die Auftragsdatei meldet einen
+        laufenden Altbestand ohne Besitzerangabe (``owner_pid`` fehlt).
+
+        Aktion: ``job_view`` abfragen und ``start_job`` mit einem Ersatz-Spawn
+        aufrufen.
+
+        Erwartung: Der Altbestand bleibt als ``running`` sichtbar; ``start_job``
+        endet mit ``ValueError`` und kein Spawn. Ohne Besitzerinfo ist der
+        Besitzer unbekannt und der Laufzustand bleibt sicher blockierend.
+        """
+        self.write_job_file(
+            job_id="cj_fremd",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+        )
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(view)
+        self.assertEqual("running", view["state"], view)
+        spawn = FakePopen(FakeProcess())
+
+        with self.assertRaises(ValueError):
+            vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+
+        self.assertEqual([], spawn.calls, "Trotz laufendem Fremdauftrag wurde gestartet")
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data["state"], data)
+
+    def test_orphaned_running_job_with_dead_owner_is_recovered(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag (Generation 3)
+        gehört einem nachweislich beendeten Prozess; die lokale ``JOBS``-Map
+        ist leer.
+
+        Aktion: ``job_view`` abfragen, dann einen neuen Auftrag starten.
+
+        Erwartung: Der verwaiste Laufzustand wird als terminaler Fehler mit
+        lokalem Code ``job.failed`` samt nichtleerer Meldung und Parametern
+        abgeglichen und persistiert. ``start_job`` startet genau einen Prozess
+        mit höherer Generation als der alte Auftrag.
+        """
+        closed = subprocess.Popen([sys.executable, "-c", "pass"])
+        closed.wait(timeout=10)
+        dead_pid = closed.pid
+        if os.name == "posix":
+            with self.assertRaises(ProcessLookupError):
+                os.kill(dead_pid, 0)
+        self.write_job_file(
+            job_id="cj_tot",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=3,
+            owner_pid=dead_pid,
+        )
+        vibe_chat.JOBS.clear()
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_tot", view["id"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
+        self.assertTrue(view["message"], "Der wiederhergestellte Fehler hat keine Meldung")
+        self.assertIsInstance(view["params"], dict, view)
+        self.assertTrue(view["params"], "Der wiederhergestellte Fehler hat keine Parameter")
+
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual("job.failed", data["code"], data)
+        self.assertTrue(data["message"], data)
+        self.assertIsInstance(data["params"], dict, data)
+        self.assertTrue(data["params"], data)
+        self.assertEqual(3, data["generation"], data)
+
+        spawn = FakePopen(FakeProcess())
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=spawn
+        )
+
+        self.assertEqual(1, len(spawn.calls), "Der neue Auftrag startete nicht einmal")
+        self.assertNotEqual("cj_tot", job["id"])
+        self.wait_state("done")
+        new_data = self.wait_persisted("done", "")
+        self.assertEqual(job["id"], new_data["id"])
+        self.assertGreater(
+            new_data["generation"],
+            3,
+            "Die neue Generation muss über dem verwaisten Auftrag liegen",
+        )
+        self.assertEqual(os.getpid(), new_data["owner_pid"])
+        self.assertEqual(
+            vibe_chat.OWNER_INSTANCE, new_data.get("owner_instance"), new_data
+        )
+        self.assertIsInstance(new_data.get("agent_pid"), int, new_data)
+        self.assertGreaterEqual(new_data["agent_pid"], 0, new_data)
+        self.assertIsInstance(new_data.get("agent_pgid"), int, new_data)
+        self.assertGreaterEqual(new_data["agent_pgid"], 0, new_data)
+
+    def test_surviving_orphan_agent_keeps_running_until_child_exits(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag stammt von einer
+        anderen Instanz oder einem nachweislich beendeten Besitzer; sein
+        Agentenkind lebt aber noch (``agent_pid``). Die lokale Map ist leer.
+
+        Aktion: ``job_view`` und ``start_job`` abfragen, dann das Kind beenden
+        und erneut ``job_view`` sowie ``start_job`` abfragen.
+
+        Erwartung: Solange das Kind lebt, bleibt der Auftrag ``running`` und
+        blockiert einen Ersatzstart ohne Spawn. Nach dem Ende des Kindes wird
+        er als ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt
+        mit höherer Generation.
+        """
+        closed = subprocess.Popen([sys.executable, "-c", "pass"])
+        closed.wait(timeout=10)
+        dead_pid = closed.pid
+        variants = (
+            ("toter_altbesitzer", {"owner_pid": dead_pid}),
+            (
+                "alte_besitzerinstanz",
+                {"owner_pid": os.getpid(), "owner_instance": "old-instance"},
+            ),
+        )
+        for label, owner in variants:
+            with self.subTest(owner=label):
+                vibe_chat.JOBS.clear()
+                self.job_file().unlink(missing_ok=True)
+                child = self.spawn_sleeping_child()
+                old_generation = 4
+                self.write_job_file(
+                    job_id="cj_lebt",
+                    state="running",
+                    code="",
+                    params={},
+                    message="",
+                    started=time.time(),
+                    ended=0,
+                    generation=old_generation,
+                    agent_pid=child.pid,
+                    **owner,
+                )
+
+                view = vibe_chat.job_view(self.runtime, self.sid)
+                self.assertIsNotNone(view)
+                self.assertEqual("cj_lebt", view["id"], view)
+                self.assertEqual("running", view["state"], view)
+
+                spawn = FakePopen(FakeProcess())
+                with self.assertRaises(ValueError):
+                    vibe_chat.start_job(
+                        self.runtime, self.sid, "Hallo", popen=spawn
+                    )
+                self.assertEqual(
+                    [], spawn.calls, "Trotz lebendigem Agentenkind wurde gestartet"
+                )
+                data = json.loads(self.job_file().read_text(encoding="utf-8"))
+                self.assertEqual("running", data["state"], data)
+                self.assertEqual(child.pid, data.get("agent_pid"), data)
+
+                child.terminate()
+                child.wait(timeout=10)
+
+                reconciled = vibe_chat.job_view(self.runtime, self.sid)
+                self.assertIsNotNone(reconciled)
+                self.assertEqual("error", reconciled["state"], reconciled)
+                self.assertEqual("job.failed", reconciled["code"], reconciled)
+                self.assertTrue(reconciled["message"])
+                self.assertTrue(reconciled["params"])
+
+                new_spawn = FakePopen(FakeProcess())
+                job = vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=new_spawn
+                )
+                self.assertEqual(
+                    1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
+                )
+                self.assertNotEqual("cj_lebt", job["id"])
+                self.wait_state("done")
+                new_data = self.wait_persisted("done", "")
+                self.assertGreater(
+                    new_data["generation"],
+                    old_generation,
+                    "Die neue Generation muss über dem verwaisten Auftrag liegen",
+                )
+                self.assertEqual(
+                    vibe_chat.OWNER_INSTANCE,
+                    new_data.get("owner_instance"),
+                    new_data,
+                )
+                self.assertIsInstance(new_data.get("agent_pid"), int, new_data)
+                self.assertIsInstance(new_data.get("agent_pgid"), int, new_data)
+                self.assertGreaterEqual(new_data["agent_pgid"], 0, new_data)
+
+    @unittest.skipUnless(
+        os.name == "posix" and Path("/proc").is_dir(),
+        "Prozessgruppen und Zombie-Prüfung brauchen POSIX mit /proc",
+    )
+    def test_orphan_group_survives_reaped_leader_until_grandchild_exits(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag einer alten
+        Besitzerinstanz nennt einen Prozessgruppenführer (``agent_pid``) und
+        dessen Gruppe (``agent_pgid``); der Führer ist beendet (Zombie), sein
+        SIGTERM-trotzendes Enkelkind lebt aber in derselben Gruppe weiter.
+
+        Aktion: ``job_view`` und ``start_job`` abfragen, dann das Enkelkind
+        beenden und die Gruppe verschwinden lassen, erneut ``job_view`` und
+        ``start_job`` abfragen.
+
+        Erwartung: Solange die Gruppe lebt, bleibt der Auftrag ``running`` und
+        blockiert einen Ersatzstart ohne Spawn, auch nachdem der tote Führer
+        geerntet wurde. Ist die Gruppe fort, wird er als
+        ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt mit
+        höherer Generation.
+        """
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        spawn, _calls, spawned, _ready, child_pid_file = (
+            self.spawn_session_with_grandchild()
+        )
+        leader = spawn(
+            ["dummy"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+        self.assertEqual(1, len(spawned))
+        grandchild = int(child_pid_file.read_text(encoding="utf-8"))
+        old_generation = 8
+        self.write_job_file(
+            job_id="cj_gruppe",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=old_generation,
+            owner_pid=os.getpid(),
+            owner_instance="old-instance",
+            agent_pid=leader.pid,
+            agent_pgid=leader.pid,
+        )
+
+        def state_of(pid):
+            try:
+                stat_text = Path("/proc/" + str(pid) + "/stat").read_text(
+                    encoding="utf-8"
+                )
+            except OSError:
+                return ""
+            end = stat_text.rfind(")")
+            return stat_text[end + 2 : end + 3] if end >= 0 else ""
+
+        leader.terminate()
+        deadline = time.time() + 5
+        while time.time() < deadline and state_of(leader.pid) != "Z":
+            time.sleep(0.01)
+        self.assertEqual("Z", state_of(leader.pid), "Der Führer war nicht beendet")
+        self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind lebte nicht")
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_gruppe", view["id"], view)
+        self.assertEqual("running", view["state"], view)
+        self.assertIsNotNone(
+            leader.poll(),
+            "Der tote Führer wurde bei der Lebendprüfung nicht geerntet",
+        )
+
+        spawn2 = FakePopen(FakeProcess())
+        with self.assertRaises(ValueError):
+            vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn2)
+        self.assertEqual(
+            [], spawn2.calls, "Trotz lebendiger Prozessgruppe wurde gestartet"
+        )
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data.get("state"), data)
+        self.assertEqual(leader.pid, data.get("agent_pid"), data)
+        self.assertEqual(leader.pid, data.get("agent_pgid"), data)
+
+        os.kill(grandchild, signal.SIGKILL)
+        deadline = time.time() + 5
+        while time.time() < deadline and self.group_alive(leader.pid):
+            time.sleep(0.01)
+        self.assertFalse(
+            self.group_alive(leader.pid), "Die Prozessgruppe des Enkelkinds blieb bestehen"
+        )
+
+        reconciled = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(reconciled)
+        self.assertEqual("error", reconciled["state"], reconciled)
+        self.assertEqual("job.failed", reconciled["code"], reconciled)
+        self.assertTrue(reconciled["message"])
+        self.assertTrue(reconciled["params"])
+
+        new_spawn = FakePopen(FakeProcess())
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=new_spawn)
+        self.assertEqual(
+            1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
+        )
+        self.assertNotEqual("cj_gruppe", job["id"])
+        self.wait_state("done")
+        new_data = self.wait_persisted("done", "")
+        self.assertGreater(
+            new_data["generation"],
+            old_generation,
+            "Die neue Generation muss über dem verwaisten Auftrag liegen",
+        )
+        self.assertIsInstance(new_data.get("agent_pgid"), int, new_data)
+
+    def test_exec_restart_with_same_pid_and_dead_agent_is_recovered(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
+        (noch lebende) PID wie der Testprozess, aber eine alte
+        ``owner_instance``; sein Agent ist nicht mehr am Leben. Die lokale Map
+        ist leer.
+
+        Aktion: ``job_view`` abfragen und einen neuen Auftrag starten.
+
+        Erwartung: Der Laufzustand wird als ``error``/``job.failed``
+        abgeglichen und persistiert; ``start_job`` startet einen neuen Auftrag
+        mit höherer Generation.
+        """
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        old_generation = 5
+        self.write_job_file(
+            job_id="cj_exec",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=old_generation,
+            owner_pid=os.getpid(),
+            owner_instance="old-instance",
+            agent_pid=0,
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_exec", view["id"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
+        self.assertTrue(view["message"])
+        self.assertTrue(view["params"])
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual("job.failed", data["code"], data)
+
+        spawn = FakePopen(FakeProcess())
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+        self.assertEqual(1, len(spawn.calls), "Der neue Auftrag startete nicht einmal")
+        self.assertNotEqual("cj_exec", job["id"])
+        self.wait_state("done")
+        new_data = self.wait_persisted("done", "")
+        self.assertGreater(
+            new_data["generation"],
+            old_generation,
+            "Die neue Generation muss über dem alten Auftrag liegen",
+        )
+
+    @unittest.skipUnless(
+        os.name == "posix" and Path("/proc").is_dir(),
+        "Zombie-Prüfung braucht POSIX mit /proc",
+    )
+    def test_exec_restart_reconciles_unreaped_exited_agent_child(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
+        (noch lebende) PID wie der Testprozess, aber eine alte
+        ``owner_instance``; sein ``agent_pid`` ist ein echter Kindprozess, der
+        beendet ist, aber vom Test nicht geerntet wurde (Zombie).
+
+        Aktion: Den Zombie-Zustand prüfen, ``job_view`` abfragen und einen
+        neuen Auftrag starten.
+
+        Erwartung: Der ungeerntete tote Kindprozess gilt als tot, wird
+        geerntet und der Auftrag als ``error``/``job.failed`` abgeglichen; ein
+        neuer Start gelingt mit höherer Generation.
+        """
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        child = subprocess.Popen(
+            [sys.executable, "-c", "pass"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.track_real_process(child)
+
+        def state_of(pid):
+            try:
+                stat_text = Path("/proc/" + str(pid) + "/stat").read_text(
+                    encoding="utf-8"
+                )
+            except OSError:
+                return ""
+            end = stat_text.rfind(")")
+            return stat_text[end + 2 : end + 3] if end >= 0 else ""
+
+        deadline = time.time() + 5
+        while time.time() < deadline and state_of(child.pid) != "Z":
+            time.sleep(0.01)
+        self.assertEqual(
+            "Z",
+            state_of(child.pid),
+            "Der Kindprozess war vor dem Aufruf nicht als Zombie sichtbar",
+        )
+        old_generation = 7
+        self.write_job_file(
+            job_id="cj_zombie",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=old_generation,
+            owner_pid=os.getpid(),
+            owner_instance="old-instance",
+            agent_pid=child.pid,
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_zombie", view["id"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
+        self.assertTrue(view["message"])
+        self.assertTrue(view["params"])
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual("job.failed", data["code"], data)
+
+        spawn = FakePopen(FakeProcess())
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+        self.assertEqual(1, len(spawn.calls), "Der neue Auftrag startete nicht einmal")
+        self.assertNotEqual("cj_zombie", job["id"])
+        self.wait_state("done")
+        new_data = self.wait_persisted("done", "")
+        self.assertGreater(
+            new_data["generation"],
+            old_generation,
+            "Die neue Generation muss über dem Zombie-Auftrag liegen",
+        )
+
+    def test_same_owner_instance_running_job_is_not_reconciled(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag stammt aus
+        derselben Prozessinstanz (``owner_instance``) wie der aktuelle Prozess;
+        ``agent_pid`` ist 0. Die lokale Map ist leer.
+
+        Aktion: ``job_view`` und ``start_job`` abfragen.
+
+        Erwartung: Der Auftrag bleibt ``running`` und blockiert einen
+        Ersatzstart ohne Spawn.
+        """
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        self.write_job_file(
+            job_id="cj_diese",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=6,
+            owner_pid=os.getpid(),
+            owner_instance=vibe_chat.OWNER_INSTANCE,
+            agent_pid=0,
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_diese", view["id"], view)
+        self.assertEqual("running", view["state"], view)
+        spawn = FakePopen(FakeProcess())
+        with self.assertRaises(ValueError):
+            vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+        self.assertEqual(
+            [], spawn.calls, "Trotz laufendem Auftrag dieser Instanz wurde gestartet"
+        )
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data["state"], data)
+
+    def test_initial_running_persist_failure_stops_process_and_allows_retry(self):
+        """Vorbedingung: Der Schreibvorgang der ersten ``running``-Datei
+        scheitert nach dem Spawn; danach ist der Schreibvorgang wieder möglich.
+
+        Aktion: ``start_job`` mit einem blockierenden Ersatzprozess starten,
+        den lokalen Zustand kurz abwarten, ``JOBS`` leeren und erneut starten.
+
+        Erwartung: Der gespawnte Prozess wird beendet, es wird kein Monitor
+        gestartet (der Fehlerzustand bleibt stabil), lokal entsteht ein
+        lokalisierbarer ``error``/``job.failed``-Auftrag mit Meldung und
+        Parametern und keine laufende Datei. Der erneute Start gelingt und
+        spawnt.
+        """
+        real_write_text = vibe_chat.vibe_storage.write_text
+        target = self.job_file()
+
+        def fail_job_write(path, text, *args, **kwargs):
+            if Path(path) == target:
+                raise OSError("Auftragsdatei nicht schreibbar")
+            return real_write_text(path, text, *args, **kwargs)
+
+        proc = FakeProcess(block=True)
+        self.procs.append(proc)
+        spawn = FakePopen(proc)
+        with mock.patch.object(
+            vibe_chat.vibe_storage, "write_text", side_effect=fail_job_write
+        ):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+
+            self.assertEqual(
+                1, len(spawn.calls), "Der Start erreichte den Spawn nicht"
+            )
+            self.assertTrue(
+                proc.terminated.is_set(),
+                "Der gestartete Prozess wurde beim Persistenzfehler nicht beendet",
+            )
+            self.assertEqual("error", job["state"], job)
+            self.assertEqual("job.failed", job["code"], job)
+            self.assertTrue(job["message"], "Der Persistenzfehler hat keine Meldung")
+            self.assertIsInstance(job["params"], dict, job)
+            self.assertTrue(job["params"], "Der Persistenzfehler hat keine Parameter")
+
+            local = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(local)
+            self.assertEqual("error", local["state"], local)
+            self.assertEqual("job.failed", local["code"], local)
+            self.assertTrue(local["message"], local)
+            self.assertTrue(local["params"], local)
+
+            if self.job_file().exists():
+                data = json.loads(self.job_file().read_text(encoding="utf-8"))
+                self.assertNotEqual("running", data.get("state"), data)
+
+            time.sleep(0.2)
+            after = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertEqual(
+                "error",
+                after["state"],
+                "Ein Hintergrundthread hat den Fehlerzustand überschrieben: "
+                + repr(after),
+            )
+            self.assertEqual("job.failed", after["code"], after)
+
+        vibe_chat.JOBS.clear()
+        retry_proc = FakeProcess()
+        self.procs.append(retry_proc)
+        retry_spawn = FakePopen(retry_proc)
+        retry = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=retry_spawn
+        )
+        self.assertEqual(
+            1,
+            len(retry_spawn.calls),
+            "Der erneute Start wurde durch den fehlgeschlagenen Versuch blockiert",
+        )
+        self.assertNotEqual(job["id"], retry["id"])
+        self.wait_state("done")
+        persisted = self.wait_persisted("done", "")
+        self.assertEqual(retry["id"], persisted["id"])
+
+    def test_initial_persist_failure_waits_for_delayed_sigterm_exit(self):
+        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
+        scheitert nach dem Spawn eines echten Kindprozesses, der SIGTERM
+        annimmt, aber erst nach etwa 0,2 Sekunden beendet ist.
+
+        Aktion: ``start_job`` aufrufen, den Rückkehrzeitpunkt und den
+        Prozesszustand prüfen, danach ``JOBS`` leeren und erneut starten.
+
+        Erwartung: Der Startfehler kehrt erst zurück, nachdem der Prozess Tod
+        bestätigt ist; er liefert ``error``/``job.failed`` mit Meldung und
+        Parametern. Der Wiederholungsstart gelingt und endet mit ``done``.
+        """
+        script = (
+            "import pathlib, signal, sys, time\n"
+            "def handler(signum, frame):\n"
+            "    time.sleep(0.2)\n"
+            "    raise SystemExit(0)\n"
+            "signal.signal(signal.SIGTERM, handler)\n"
+            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
+            "while True:\n"
+            "    time.sleep(1)\n"
+        )
+        spawn, calls, spawned = self.real_script_spawn(script)
+        with self.fail_job_file_writes():
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+
+        self.assertEqual(1, len(calls), "Der Start erreichte den Spawn nicht")
+        proc = spawned[0]
+        self.assertIsNotNone(
+            proc.poll(),
+            "Der Startfehler kehrte zurück, bevor der Prozess bestätigt tot war",
+        )
+        self.assertEqual("error", job["state"], job)
+        self.assertEqual("job.failed", job["code"], job)
+        self.assertTrue(job["message"], "Der Persistenzfehler hat keine Meldung")
+        self.assertTrue(job["params"], "Der Persistenzfehler hat keine Parameter")
+
+        vibe_chat.JOBS.clear()
+        retry_spawn = FakePopen(FakeProcess())
+        retry = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=retry_spawn
+        )
+        self.assertEqual(
+            1,
+            len(retry_spawn.calls),
+            "Der erneute Start wurde durch den fehlgeschlagenen Versuch blockiert",
+        )
+        self.assertNotEqual(job["id"], retry["id"])
+        self.wait_state("done")
+        persisted = self.wait_persisted("done", "")
+        self.assertEqual(retry["id"], persisted["id"])
+
+    def test_initial_persist_failure_escalates_sigterm_ignoring_process(self):
+        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
+        scheitert nach dem Spawn eines echten Kindprozesses, der SIGTERM
+        ignoriert.
+
+        Aktion: ``start_job`` aufrufen, danach ``JOBS`` leeren und erneut
+        starten.
+
+        Erwartung: Der Prozess wird eskaliert beendet (SIGKILL) und als tot
+        bestätigt, bevor ``error``/``job.failed`` zurückkommt. Der
+        Wiederholungsstart gelingt und endet mit ``done``.
+        """
+        script = (
+            "import pathlib, signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
+            "while True:\n"
+            "    time.sleep(1)\n"
+        )
+        spawn, calls, spawned = self.real_script_spawn(script)
+        with self.fail_job_file_writes():
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+
+        self.assertEqual(1, len(calls), "Der Start erreichte den Spawn nicht")
+        proc = spawned[0]
+        self.assertIsNotNone(
+            proc.poll(),
+            "Der SIGTERM-ignorierende Prozess lief nach dem Startfehler noch",
+        )
+        self.assertEqual("error", job["state"], job)
+        self.assertEqual("job.failed", job["code"], job)
+        self.assertTrue(job["message"], "Der Persistenzfehler hat keine Meldung")
+        self.assertTrue(job["params"], "Der Persistenzfehler hat keine Parameter")
+
+        vibe_chat.JOBS.clear()
+        retry_spawn = FakePopen(FakeProcess())
+        retry = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=retry_spawn
+        )
+        self.assertEqual(
+            1,
+            len(retry_spawn.calls),
+            "Der erneute Start wurde durch den fehlgeschlagenen Versuch blockiert",
+        )
+        self.assertNotEqual(job["id"], retry["id"])
+        self.wait_state("done")
+        persisted = self.wait_persisted("done", "")
+        self.assertEqual(retry["id"], persisted["id"])
+
+    @unittest.skipUnless(os.name == "posix", "Prozessgruppen gibt es nur unter POSIX")
+    def test_initial_persist_failure_waits_for_surviving_grandchild_group(self):
+        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
+        scheitert nach dem Spawn eines echten Gruppenführers, der ein
+        SIGTERM-trotzendes Enkelkind in derselben Prozessgruppe gestartet hat.
+        Der Führer beendet sich auf SIGTERM, das Enkelkind bleibt.
+
+        Aktion: ``start_job`` aufrufen, danach das Enkelkind und die Gruppe
+        prüfen, ``JOBS`` leeren und erneut starten.
+
+        Erwartung: Der Startfehler kehrt erst zurück, nachdem die ganze
+        Gruppe per SIGKILL beendet und bestätigt ist; das Enkelkind lebt nicht
+        mehr, ``error``/``job.failed`` wird geliefert und der Wiederholungsstart
+        gelingt und endet mit ``done``.
+        """
+        spawn, calls, spawned, _ready, child_pid_file = (
+            self.spawn_session_with_grandchild()
+        )
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.2), self.fail_job_file_writes():
+            job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+
+        self.assertEqual(1, len(calls), "Der Start erreichte den Spawn nicht")
+        leader = spawned[0]
+        self.assertIsNotNone(
+            leader.poll(),
+            "Der Führer lief nach dem Startfehler noch",
+        )
+        grandchild = int(child_pid_file.read_text(encoding="utf-8"))
+        self.assertFalse(
+            self.pid_alive(grandchild),
+            "Das Enkelkind lebte nach dem Startfehler noch",
+        )
+        self.assertFalse(
+            self.group_alive(leader.pid),
+            "Die Prozessgruppe lebte nach dem Startfehler noch",
+        )
+        self.assertEqual("error", job["state"], job)
+        self.assertEqual("job.failed", job["code"], job)
+        self.assertTrue(job["message"], "Der Persistenzfehler hat keine Meldung")
+        self.assertTrue(job["params"], "Der Persistenzfehler hat keine Parameter")
+
+        vibe_chat.JOBS.clear()
+        retry_spawn = FakePopen(FakeProcess())
+        retry = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=retry_spawn
+        )
+        self.assertEqual(
+            1,
+            len(retry_spawn.calls),
+            "Der erneute Start wurde durch den fehlgeschlagenen Versuch blockiert",
+        )
+        self.assertNotEqual(job["id"], retry["id"])
+        self.wait_state("done")
+        persisted = self.wait_persisted("done", "")
+        self.assertEqual(retry["id"], persisted["id"])
+
+    def test_unconfirmed_stop_after_initial_persist_failure_stays_running(self):
+        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
+        scheitert nach dem Spawn eines Prozesses, dessen Beendigung auch nach
+        SIGTERM und Eskalation nicht bestätigt werden kann.
+
+        Aktion: ``start_job`` aufrufen, die lokale Sicht prüfen und sofort
+        einen zweiten Start versuchen.
+
+        Erwartung: Kein wiederholbarer Endzustand: der Auftrag bleibt lokal
+        ``running`` ohne ``job.failed``, die Sicht meldet ``running`` und der
+        zweite Start wird mit ``ValueError`` ohne Spawn abgewiesen.
+        """
+        proc = UnconfirmableProcess()
+        spawn = FakePopen(proc)
+        with self.fail_job_file_writes():
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+            self.assertEqual(1, len(spawn.calls), "Der Start erreichte den Spawn nicht")
+            self.assertTrue(
+                proc.terminated.is_set(),
+                "Der Prozess wurde beim Persistenzfehler nicht beendet",
+            )
+            self.assertTrue(
+                proc.killed.is_set(),
+                "Die fehlgeschlagene Beendigung wurde nicht eskaliert",
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertNotEqual("job.failed", job.get("code"), job)
+
+            local = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(local)
+            self.assertEqual("running", local["state"], local)
+            self.assertNotEqual("job.failed", local.get("code"), local)
+
+            retry_spawn = FakePopen(FakeProcess())
+            with self.assertRaises(ValueError):
+                vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=retry_spawn
+                )
+            self.assertEqual(
+                [],
+                retry_spawn.calls,
+                "Trotz unbestätigtem Prozessende wurde ein Ersatz gestartet",
+            )
+
+    def test_concurrent_starts_for_one_session_spawn_only_once(self):
+        """Vorbedingung: Leerer lokaler Speicher, kein persistierter Auftrag;
+        der erste Ersatz-Spawn hält an, bis zwei Startversuche begonnen haben.
+
+        Aktion: Zwei Startaufrufe für dieselbe Sitzung parallel ausführen und
+        die Spawn-Aufrufe zählen.
+
+        Erwartung: Genau ein Start gewinnt und liefert einen Auftrag, der
+        andere endet mit ``ValueError``; der Prozess wird nur einmal gestartet.
+        Der Start-Lock prüft den Laufzustand vor dem Spawn erneut.
+        """
+        first_entered = threading.Event()
+        release = threading.Event()
+        second_entered = threading.Event()
+        proc = FakeProcess(block=True)
+        self.procs.append(proc)
+        calls = []
+
+        def popen(argv, **kwargs):
+            calls.append(list(argv))
+            if len(calls) == 1:
+                first_entered.set()
+                release.wait(5)
+                return proc
+            second_entered.set()
+            return FakeProcess()
+
+        results = []
+        errors = []
+
+        def run():
+            try:
+                results.append(
+                    vibe_chat.start_job(
+                        self.runtime, self.sid, "Hallo", popen=popen
+                    )
+                )
+            except ValueError as error:
+                errors.append(error)
+
+        first = threading.Thread(target=run, daemon=True)
+        first.start()
+        self.assertTrue(
+            first_entered.wait(5), "Der erste Start erreichte den Spawn nicht"
+        )
+        second = threading.Thread(target=run, daemon=True)
+        second.start()
+        second_entered.wait(0.5)
+        release.set()
+        first.join(5)
+        second.join(5)
+
+        self.assertEqual(1, len(calls), "Es wurden mehrere Prozesse gestartet")
+        self.assertEqual(1, len(results), "Nicht genau ein Start gelang: " + repr(results))
+        self.assertEqual(1, len(errors), "Der zweite Start wurde nicht abgelehnt")
+        vibe_chat.cancel_job(self.sid)
+
+    def test_corrupt_or_partial_job_files_do_not_crash_the_job_view(self):
+        """Vorbedingung: Zwei Sitzungen, eine mit kaputter, eine mit
+        unvollständiger Auftragsdatei; eine weitere ohne Auftragsdatei.
+
+        Aktion: ``job_view(runtime, sid)`` für alle abfragen.
+
+        Erwartung: Kaputte oder fehlende Dateien liefern ``None`` ohne
+        Ausnahme; die unvollständige Datei liefert eine Sicht mit den
+        vorhandenen Werten und leeren Standardwerten für fehlende Felder.
+        """
+        jobs = Path(vibe_chat.chat_dir(self.runtime)) / "jobs"
+        jobs.mkdir(parents=True, exist_ok=True)
+        corrupt = vibe_chat.new_session(self.runtime, title="Kaputt")["id"]
+        (jobs / (corrupt + ".json")).write_text("{kaputt", encoding="utf-8")
+        partial = vibe_chat.new_session(self.runtime, title="Teilweise")["id"]
+        (jobs / (partial + ".json")).write_text(
+            json.dumps(
+                {
+                    "id": "cj_teil",
+                    "chat": partial,
+                    "state": "error",
+                    "code": "job.exit",
+                }
+            ),
+            encoding="utf-8",
+        )
+        without = vibe_chat.new_session(self.runtime, title="Ohne")["id"]
+
+        self.assertIsNone(vibe_chat.job_view(self.runtime, corrupt))
+        self.assertIsNone(vibe_chat.job_view(self.runtime, without))
+        view = vibe_chat.job_view(self.runtime, partial)
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_teil", view["id"])
+        self.assertEqual("error", view["state"])
+        self.assertEqual("job.exit", view["code"])
+        self.assertEqual("", view["message"])
+        self.assertEqual("", view["session"])
+        self.assertEqual({}, view["params"])
 
     def test_start_without_a_vibe_agent_is_rejected(self):
         """Vorbedingung: Kein Agent trägt die Rolle ``vibe``.
@@ -1035,15 +3055,25 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         cls.fakebin = cls.root / "fakebin"
         cls.fakebin.mkdir()
         cls.hold = cls.root / "opencode.hold"
+        cls.exit_marker = cls.root / "opencode.exit"
         fake = cls.fakebin / "opencode"
         fake.write_text(FAKE_CHAT_OPENCODE, encoding="utf-8")
         fake.chmod(0o755)
         cls.port = free_port()
-        env = chat_env(cls.root, cls.home, cls.port)
-        env["PATH"] = str(cls.fakebin) + os.pathsep + env.get("PATH", "")
-        env["VIBE_TEST_CHAT_HOLD"] = str(cls.hold)
-        env["VIBE_ASSISTANT_SANDBOX"] = "off"
-        cls.proc = subprocess.Popen(
+        cls.env = chat_env(cls.root, cls.home, cls.port)
+        cls.env["PATH"] = str(cls.fakebin) + os.pathsep + cls.env.get("PATH", "")
+        cls.env["VIBE_TEST_CHAT_HOLD"] = str(cls.hold)
+        cls.env["VIBE_TEST_CHAT_EXIT"] = str(cls.exit_marker)
+        cls.env["VIBE_ASSISTANT_SANDBOX"] = "off"
+        cls.proc = cls.start_web(cls.port)
+        cls.token = (cls.log_dir / "web.token").read_text(encoding="utf-8").strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+    @classmethod
+    def start_web(cls, port):
+        env = dict(cls.env)
+        env["VIBE_UI_PORT"] = str(port)
+        proc = subprocess.Popen(
             [sys.executable, str(REPO / "bin" / "vibe-web.py")],
             env=env,
             stdout=subprocess.PIPE,
@@ -1055,38 +3085,57 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         while time.time() < deadline:
             if token_file.exists():
                 try:
-                    with socket.create_connection(("127.0.0.1", cls.port), timeout=0.5):
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.5):
                         break
                 except OSError:
                     pass
-            if cls.proc.poll() is not None:
-                output = cls.proc.stdout.read() if cls.proc.stdout else ""
+            if proc.poll() is not None:
+                output = proc.stdout.read() if proc.stdout else ""
                 raise AssertionError("vibe-web wurde vorzeitig beendet: " + output)
             time.sleep(0.05)
         else:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
             raise AssertionError("vibe-web ist nicht erreichbar")
-        cls.token = token_file.read_text(encoding="utf-8").strip()
-        cls.base = f"http://127.0.0.1:{cls.port}"
+        return proc
+
+    @staticmethod
+    def stop_web(proc):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if proc.stdout:
+            proc.stdout.close()
 
     @classmethod
     def tearDownClass(cls):
-        if cls.proc.poll() is None:
-            cls.proc.terminate()
-            try:
-                cls.proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls.proc.kill()
-                cls.proc.wait()
-        if cls.proc.stdout:
-            cls.proc.stdout.close()
+        cls.stop_web(cls.proc)
         cls.tmp.cleanup()
+
+    def restart_web(self):
+        """Beendet das Dashboard und startet einen frischen Prozess auf
+        demselben Laufzeitordner."""
+        cls = type(self)
+        cls.stop_web(cls.proc)
+        cls.port = free_port()
+        cls.proc = cls.start_web(cls.port)
+        cls.token = (cls.log_dir / "web.token").read_text(encoding="utf-8").strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
 
     def setUp(self):
         folder = self.log_dir / "chat"
-        if folder.exists():
-            for path in folder.iterdir():
-                path.unlink()
+        shutil.rmtree(folder, ignore_errors=True)
         self.hold.unlink(missing_ok=True)
+        self.exit_marker.unlink(missing_ok=True)
         self.roles({})
 
     def roles(self, rollen):
@@ -1227,6 +3276,153 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         )
         self.assertEqual(text, messages[0]["text"])
         self.assertIn("Antwort nach Freigabe", messages[1]["text"])
+
+    def test_send_guard_honors_a_newer_persisted_running_job(self):
+        """Vorbedingung: Ein abgeschlossener Auftrag liegt im lokalen Speicher
+        des Dashboards; die Auftragsdatei wird auf einen neueren laufenden
+        Auftrag einer zweiten Dashboard-Instanz umgeschrieben.
+
+        Aktion: Erneut ``POST /api/chat`` mit ``action: send`` für dieselbe
+        Sitzung abfragen.
+
+        Erwartung: 400 mit Code ``chat.job_running``; der Sendeschutz richtet
+        sich nach dem neueren persistierten Laufzustand, nicht nach dem
+        veralteten lokalen Endzustand.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+        status, body = self.post(
+            {"action": "send", "session": sid, "text": "Erster Lauf"}
+        )
+        self.assertEqual(200, status, body)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            status, chat = self.get_chat(sid)
+            if status == 200 and (chat.get("job") or {}).get("state") == "done":
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("Der erste Auftrag endet nicht: " + repr(chat))
+        job_path = self.log_dir / "chat" / "jobs" / (sid + ".json")
+        data = json.loads(job_path.read_text(encoding="utf-8"))
+        self.assertIsInstance(data.get("generation"), int, data)
+        self.assertEqual(type(self).proc.pid, data.get("owner_pid"), data)
+        data.update(
+            id="cj_neu",
+            state="running",
+            code="",
+            params={},
+            message="",
+            ended=0,
+            started=float(data.get("started") or 0) + 100,
+            generation=data["generation"] + 1,
+        )
+        job_path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+
+        status, body = self.post(
+            {"action": "send", "session": sid, "text": "Zweite Nachricht"}
+        )
+
+        self.assertEqual(400, status, body)
+        self.assertFalse(body.get("ok"), body)
+        self.assertEqual("chat.job_running", body.get("code"), body)
+
+    def wait_terminal_job(self, sid, code, timeout=15):
+        deadline = time.time() + timeout
+        chat = None
+        while time.time() < deadline:
+            _status, chat = self.get_chat(sid)
+            job = (chat or {}).get("job") or {}
+            if job.get("state") == "error" and job.get("code") == code:
+                return chat
+            time.sleep(0.1)
+        self.fail("Endzustand " + code + " nicht erreicht: " + repr(chat))
+
+    def test_terminal_job_survives_a_dashboard_restart(self):
+        """Vorbedingung: globaler Agent mit Rolle ``vibe``, ein Ersatzprozess,
+        der mit Exit 3 scheitert.
+
+        Aktion: Nachricht senden, bis zum Endzustand warten, das Dashboard
+        beenden und einen neuen Serverprozess auf demselben Laufzeitordner
+        starten; dann ``GET /api/chat?session=...`` abfragen.
+
+        Erwartung: Der neue Prozess ohne lokalen Auftragsspeicher liefert
+        denselben Endzustand ``error`` mit ``job.exit``, Parameter ``code: 3``
+        und Meldung; die Sitzung bleibt mit der Nutzernachricht lesbar.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+        self.exit_marker.write_text("3\n", encoding="utf-8")
+        text = "Bitte scheitern"
+
+        status, body = self.post({"action": "send", "session": sid, "text": text})
+        self.assertEqual(200, status, body)
+        self.assertTrue(body.get("ok"), body)
+
+        chat = self.wait_terminal_job(sid, "job.exit")
+        before = chat["job"]
+        self.assertEqual("error", before["state"])
+        self.assertEqual({"code": "3"}, before["params"])
+        self.assertTrue(before["message"])
+
+        self.restart_web()
+
+        status, chat = self.get_chat(sid)
+        self.assertEqual(200, status, chat)
+        after = chat.get("job") or {}
+        for field in ("id", "state", "session", "message", "code", "params"):
+            with self.subTest(field=field):
+                self.assertEqual(before.get(field), after.get(field), chat)
+        self.assertEqual("error", after.get("state"))
+        self.assertEqual("job.exit", after.get("code"))
+        self.assertEqual({"code": "3"}, after.get("params"))
+        self.assertIn(
+            text,
+            [m["text"] for m in chat["session"]["messages"]],
+            "Die Sitzung ist nach dem Neustart nicht lesbar",
+        )
+
+    def test_select_action_returns_the_last_job_view(self):
+        """Vorbedingung: globaler Agent mit Rolle ``vibe``, ein Ersatzprozess,
+        der mit Exit 4 scheitert.
+
+        Aktion: Nachricht senden, bis zum Endzustand warten und
+        ``POST /api/chat`` mit ``action: select`` abfragen.
+
+        Erwartung: Die Antwort enthält unter ``job`` denselben Endzustand mit
+        Code, Parametern und Meldung wie ``GET /api/chat?session=...``.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+        self.exit_marker.write_text("4\n", encoding="utf-8")
+
+        status, body = self.post(
+            {"action": "send", "session": sid, "text": "Bitte scheitern"}
+        )
+        self.assertEqual(200, status, body)
+        chat = self.wait_terminal_job(sid, "job.exit")
+        expected = chat["job"]
+
+        status, body = self.post({"action": "select", "session": sid})
+        self.assertEqual(200, status, body)
+        self.assertTrue(body.get("ok"), body)
+        job = body.get("job") or {}
+        self.assertEqual("error", job.get("state"), body)
+        self.assertEqual("job.exit", job.get("code"), body)
+        self.assertEqual({"code": "4"}, job.get("params"), body)
+        self.assertTrue(job.get("message"), body)
+        for field in ("id", "state", "session", "message", "code", "params"):
+            with self.subTest(field=field):
+                self.assertEqual(expected.get(field), job.get(field), body)
 
 
 if __name__ == "__main__":

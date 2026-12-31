@@ -11,6 +11,7 @@ Antwort mit Markdown/Hervorhebung/ internem Link, Sitzungsliste, Fragekarte
 und Lokalisierung.
 """
 
+import shutil
 import socket
 from pathlib import Path
 
@@ -255,7 +256,9 @@ class ChatUiTest(unittest.TestCase):
         for folder in (self.log_dir / "chat", self.log_dir / "questions"):
             if folder.exists():
                 for item in folder.iterdir():
-                    if item.is_file():
+                    if item.is_dir():
+                        shutil.rmtree(item, ignore_errors=True)
+                    elif item.is_file():
                         item.unlink()
         if self.calls.exists():
             self.calls.unlink()
@@ -411,6 +414,23 @@ class ChatUiTest(unittest.TestCase):
         field.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
         field.fill(text)
         self.page.locator("button[data-nv-chat-send]").click()
+
+    def mark_setup_seen(self):
+        """Markiert die Ersteinrichtung als gesehen (verhindert den
+        automatischen Wechsel auf ``#/setup`` nach einem Reload)."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request(
+                "POST", "/api/setup",
+                body=json.dumps({"action": "seen"}).encode("utf-8"),
+                headers={
+                    "Host": f"127.0.0.1:{self.port}",
+                    "X-Token": self.token,
+                    "Content-Type": "application/json",
+                })
+            conn.getresponse().read()
+        finally:
+            conn.close()
 
     def post_language(self, lang):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -935,6 +955,52 @@ class ChatUiTest(unittest.TestCase):
         text = self.wait_for_text(
             status, "The agent exited with an error (exit 3).", timeout=REPLY_WAIT)
         self.assertNotIn("Der Agent endete mit Fehler", text)
+        self.assert_no_page_errors()
+
+    def test_localized_exit_status_survives_reload(self):
+        """Vorbedingung: Sprache Englisch; Chat verfügbar; die
+        opencode-Attrappe endet mit gesetzter Fehlermarkierung mit Exit 3.
+
+        Aktion: Nachricht senden, lokalisierten Fehlerstatus abwarten, die
+        Fehlermarkierung entfernen, die Seite neu laden, denselben Chat öffnen
+        und den Status erneut lesen.
+
+        Erwartung: Vor und nach dem Reload zeigt
+        ``[data-nv-chat-status]`` denselben englischen Text „The agent exited
+        with an error (exit 3).“ samt Exit-Code, nicht die deutsche
+        Quellmeldung. Der Endzustand geht beim Reload also nicht verloren.
+        """
+        self.post_language("en")
+        self.mark_setup_seen()
+        flag = self.fakebin / "error.flag"
+        flag.unlink(missing_ok=True)
+        self.addCleanup(lambda: flag.unlink(missing_ok=True))
+        self.open_chat()
+        status = self.page.locator("[data-nv-chat-status]")
+        text = "Bitte mit Exit 3 scheitern"
+
+        flag.write_text("1", encoding="utf-8")
+        self.send(text)
+        before = self.wait_for_text(
+            status, "The agent exited with an error (exit 3).",
+            timeout=REPLY_WAIT)
+        self.assertNotIn("Der Agent endete mit Fehler", before)
+
+        flag.unlink(missing_ok=True)
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        self.wait_until(
+            lambda: text in self.messages_text(),
+            message="Die Chat-Sitzung wurde nach dem Reload nicht geladen: "
+                    + repr(self.messages_text()))
+        status = self.page.locator("[data-nv-chat-status]")
+        after = self.wait_for_text(
+            status, "The agent exited with an error (exit 3).",
+            timeout=REPLY_WAIT,
+            message="Der lokalisierte Fehlerstatus fehlt nach dem Reload")
+        self.assertNotIn("Der Agent endete mit Fehler", after)
         self.assert_no_page_errors()
 
     # ---------- GH-282: Layout-Umschalter ----------
