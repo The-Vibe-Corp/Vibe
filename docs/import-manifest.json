@@ -4949,6 +4949,28 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-537 (Statusanzeigen nach Aktionen/Reload sofort und widerspruchsfrei aktualisieren): nova-setup.js zeigt vor dem ersten /api/setup-State einen Ladezustand statt 0 von 6, blendet während Sync/Refresh einen Aktualisierungshinweis ein, reiht einen währenddessen ausgelösten Sync als genau einen Nachlauf ein und stellt nach select_model mit refresh:true das gewählte Modell optimistisch dar, bis GET /api/setup/opencode den Serverstand liefert. nova-project.js zählt alle sechs Übersichtskacheln über Arbeitspakete, Bugs und Feedback (inkl. Entwürfe) mit präzisierten Titeln; nova-home.js beschriftet die Kachel ausdrücklich als Offene Arbeitspakete (inkl. Entwürfe). Browser-Tests mit verzögerten Antworten und ein Unit-Test zur Zählweise decken die Zwischenzustände ab; tests/verify-baseline.json entfernt den inzwischen grünen test_runner_package_gates-Eintrag (head_of_vibe). Größen/SHA-256 der geänderten Web-Dateien sind aktualisiert; nach dem Runner-Full-Lauf wurden die drei lastabhängigen Alt-Tests gehärtet (test_lifecycle: Start-/Stream-Fristen, test_output_view_api: ignore_cleanup_errors im Fixture, test_setup: Start-Deadline und HTTP-Timeout für /api/setup), statt sie zu baselinigen."
+  },
+  {
+   "arbeitspaket": "GH-544",
+   "dateien": [
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/nova-project-actions.js",
+    "docs/features/GH-544.md",
+    "docs/features/README.md",
+    "docs/features/current/github.md",
+    "docs/features/current/work-packages.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-544-review-1.md",
+    "docs/reviews/GH-544-review-2.md",
+    "src/vibe/vibe_issues.py",
+    "src/vibe/vibe_web.py",
+    "tests/browser/test_work_ui.py",
+    "tests/unit/test_github_issues.py"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-544 (wiedereroeffnetes GitHub-Issue bleibt nicht dauerhaft erledigt): sync_issues erkennt ein beobachtet geschlossenes und danach wieder geoeffnetes Issue (inklusive Altnachweis GitHub-Issue #N geschlossen) und leitet den lokalen Zustand aus den Remote-Labels ab (ready -> open, in-progress -> in-progress, sonst draft), waehrend Label-Aenderungen an weiterhin offenen Issues erledigte Tickets nicht wiedereroeffnen. Neue Aktion reopen an /api/ticket und /api/feedback (Detailknopf Ticket wieder oeffnen) oeffnet lokal mit open und setzt bei GitHub-Bezug das Issue auf state open plus passende Status-Labels; Nachweisfelder (commit, test, Kosten) bleiben erhalten. Groessen und SHA-256 der geaenderten Programmdateien sowie Doku, Uebersetzungstexte und Tests sind aktualisiert."
   }
  ],
  "files": [
@@ -4983,9 +5005,9 @@
    "sha256": "76e233c3e83cd17098ebf332dd11c0e642d6cad2c6861d6260856f499e64a879"
   },
   {
-   "bytes": 47943,
+   "bytes": 48047,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "cdf9a7434ea83972d0588d39dd9ca23a01272a1abd65ad07a6afa20147fc9a2c"
+   "sha256": "be73a8b0b5e426ba2bbc0d993ec14fc0c6e2f08a849c610268bc00d3daf1492e"
   },
   {
    "bytes": 36705,
@@ -4993,9 +5015,9 @@
    "sha256": "75053446f75b98aa6a35c1f46fdf7e0bddbd53e0ad63af2a515d401920cf44da"
   },
   {
-   "bytes": 41229,
+   "bytes": 41317,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "a2724575aafcef62f45414198a031b57a6e6bac1a7e162772d3dacf391b9d281"
+   "sha256": "ff998d1f573ce70ad2c2b93d08e2d3a5cf95ca37a2946289a376defcd9c966d6"
   },
   {
    "bytes": 10521,
@@ -5078,9 +5100,9 @@
    "sha256": "1893838fcca13095e654fc8b68e1ff09d6348da93c1e87dd9ac168aea817b5f6"
   },
   {
-   "bytes": 69828,
+   "bytes": 70369,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "11a41eafd0c917a62d872a55281fcbccca8bc132f0f000775b47a11d83c38d4f"
+   "sha256": "704c2998962c0848777717b4cdacccf78599292bb24de790a2648b34151710da"
   },
   {
    "bytes": 22400,
@@ -5343,9 +5365,9 @@
    "sha256": "4df42f50327ed0e6357fbb7f4b2886bd9a28ac647a6d3945cfe1be58c3648ffc"
   },
   {
-   "bytes": 24730,
+   "bytes": 28276,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "f192e11caa4ca716ae57157baab1b16791b0cd1ad52b0ee2f5ed61bcf95925f0"
+   "sha256": "b1ea29f76081d6d03bbf24098382f530c351a305b16fa8ead28d22f98f8a5ca3"
   },
   {
    "bytes": 42629,
@@ -5508,9 +5530,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 219441,
+   "bytes": 220395,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ab385c588384ebe4547923fd2b78c759189297795e808decb9c6254c378f2fc6"
+   "sha256": "620d8ee2d34d5d75224b22af7fdc9bb003ef6689b791eff95e6d679b0cb1fe0e"
   },
   {
    "bytes": 359,

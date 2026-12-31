@@ -628,6 +628,12 @@ class IssuesSyncTest(GithubCase):
             str(project), self.config_for(project)))
         return stats
 
+    def proof_costs(self):
+        """Kostenstand, der ein Wiederöffnen unverändert überstehen muss."""
+        return {"version": 1, "sessions": {"ses_1": {"models": {
+            "m1": {"agent": "coder", "input": 10, "cached_input": 2,
+                   "output": 5}}}}}
+
     # ------------------------------------------------------------ Fälle
     def test_backbone_module_uses_vibe_github_for_rest(self):
         """Vorbedingung: ``bin/vibe_issues.py`` ist das Backbone-Modul.
@@ -720,6 +726,230 @@ class IssuesSyncTest(GithubCase):
         self.assertEqual("done", record["state"])
         self.assertIn("#103", record["test"])
         self.assertEqual(1, stat_count(stats["closed"]), stats)
+
+    def test_reopen_after_observed_close_takes_state_from_remote_labels(self):
+        """Vor: offenes Ticket, Remote-Issue geschlossen. Aktion: sync
+        (Ticket wird done), Issue wieder offen setzen, erneut sync.
+        Erwartet: das Ticket verlässt ``done`` mit dem label-abgeleiteten
+        Zustand (``ready`` -> open, ``in-progress`` -> in-progress, ohne
+        Statuslabel -> draft), zählt als ``updated``, behält seine
+        Nachweis-Felder und bleibt bei einem weiteren Sync stabil."""
+        cases = ((["bug", "ready"], "open"),
+                 (["bug", "in-progress"], "in-progress"),
+                 (["bug"], "draft"))
+        for index, (labels, expected) in enumerate(cases, start=1):
+            with self.subTest(labels=labels, expected=expected):
+                number = 400 + index
+                tid = "AP%d" % number
+                costs = self.proof_costs()
+                self.server.httpd.issues[:] = [
+                    issue(number, "Wieder geöffnet", labels=["bug"],
+                          body="Body", state="closed")]
+                project = self.make_project(
+                    name="reopen-%d" % number,
+                    env_text=self.issues_env(self.server))
+                self.write_store(project, [
+                    ticket_record(tid, "Wieder geöffnet", github=number,
+                                  state="open", description="Body",
+                                  commit="abcdef1", test="test_before_close",
+                                  costs=costs, sessions=["ses_1"])])
+
+                first = self.sync(project)
+                record = self.records(project)[tid]
+                self.assertEqual("done", record["state"], record)
+                marker = "GitHub-Issue #%d geschlossen" % number
+                self.assertEqual(marker, record["test"], record)
+                self.assertEqual(1, stat_count(first["closed"]), first)
+
+                self.server.httpd.issues[0]["state"] = "open"
+                self.server.httpd.issues[0]["labels"] = [
+                    {"name": name} for name in labels]
+                second = self.sync(project)
+
+                record = self.records(project)[tid]
+                self.assertEqual(expected, record["state"], record)
+                self.assertEqual(STAT_KEYS, set(second), second)
+                self.assertEqual(1, stat_count(second["updated"]), second)
+                self.assertEqual("abcdef1", record["commit"], record)
+                self.assertEqual(marker, record["test"], record)
+                self.assertEqual(costs, record["costs"], record)
+                self.assertEqual(["ses_1"], record["sessions"], record)
+                self.assertEqual(number, record["github"], record)
+
+                self.sync(project)
+                self.assertEqual(
+                    expected, self.records(project)[tid]["state"])
+
+    def test_done_ticket_remembers_observed_close_and_reopens_without_marker(self):
+        """Vor: bereits erledigtes Ticket mit eigenem Nachweis (kein
+        Closed-Sync-Marker), Remote-Issue geschlossen. Aktion: sync, dann
+        Issue mit ``ready`` wieder öffnen und erneut sync.
+        Erwartet: das Ticket bleibt nach der Beobachtung des geschlossenen
+        Issues ``done`` (Nachweis unverändert) und wird beim Reopen mit
+        erhaltenem Nachweis zu ``open``."""
+        number = 410
+        costs = self.proof_costs()
+        self.server.httpd.issues[:] = [
+            issue(number, "Bereits erledigt", labels=["bug"], body="Body",
+                  state="closed")]
+        project = self.make_project(
+            name="reopen-observed",
+            env_text=self.issues_env(self.server))
+        self.write_store(project, [
+            ticket_record("AP410", "Bereits erledigt", github=number,
+                          state="done", description="Body",
+                          commit="abcdef1", test="test_original_proof",
+                          costs=costs, sessions=["ses_1"])])
+
+        self.sync(project)
+        record = self.records(project)["AP410"]
+        self.assertEqual("done", record["state"], record)
+        self.assertEqual("test_original_proof", record["test"], record)
+
+        self.server.httpd.issues[0]["state"] = "open"
+        self.server.httpd.issues[0]["labels"] = [{"name": "bug"},
+                                                  {"name": "ready"}]
+        stats = self.sync(project)
+
+        record = self.records(project)["AP410"]
+        self.assertEqual("open", record["state"], record)
+        self.assertEqual(1, stat_count(stats["updated"]), stats)
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual("test_original_proof", record["test"], record)
+        self.assertEqual(costs, record["costs"], record)
+        self.assertEqual(["ses_1"], record["sessions"], record)
+
+    def test_legacy_closed_marker_reopens_done_ticket_without_observed_close(self):
+        """ALT-FALL (gemeldeter Fehler): erledigtes Ticket, dessen
+        ``test``-Feld exakt den Closed-Sync-Marker trägt; kein Sync hat das
+        Issue je geschlossen beobachtet, es steht jetzt offen mit ``ready``.
+        Aktion: sync. Erwartet: Ticket wird ``open`` (``updated``), Nachweis
+        bleibt erhalten."""
+        number = 411
+        marker = "GitHub-Issue #%d geschlossen" % number
+        costs = self.proof_costs()
+        self.server.httpd.issues[:] = [
+            issue(number, "Alt erledigt", labels=["bug", "ready"],
+                  body="Body")]
+        project = self.make_project(
+            name="reopen-legacy", env_text=self.issues_env(self.server))
+        self.write_store(project, [
+            ticket_record("GH-411", "Alt erledigt", github=number,
+                          state="done", description="Body",
+                          commit="abcdef1", test=marker,
+                          costs=costs, sessions=["ses_1"])])
+
+        stats = self.sync(project)
+
+        record = self.records(project)["GH-411"]
+        self.assertEqual("open", record["state"], record)
+        self.assertEqual(1, stat_count(stats["updated"]), stats)
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual(marker, record["test"], record)
+        self.assertEqual(costs, record["costs"], record)
+        self.assertEqual(["ses_1"], record["sessions"], record)
+
+    def test_done_ticket_linked_only_by_gh_id_reopens_on_open_issue(self):
+        """Vor: erledigtes ``GH-<n>``-Ticket ohne ``github``-Feld (Link nur
+        über die Kennung), Closed-Sync-Marker gesetzt; Remote-Issue offen
+        mit ``ready``. Aktion: sync. Erwartet: Ticket wird ``open``."""
+        number = 412
+        marker = "GitHub-Issue #%d geschlossen" % number
+        self.server.httpd.issues[:] = [
+            issue(number, "Nur Kennung", labels=["bug", "ready"],
+                  body="Body")]
+        project = self.make_project(
+            name="reopen-gh-id", env_text=self.issues_env(self.server))
+        self.write_store(project, [
+            ticket_record("GH-412", "Nur Kennung", state="done",
+                          description="Body", commit="abcdef1", test=marker)])
+
+        self.sync(project)
+
+        record = self.records(project)["GH-412"]
+        self.assertEqual("open", record["state"], record)
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual(marker, record["test"], record)
+
+    def test_label_change_alone_does_not_reopen_done_ticket(self):
+        """Done-Schutz: erledigtes Ticket (kein Closed-Marker), dessen Issue
+        die ganze Zeit offen steht; nur die Labels ändern sich.
+        Aktion: sync, Labels auf ``ready``+``in-progress``, erneut sync.
+        Erwartet: Ticket bleibt ``done`` mit unverändertem Nachweis, kein
+        ``updated``, kein PATCH."""
+        number = 413
+        self.server.httpd.issues[:] = [
+            issue(number, "Bleibt erledigt", labels=["bug"], body="Body")]
+        project = self.make_project(
+            name="reopen-label-only", env_text=self.issues_env(self.server))
+        self.write_store(project, [
+            ticket_record("AP413", "Bleibt erledigt", github=number,
+                          state="done", description="Body",
+                          commit="abcdef1", test="test_original_proof")])
+
+        self.sync(project)
+        self.assertEqual("done", self.records(project)["AP413"]["state"])
+
+        self.server.httpd.issues[0]["labels"] = [{"name": "ready"},
+                                                  {"name": "in-progress"}]
+        stats = self.sync(project)
+
+        record = self.records(project)["AP413"]
+        self.assertEqual("done", record["state"], record)
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual("test_original_proof", record["test"], record)
+        self.assertEqual(0, stat_count(stats["updated"]), stats)
+        self.assertEqual([], self.server.by_path("PATCH", "/issues/413"))
+
+    def test_reopen_cycle_repeats_when_the_issue_closes_again(self):
+        """Vor: offenes Ticket. Aktion: Issue schließen -> sync (done),
+        Issue mit ``ready`` öffnen -> sync (open), erneut schließen ->
+        sync (done mit Marker), mit ``in-progress`` öffnen -> sync.
+        Erwartet: der Zyklus ist wiederholbar; ``done`` trägt wieder den
+        Closed-Marker, der zweite Reopen endet in ``in-progress``, der
+        übrige Nachweis bleibt."""
+        number = 414
+        costs = self.proof_costs()
+        marker = "GitHub-Issue #%d geschlossen" % number
+        self.server.httpd.issues[:] = [
+            issue(number, "Zyklus", labels=["bug"], body="Body",
+                  state="closed")]
+        project = self.make_project(
+            name="reopen-cycle", env_text=self.issues_env(self.server))
+        self.write_store(project, [
+            ticket_record("AP414", "Zyklus", github=number, state="open",
+                          description="Body", commit="abcdef1",
+                          test="test_before_close", costs=costs,
+                          sessions=["ses_1"])])
+
+        self.sync(project)
+        self.assertEqual("done", self.records(project)["AP414"]["state"])
+
+        self.server.httpd.issues[0]["state"] = "open"
+        self.server.httpd.issues[0]["labels"] = [{"name": "bug"},
+                                                  {"name": "ready"}]
+        self.sync(project)
+        record = self.records(project)["AP414"]
+        self.assertEqual("open", record["state"], record)
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual(costs, record["costs"], record)
+
+        self.server.httpd.issues[0]["state"] = "closed"
+        stats = self.sync(project)
+        record = self.records(project)["AP414"]
+        self.assertEqual("done", record["state"], record)
+        self.assertEqual(marker, record["test"], record)
+        self.assertEqual(1, stat_count(stats["closed"]), stats)
+
+        self.server.httpd.issues[0]["state"] = "open"
+        self.server.httpd.issues[0]["labels"] = [{"name": "bug"},
+                                                  {"name": "in-progress"}]
+        self.sync(project)
+        record = self.records(project)["AP414"]
+        self.assertEqual("in-progress", record["state"], record)
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual(costs, record["costs"], record)
+        self.assertEqual(["ses_1"], record["sessions"], record)
 
     def test_pull_state_is_authoritative_and_remote_text_updates_are_taken_over(self):
         """GH-47: Zustand bleibt label-autoritativ, Texte sind bidirektional.
@@ -2956,6 +3186,253 @@ class TicketStateApiTest(Gh47WebCase):
         self.assertIs(data.get("ok"), False, data)
         self.assertEqual("done", self.tickets()["GH-101"]["state"])
         self.assertEqual([], self.server.calls("PATCH"))
+
+
+class DoneTicketReopenApiTest(Gh47WebCase):
+    """Wiedereröffnen erledigter Tickets über ``/api/ticket`` und
+    ``/api/feedback`` (``action: "reopen"``) unter Erhalt der Nachweise."""
+
+    def costs(self):
+        return {"version": 1, "sessions": {"ses_1": {"models": {
+            "m1": {"agent": "coder", "input": 10, "cached_input": 2,
+                   "output": 5}}}}}
+
+    def assert_proof_kept(self, record, test):
+        self.assertEqual("abcdef1", record["commit"], record)
+        self.assertEqual(test, record["test"], record)
+        self.assertEqual(self.costs(), record["costs"], record)
+        self.assertEqual(["ses_1"], record["sessions"], record)
+
+    def done_record(self, tid, test="test_ap_done", **extra):
+        fields = {"state": "done", "commit": "abcdef1", "test": test,
+                  "costs": self.costs(), "sessions": ["ses_1"]}
+        fields.update(extra)
+        return ticket_record(tid, "Fertig", **fields)
+
+    def sync_ok(self):
+        status, data = self.github({"action": "issues.sync"})
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        return data
+
+    def test_reopen_unlinked_done_ticket_via_ticket_api(self):
+        """Vor: Issues-Sync aktiv, erledigtes AP1 ohne GitHub-Bezug.
+        Aktion: ``/api/ticket action=reopen``. Erwartet: ok mit deutscher
+        Meldung, lokal ``open``, Nachweis erhalten, kein REST-Aufruf."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.write_tickets([self.done_record("AP1")])
+
+        status, data = self.ticket({"action": "reopen", "id": "AP1"})
+
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        message = str(data.get("message") or "")
+        self.assertIn("AP1", message, data)
+        self.assertRegex(message, r"(?i)geöffnet|wieder\s+offen", data)
+        record = self.tickets()["AP1"]
+        self.assertEqual("open", record["state"], record)
+        self.assert_proof_kept(record, "test_ap_done")
+        self.assertEqual([], self.server.requests, self.server.requests)
+
+    def test_reopen_done_ticket_with_disabled_sync_stays_local(self):
+        """Vor: Issues-Sync aus, erledigtes AP1 mit GitHub-Bezug.
+        Aktion: ``/api/ticket action=reopen``. Erwartet: lokal ``open``,
+        Nachweis erhalten, kein REST-Aufruf."""
+        self.write_env(GITHUB_ISSUES_ENABLED="")
+        self.write_tickets([self.done_record("AP1", github=101)])
+
+        status, data = self.ticket({"action": "reopen", "id": "AP1"})
+
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        record = self.tickets()["AP1"]
+        self.assertEqual("open", record["state"], record)
+        self.assert_proof_kept(record, "test_ap_done")
+        self.assertEqual([], self.server.requests, self.server.requests)
+
+    def test_reopen_unlinked_done_via_feedback_api(self):
+        """Vor: erledigtes Feedback ohne GitHub-Bezug. Aktion:
+        ``/api/feedback action=reopen``. Erwartet: lokal ``open``,
+        Nachweis erhalten, kein REST-Aufruf."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.write_tickets([self.done_record("FB1", type="feedback")])
+
+        status, data = self.feedback({"action": "reopen", "id": "FB1"})
+
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        record = self.tickets()["FB1"]
+        self.assertEqual("open", record["state"], record)
+        self.assert_proof_kept(record, "test_ap_done")
+        self.assertEqual([], self.server.requests, self.server.requests)
+
+    def test_reopen_linked_done_ticket_patches_open_and_survives_sync(self):
+        """Vor: erledigtes GH-101 (Closed-Marker), Remote-Issue geschlossen
+        mit ``ready``. Aktion: ``/api/ticket action=reopen``.
+        Erwartet: PATCH ``state=open`` mit auf ``ready`` normalisierten
+        Labels (Nicht-Status-Labels bleiben), lokal ``open``, Nachweis
+        erhalten; der nächste Sync lässt das Ticket ``open``."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.server.httpd.issues[:] = [
+            issue(101, "Remote open", labels=["bug", "ready"],
+                  body="Open body", state="closed")]
+        marker = "GitHub-Issue #101 geschlossen"
+        record = self.done_record("GH-101", test=marker, github=101)
+        record["title"] = "Remote open"
+        record["description"] = "Open body"
+        self.write_tickets([record])
+
+        status, data = self.ticket({"action": "reopen", "id": "GH-101"})
+
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        self.assertRegex(str(data.get("message") or ""),
+                         r"(?i)geöffnet|wieder\s+offen", data)
+        record = self.tickets()["GH-101"]
+        self.assertEqual("open", record["state"], record)
+        self.assert_proof_kept(record, marker)
+        patches = self.patches("/issues/101")
+        self.assertEqual(1, len(patches), patches)
+        self.assertEqual("open", patches[0]["body"].get("state"), patches)
+        self.assertEqual({"bug", "ready"},
+                         set(patches[0]["body"].get("labels") or []),
+                         patches)
+        self.assertEqual("open", self.server.httpd.issues[0]["state"])
+
+        self.sync_ok()
+        self.assertEqual("open", self.tickets()["GH-101"]["state"])
+
+    def test_reopen_linked_done_ticket_derives_in_progress_via_feedback(self):
+        """Vor: erledigtes Feedback mit GitHub-Bezug, Remote-Issue
+        geschlossen mit ``ready``+``in-progress``. Aktion:
+        ``/api/feedback action=reopen``. Erwartet: lokal ``in-progress``;
+        PATCH ``state=open`` mit nur dem In-Progress-Statuslabel
+        (Nicht-Status-Labels bleiben); nächster Sync lässt ``in-progress``
+        stehen."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.server.httpd.issues[:] = [
+            issue(101, "Remote bug", labels=["bug", "ready", "in-progress"],
+                  body="Open body", state="closed")]
+        marker = "GitHub-Issue #101 geschlossen"
+        record = self.done_record("B1", test=marker, type="bug", github=101)
+        record["title"] = "Remote bug"
+        record["description"] = "Open body"
+        self.write_tickets([record])
+
+        status, data = self.feedback({"action": "reopen", "id": "B1"})
+
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        record = self.tickets()["B1"]
+        self.assertEqual("in-progress", record["state"], record)
+        self.assert_proof_kept(record, marker)
+        patches = self.patches("/issues/101")
+        self.assertEqual(1, len(patches), patches)
+        self.assertEqual("open", patches[0]["body"].get("state"), patches)
+        self.assertEqual({"bug", "in-progress"},
+                         set(patches[0]["body"].get("labels") or []),
+                         patches)
+
+        self.sync_ok()
+        self.assertEqual("in-progress", self.tickets()["B1"]["state"])
+
+    def test_reopen_linked_done_ticket_derives_draft_without_status_label(self):
+        """Vor: erledigtes GH-101, Remote-Issue geschlossen nur mit
+        ``bug``. Aktion: ``/api/ticket action=reopen``. Erwartet: lokal
+        ``draft``; PATCH ``state=open`` ohne Statuslabel (``bug`` bleibt);
+        nächster Sync lässt ``draft`` stehen."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.server.httpd.issues[:] = [
+            issue(101, "Remote open", labels=["bug"], body="Open body",
+                  state="closed")]
+        marker = "GitHub-Issue #101 geschlossen"
+        record = self.done_record("GH-101", test=marker, github=101)
+        record["title"] = "Remote open"
+        record["description"] = "Open body"
+        self.write_tickets([record])
+
+        status, data = self.ticket({"action": "reopen", "id": "GH-101"})
+
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        record = self.tickets()["GH-101"]
+        self.assertEqual("draft", record["state"], record)
+        self.assert_proof_kept(record, marker)
+        patches = self.patches("/issues/101")
+        self.assertEqual(1, len(patches), patches)
+        self.assertEqual("open", patches[0]["body"].get("state"), patches)
+        self.assertEqual({"bug"},
+                         set(patches[0]["body"].get("labels") or []),
+                         patches)
+
+        self.sync_ok()
+        self.assertEqual("draft", self.tickets()["GH-101"]["state"])
+
+    def test_reopen_linked_done_ticket_is_refused_when_patch_fails(self):
+        """Vor: erledigtes GH-101, Remote-PATCH scheitert (403).
+        Aktion: reopen. Erwartet: ok false, Ticket bleibt ``done`` mit
+        unverändertem Nachweis."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.server.httpd.issues[:] = [
+            issue(101, "Remote open", labels=["bug", "ready"],
+                  body="Open body", state="closed")]
+        marker = "GitHub-Issue #101 geschlossen"
+        record = self.done_record("GH-101", test=marker, github=101)
+        record["title"] = "Remote open"
+        record["description"] = "Open body"
+        self.write_tickets([record])
+        self.server.httpd.fail_patch_numbers.add(101)
+
+        status, data = self.ticket({"action": "reopen", "id": "GH-101"})
+
+        self.assertIn(status, (200, 400), data)
+        self.assertIs(data.get("ok"), False, data)
+        record = self.tickets()["GH-101"]
+        self.assertEqual("done", record["state"], record)
+        self.assert_proof_kept(record, marker)
+        self.assertEqual(1, len(self.patches("/issues/101")))
+
+    def test_reopen_with_unknown_remote_issue_is_refused(self):
+        """Vor: erledigtes Ticket mit Bezug auf ein unbekanntes Issue
+        (Lookup 404). Aktion: reopen. Erwartet: ok false, ``done``
+        unverändert, kein PATCH."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        self.write_tickets([self.done_record("GH-999", github=999)])
+
+        status, data = self.ticket({"action": "reopen", "id": "GH-999"})
+
+        self.assertIn(status, (200, 400), data)
+        self.assertIs(data.get("ok"), False, data)
+        record = self.tickets()["GH-999"]
+        self.assertEqual("done", record["state"], record)
+        self.assert_proof_kept(record, "test_ap_done")
+        self.assertEqual([], self.patches())
+
+    def test_reopen_is_refused_for_tickets_that_are_not_done(self):
+        """Vor: offenes bzw. draft-Ticket mit GitHub-Bezug. Aktion: reopen
+        über beide Endpunkte. Erwartet: ok false, Zustand unverändert,
+        kein PATCH."""
+        self.write_env(GITHUB_ISSUES_ENABLED="1")
+        cases = (("ticket", "AP1", "open"), ("feedback", "B1", "draft"))
+        for endpoint, tid, state in cases:
+            with self.subTest(endpoint=endpoint, state=state):
+                self.server.requests.clear()
+                record = ticket_record(tid, "Nicht fertig", state=state,
+                                       github=101, commit="abcdef1",
+                                       test="test_open")
+                self.write_tickets([record])
+
+                if endpoint == "ticket":
+                    status, data = self.ticket(
+                        {"action": "reopen", "id": tid})
+                else:
+                    status, data = self.feedback(
+                        {"action": "reopen", "id": tid})
+
+                self.assertIn(status, (200, 400), data)
+                self.assertIs(data.get("ok"), False, data)
+                self.assertEqual(state, self.tickets()[tid]["state"])
+                self.assertEqual([], self.patches())
 
 
 class SyncMessageTest(Gh47WebCase):
