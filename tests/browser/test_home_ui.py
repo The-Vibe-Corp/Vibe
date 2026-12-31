@@ -524,6 +524,109 @@ class AP22HomeTest(unittest.TestCase):
             self.page.locator("[data-nv-guide]").is_visible(),
             "Der Einstiegshinweis erscheint nach dem Reload wieder")
 
+    def test_home_content_renders_while_setup_is_pending_then_guide_appears(self):
+        """Vorbedingung: Projekte ``proj`` und ``zweit``, frisches Profil.
+
+        Aktion: ``GET /api/setup`` abfangen und unbeantwortet lassen; die
+        Startseite booten; danach die Antwort mit einem gültigen
+        Einrichtungsstand freigeben.
+        Erwartung: Projektliste, Projektkarten und das Formular
+        ``[data-nv-new-project]`` sind sichtbar, solange ``GET /api/setup``
+        noch aussteht; nach der Antwort zeigt ``[data-nv-guide]`` die
+        Fortschrittskarte mit ``[data-nv-setup-progress]``, sechs
+        Schritt-Chips und dem Weiter-Knopf, ohne JavaScript-Fehler.
+        Vor der Korrektur blockiert ``Promise.all`` in ``nova-home.js`` die
+        gesamte Startseite, bis ``/api/setup`` antwortet.
+        """
+        pending = []
+        held = []
+
+        def hold_setup(route):
+            request = route.request
+            if (request.method == "GET"
+                    and request.url.split("?", 1)[0].endswith("/api/setup")):
+                pending.append(route)
+                return
+            route.continue_()
+
+        self.page.route("**/api/setup*", hold_setup)
+        try:
+            self.page.goto(self.base + "/#t=" + self.token)
+            self.wait_until(
+                lambda: self.page.locator(
+                    "section[data-nv-projects]").is_visible()
+                and all(self.card(name).is_visible()
+                        for name in ("proj", "zweit"))
+                and self.page.locator(
+                    "[data-nv-new-project]").is_visible(),
+                timeout=6,
+                message="Die Startseite zeigt ihre Inhalte nicht, solange "
+                "GET /api/setup noch aussteht")
+            self.wait_until(
+                lambda: bool(pending), timeout=5,
+                message="GET /api/setup wurde nicht abgefangen")
+            held = pending[:]
+            pending.clear()
+
+            step_ids = ("systemcheck", "opencode", "vibe_agent", "security",
+                        "workspace", "finish")
+            steps = [
+                {"id": step_id,
+                 "state": "done" if step_id == "systemcheck" else "open",
+                 "code": "systemcheck_ok" if step_id == "systemcheck" else "",
+                 "params": {}, "message": "", "hint": "", "updated": None}
+                for step_id in step_ids
+            ]
+            payload = {"ok": True, "done": 1, "total": 6,
+                       "conflict": False, "first_run": False,
+                       "project_guide": "open", "steps": steps}
+            for route in held:
+                route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps(payload))
+            held = []
+
+            guide = self.page.locator("section[data-nv-guide]")
+            guide.wait_for(state="visible", timeout=10000)
+            progress = guide.locator("[data-nv-setup-progress]")
+            progress.wait_for(state="visible", timeout=10000)
+            progress_text = (progress.inner_text() or "").strip()
+            self.assertRegex(
+                progress_text, r"\b1\b",
+                "Die Fortschrittskarte nennt nicht einen erledigten Schritt: "
+                + repr(progress_text))
+            self.assertRegex(
+                progress_text, r"\b6\b",
+                "Die Fortschrittskarte nennt nicht sechs Schritte: "
+                + repr(progress_text))
+            chips = guide.locator("[data-nv-setup-chip]")
+            self.assertEqual(
+                6, chips.count(),
+                "Die Fortschrittskarte zeigt nicht sechs Schritt-Chips")
+            self.assertEqual(
+                list(step_ids),
+                chips.evaluate_all(
+                    "nodes => nodes.map(n => "
+                    "n.getAttribute('data-nv-setup-chip'))"),
+                "Die Schritt-Chips stehen nicht in der Reihenfolge des Assistenten")
+            continue_button = guide.locator("[data-nv-setup-continue]")
+            self.assertEqual(
+                1, continue_button.count(),
+                "Der Fortschrittskarte fehlt der Weiter-Knopf")
+            self.assertTrue(
+                continue_button.first.is_visible(),
+                "Der Weiter-Knopf der Fortschrittskarte ist nicht sichtbar")
+            self.assertTrue(
+                self.card("proj").is_visible(),
+                "Die Projektkarten verschwinden, sobald die Einrichtungskarte kommt")
+            self.assert_no_page_errors()
+        finally:
+            for route in held + pending:
+                try:
+                    route.abort()
+                except Exception:  # noqa: BLE001 - Aufraeumen darf nicht maskieren
+                    pass
+
     def test_types_and_create_project_navigates_to_assistant(self):
         """Vorbedingung: Vorlagen ``generic`` und ``web`` installiert.
 

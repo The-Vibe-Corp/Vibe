@@ -1149,7 +1149,8 @@ class SetupApiTest(unittest.TestCase):
             headers["Sec-Fetch-Site"] = "same-origin"
         # GET /api/setup laeuft teure Erkennungsprobes; unter
         # Parallel-Last deutlich mehr als 10 s Gesamtzeit einplanen.
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        timeout = 60 if path.startswith("/api/setup") else 10
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request(method, path, body=data, headers=headers)
             response = connection.getresponse()
