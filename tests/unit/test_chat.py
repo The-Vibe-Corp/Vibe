@@ -103,12 +103,11 @@ class FakeStream:
         return self
 
     def __next__(self):
+        if self.lines:
+            return self.lines.pop(0)
         if self.gate is not None:
             self.gate.wait(10)
-            raise StopIteration
-        if not self.lines:
-            raise StopIteration
-        return self.lines.pop(0)
+        raise StopIteration
 
 
 class FakeProcess:
@@ -693,6 +692,7 @@ class ChatJobTest(unittest.TestCase):
             os.environ, {"VIBE_ASSISTANT_SANDBOX": "off"}
         )
         sandbox_env.start()
+        os.environ.pop("VIBE_CHAT_TIMEOUT", None)
         self.addCleanup(sandbox_env.stop)
         self.agent_name = mock.patch.object(
             vibe_agents, "vibe_agent_name", return_value="vibe-agent"
@@ -787,6 +787,65 @@ class ChatJobTest(unittest.TestCase):
             + repr(data)
         )
 
+    def wait_progress(self, expected, timeout=5):
+        """Wartet, bis die öffentliche Sicht einen Tool-Fortschritt zeigt.
+
+        ``expected`` ist ein Werkzeugname oder eine Prüffunktion über das
+        ``progress``-Objekt.
+        """
+        deadline = time.time() + timeout
+        view = None
+        while time.time() < deadline:
+            view = vibe_chat.job_view(self.runtime, self.sid)
+            progress = view.get("progress") if isinstance(view, dict) else None
+            if isinstance(progress, dict):
+                tool = progress.get("tool")
+                if callable(expected):
+                    matched = expected(progress)
+                else:
+                    matched = tool == expected
+                if matched:
+                    return view
+            time.sleep(0.01)
+        self.fail(
+            "Fortschritt "
+            + repr(expected)
+            + " nicht erreicht: "
+            + repr(view)
+        )
+
+    def wait_persisted_progress(self, expected, timeout=5):
+        """Wartet, bis derselbe Fortschritt in der Auftragsdatei steht."""
+        deadline = time.time() + timeout
+        data = None
+        while time.time() < deadline:
+            try:
+                data = json.loads(self.job_file().read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+            if isinstance(data, dict):
+                progress = data.get("progress")
+                if isinstance(progress, dict):
+                    tool = progress.get("tool")
+                    if callable(expected):
+                        matched = expected(progress)
+                    else:
+                        matched = tool == expected
+                    if matched:
+                        return data
+            time.sleep(0.01)
+        self.fail(
+            "Persistierter Fortschritt "
+            + repr(expected)
+            + " nicht erreicht: "
+            + repr(data)
+        )
+
+    def reset_job_files(self):
+        """Leert den lokalen Auftragsspeicher und die Auftragsdatei."""
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+
     def write_job_file(
         self,
         job_id="cj_neu",
@@ -803,6 +862,8 @@ class ChatJobTest(unittest.TestCase):
         owner_instance=None,
         agent_pid=None,
         agent_pgid=None,
+        timeout_source="default",
+        progress=None,
     ):
         """Schreibt einen persistierten Auftrag im vertraglichen Format.
 
@@ -821,9 +882,11 @@ class ChatJobTest(unittest.TestCase):
             "code": code,
             "params": dict(params or {}),
             "timeout": timeout,
+            "timeout_source": timeout_source,
             "started": started,
             "ended": ended,
             "generation": generation,
+            "progress": progress,
         }
         if owner_pid is not None:
             record["owner_pid"] = owner_pid
@@ -860,7 +923,9 @@ class ChatJobTest(unittest.TestCase):
             "params": {},
             "cancelled": False,
             "timeout": 300,
+            "timeout_source": "default",
             "started": started,
+            "progress": None,
             "ended": ended,
             "generation": generation,
             "owner_pid": owner_pid,
@@ -1348,6 +1413,75 @@ class ChatJobTest(unittest.TestCase):
         self.assertIsInstance(view["params"], dict)
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
 
+    def test_can_cancel_is_true_only_for_a_locally_running_job(self):
+        """Vorbedingung: Ein blockierender Auftrag läuft lokal.
+
+        Aktion: Startantwort, ``job_view`` und nach dem Abbruch den terminalen
+        Zustand auf ``can_cancel`` prüfen.
+
+        Erwartung: Nur der lokal gehaltene laufende Auftrag ist abbrechbar
+        (``true``); nach dem Abbruch ist ``can_cancel`` ``false``.
+        """
+        self.reset_job_files()
+        job, _proc, _spawn = self.start(block=True)
+        view = self.wait_state("running")
+
+        self.assertIs(True, job.get("can_cancel"), job)
+        self.assertIs(True, view.get("can_cancel"), view)
+        vibe_chat.cancel_job(self.sid)
+        cancelled = self.wait_state("cancelled")
+        self.assertIs(False, cancelled.get("can_cancel"), cancelled)
+
+    def test_persisted_running_or_terminal_job_without_local_entry_is_not_cancellable(self):
+        """Vorbedingung: Die Auftragsdatei meldet einen laufenden Auftrag
+        derselben Besitzerinstanz, ohne lokalen ``JOBS``-Eintrag; danach einen
+        terminalen Fehlerauftrag.
+
+        Aktion: ``job_view`` abfragen.
+
+        Erwartung: Der persistierte laufende Auftrag bleibt ``running``, ist
+        aber nicht abbrechbar (``can_cancel=false``); ein terminaler Auftrag
+        ist ebenfalls nicht abbrechbar.
+        """
+        self.reset_job_files()
+        self.write_job_file(
+            job_id="cj_wieder",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=4,
+            owner_pid=os.getpid(),
+            owner_instance=vibe_chat.OWNER_INSTANCE,
+            agent_pid=0,
+        )
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("running", view["state"], view)
+        self.assertIs(False, view.get("can_cancel"), view)
+
+        self.write_job_file(
+            job_id="cj_fertig",
+            state="error",
+            code="job.exit",
+            params={"code": "2"},
+            message="Der Agent endete mit Fehler (Exit 2).",
+            started=time.time() - 5,
+            ended=time.time() - 4,
+            generation=5,
+            owner_pid=os.getpid(),
+            owner_instance=vibe_chat.OWNER_INSTANCE,
+            agent_pid=0,
+        )
+        terminal = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(terminal)
+        self.assertEqual("error", terminal["state"], terminal)
+        self.assertIs(False, terminal.get("can_cancel"), terminal)
+
     def test_cancel_with_unconfirmed_termination_stays_running_and_blocks_restart(self):
         """Vorbedingung: Ein lokaler Auftrag läuft mit einem Prozess, dessen
         Beendigung sich weder nach SIGTERM noch nach Eskalation bestätigen
@@ -1411,6 +1545,405 @@ class ChatJobTest(unittest.TestCase):
                       "Die Zeitgrenze fehlt in den Parametern")
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
         self.assertTrue(view["message"], "Der Zeitfehler hat keine Meldung")
+
+    def test_start_job_exposes_default_timeout_started_and_progress(self):
+        """Vorbedingung: kein ``VIBE_CHAT_TIMEOUT`` in der Umgebung.
+
+        Aktion: Einen blockierenden Auftrag starten und Startantwort,
+        ``job_view`` sowie die Auftragsdatei lesen.
+
+        Erwartung: ``timeout`` ist der Default 300, ``timeout_source`` ist
+        ``default``, ``started`` ist eine Startzeit und ``progress`` ist
+        ``None``; dieselben Werte stehen in der öffentlichen Sicht und in der
+        persistierten Datei.
+        """
+        self.reset_job_files()
+        job, _proc, _spawn = self.start(block=True)
+        view = self.wait_state("running")
+
+        for label, snapshot in (("start", job), ("view", view)):
+            with self.subTest(snapshot=label):
+                self.assertAlmostEqual(300.0, float(snapshot["timeout"]))
+                self.assertEqual("default", snapshot["timeout_source"])
+                self.assertIsInstance(snapshot["started"], (int, float))
+                self.assertGreater(snapshot["started"], 0)
+                self.assertIsNone(snapshot["progress"])
+
+        data = self.wait_persisted("running", "")
+        self.assertAlmostEqual(300.0, float(data["timeout"]))
+        self.assertEqual("default", data["timeout_source"])
+        self.assertGreater(data["started"], 0)
+        self.assertIsNone(data["progress"])
+        vibe_chat.cancel_job(self.sid)
+        self.wait_state("cancelled")
+
+    def test_timeout_precedence_prefers_argument_over_env_over_default(self):
+        """Vorbedingung: ``JOB_TIMEOUT`` ist der Default; die Umgebung und ein
+        explizites Argument werden variiert.
+
+        Aktion: Je Fall einen blockierenden Auftrag starten und Timeout samt
+        Herkunft in Startantwort, Sicht und Datei prüfen.
+
+        Erwartung: Explizites ``timeout=`` schlägt ein gültiges
+        ``VIBE_CHAT_TIMEOUT``, das gültige Umgebungslimit schlägt den Default.
+        Ein explizites Argument behält seine Untergrenze (``max(0.05, ...)``).
+        """
+        cases = (
+            ("default", None, None, 300.0, "default"),
+            ("env", "7.5", None, 7.5, "env"),
+            ("env and argument", "7.5", 3, 3.0, "argument"),
+            ("argument", None, 3, 3.0, "argument"),
+        )
+        for label, env_value, argument, expected, source in cases:
+            with self.subTest(case=label):
+                self.reset_job_files()
+                with mock.patch.dict(os.environ, {}):
+                    if env_value is None:
+                        os.environ.pop("VIBE_CHAT_TIMEOUT", None)
+                    else:
+                        os.environ["VIBE_CHAT_TIMEOUT"] = env_value
+                    proc = FakeProcess(block=True)
+                    self.procs.append(proc)
+                    spawn = FakePopen(proc)
+                    kwargs = {} if argument is None else {"timeout": argument}
+                    job = vibe_chat.start_job(
+                        self.runtime, self.sid, "Hallo", popen=spawn, **kwargs
+                    )
+                view = self.wait_state("running")
+                for where, snapshot in (("start", job), ("view", view)):
+                    with self.subTest(case=label, where=where):
+                        self.assertAlmostEqual(expected, float(snapshot["timeout"]))
+                        self.assertEqual(source, snapshot["timeout_source"])
+                data = self.wait_persisted("running", "")
+                self.assertAlmostEqual(expected, float(data["timeout"]))
+                self.assertEqual(source, data["timeout_source"])
+                vibe_chat.cancel_job(self.sid)
+                self.wait_state("cancelled")
+
+    def test_explicit_timeout_keeps_its_minimum_normalization(self):
+        """Vorbedingung: ``VIBE_CHAT_TIMEOUT`` ist gültig gesetzt.
+
+        Aktion: Auftrag mit explizitem ``timeout=0`` starten.
+
+        Erwartung: Das explizite Argument hat Vorrang und wird wie bisher auf
+        mindestens 0,05 s normalisiert; die Herkunft ist ``argument``.
+        """
+        self.reset_job_files()
+        proc = FakeProcess()
+        self.procs.append(proc)
+        with mock.patch.dict(os.environ, {"VIBE_CHAT_TIMEOUT": "7.5"}):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo",
+                popen=FakePopen(proc), timeout=0,
+            )
+        self.assertAlmostEqual(0.05, float(job["timeout"]))
+        self.assertEqual("argument", job["timeout_source"])
+        self.wait_state("done")
+
+    def test_invalid_env_timeout_falls_back_to_the_safe_default(self):
+        """Vorbedingung: ``JOB_TIMEOUT`` ist kurz gepatcht; ``VIBE_CHAT_TIMEOUT``
+        trägt einen ungültigen, deaktivierenden Wert.
+
+        Aktion: Je Wert einen blockierenden Auftrag starten und das
+        Schutzlimit abwarten.
+
+        Erwartung: Der Umgebungswert wird ignoriert; der Auftrag übernimmt den
+        Default (``timeout_source=default``) und endet weiterhin schützend mit
+        ``error``/``job.timeout``. Die Umgebung darf das Limit nicht abschalten.
+        """
+        invalid = ("", "   ", "0", "0.0", "-1", "-0.5", "abc", "nan", "inf",
+                   "-inf", "infinity", "1e999")
+        for value in invalid:
+            with self.subTest(value=value):
+                self.reset_job_files()
+                with mock.patch.object(vibe_chat, "JOB_TIMEOUT", 0.2), \
+                        mock.patch.dict(
+                            os.environ, {"VIBE_CHAT_TIMEOUT": value}
+                        ):
+                    job, proc, _spawn = self.start(block=True)
+                self.assertAlmostEqual(0.2, float(job["timeout"]))
+                self.assertEqual("default", job["timeout_source"])
+                view = self.wait_job("error", "job.timeout")
+                self.assertAlmostEqual(0.2, float(view["timeout"]))
+                self.assertEqual("default", view["timeout_source"])
+                self.assertTrue(
+                    proc.terminated.is_set(),
+                    "Der Prozess wurde trotz Schutzlimit nicht beendet",
+                )
+                data = self.wait_persisted("error", "job.timeout")
+                self.assertEqual("default", data["timeout_source"])
+                self.reset_job_files()
+
+    def test_configured_timeout_above_default_keeps_the_job_running(self):
+        """Vorbedingung: ``JOB_TIMEOUT`` ist kurz gepatcht (0.2 s), aber ein
+        längerer Wert kommt aus Umgebung bzw. explizitem Argument.
+
+        Aktion: Auftrag starten, länger als der Default warten, Sicht prüfen
+        und anschließend abbrechen.
+
+        Erwartung: Der konfigurierte längere Wert gilt; der Auftrag läuft nach
+        Ablauf des Defaults weiter und wird nicht fälschlich ``job.timeout``.
+        """
+        cases = (
+            ("env", "5", None, "env"),
+            ("argument", None, 5, "argument"),
+        )
+        for label, env_value, argument, source in cases:
+            with self.subTest(case=label):
+                self.reset_job_files()
+                with mock.patch.object(vibe_chat, "JOB_TIMEOUT", 0.2), \
+                        mock.patch.dict(os.environ, {}):
+                    if env_value is None:
+                        os.environ.pop("VIBE_CHAT_TIMEOUT", None)
+                    else:
+                        os.environ["VIBE_CHAT_TIMEOUT"] = env_value
+                    proc = FakeProcess(block=True)
+                    self.procs.append(proc)
+                    spawn = FakePopen(proc)
+                    kwargs = {} if argument is None else {"timeout": argument}
+                    job = vibe_chat.start_job(
+                        self.runtime, self.sid, "Hallo", popen=spawn, **kwargs
+                    )
+                self.assertEqual(source, job["timeout_source"])
+                time.sleep(0.5)
+                view = vibe_chat.job_view(self.runtime, self.sid)
+                self.assertEqual("running", view["state"], view)
+                self.assertNotEqual("job.timeout", view.get("code"), view)
+                self.assertFalse(proc.terminated.is_set(), view)
+                vibe_chat.cancel_job(self.sid)
+                self.wait_state("cancelled")
+
+    def test_env_timeout_is_enforced_by_the_watchdog(self):
+        """Vorbedingung: ``VIBE_CHAT_TIMEOUT`` ist kurz, der Default lang.
+
+        Aktion: Blockierenden Auftrag starten und das Umgebungslimit abwarten.
+
+        Erwartung: Der Auftrag endet durch das konfigurierte Limit mit
+        ``error``/``job.timeout``, Parametern ``seconds=0.2`` und
+        ``timeout_source=env``; der Prozess wird beendet.
+        """
+        self.reset_job_files()
+        with mock.patch.object(vibe_chat, "JOB_TIMEOUT", 50), \
+                mock.patch.dict(os.environ, {"VIBE_CHAT_TIMEOUT": "0.2"}):
+            job, proc, _spawn = self.start(block=True)
+        self.assertAlmostEqual(0.2, float(job["timeout"]))
+        self.assertEqual("env", job["timeout_source"])
+        view = self.wait_job("error", "job.timeout")
+        self.assertAlmostEqual(0.2, float(view["timeout"]))
+        self.assertEqual("env", view["timeout_source"])
+        self.assertIn("0.2", json.dumps(view["params"]))
+        self.assertTrue(proc.terminated.is_set())
+        data = self.wait_persisted("error", "job.timeout")
+        self.assertEqual("env", data["timeout_source"])
+
+    def test_tool_progress_exposes_only_normalized_tool_name_and_timestamp(self):
+        """Vorbedingung: Ein laufender Auftrag liefert ein Werkzeug-Ereignis
+        mit weißem Werkzeugnamen und sensiblen Argumenten/Ergebnissen.
+
+        Aktion: Auftrag starten, Fortschritt in Sicht und Auftragsdatei
+        abwarten.
+
+        Erwartung: ``progress`` trägt genau ``tool`` (Whitespace normalisiert)
+        und ``at`` (Epoch-Sekunden). Argumente, Beschreibung, Pfad und
+        Ergebnis tauchen weder in der Sicht noch in der Datei auf.
+        """
+        secret_args = "GEHEIMES-KOMMANDO-GH473"
+        secret_desc = "GEHEIME-BESCHREIBUNG-GH473"
+        secret_path = "/geheimer/pfad/GH473"
+        secret_result = "GEHEIMES-ERGEBNIS-GH473"
+        tool_event = {
+            "type": "tool_use",
+            "part": {
+                "tool": "  bash \n  --dry-run  ",
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "command": secret_args,
+                        "description": secret_desc,
+                        "filePath": secret_path,
+                    },
+                },
+                "result": secret_result,
+            },
+        }
+        self.reset_job_files()
+        _job, _proc, _spawn = self.start(
+            lines=[json.dumps(tool_event, ensure_ascii=False) + "\n"],
+            block=True,
+        )
+        view = self.wait_progress("bash --dry-run")
+        progress = view["progress"]
+        self.assertEqual(
+            {"tool", "at"}, set(progress),
+            "Fortschritt enthält mehr als Werkzeugname und Zeitpunkt",
+        )
+        self.assertEqual("bash --dry-run", progress["tool"])
+        self.assertIsInstance(progress["at"], (int, float))
+        self.assertGreater(progress["at"], 0)
+        self.assertLessEqual(abs(time.time() - progress["at"]), 5)
+        self.assertEqual("default", view["timeout_source"])
+        self.assertAlmostEqual(300.0, float(view["timeout"]))
+        self.assertIn("started", view)
+        view_text = json.dumps(view, ensure_ascii=False)
+        for secret in (
+            secret_args, secret_desc, secret_path, secret_result
+        ):
+            self.assertNotIn(secret, view_text)
+
+        data = self.wait_persisted_progress("bash --dry-run")
+        self.assertEqual("bash --dry-run", data["progress"]["tool"])
+        self.assertIsInstance(data["progress"]["at"], (int, float))
+        file_text = self.job_file().read_text(encoding="utf-8")
+        for secret in (
+            secret_args, secret_desc, secret_path, secret_result
+        ):
+            self.assertNotIn(secret, file_text)
+        self.assertEqual("default", data["timeout_source"])
+        self.assertIn("started", data)
+        vibe_chat.cancel_job(self.sid)
+        self.wait_state("cancelled")
+
+    def test_tool_progress_ignores_non_string_tool_names_and_never_leaks_data(self):
+        """Vorbedingung: Werkzeug-Ereignisse mit Objekt-, Array-, Zahlen- und
+        Boolean-Werten in ``part.tool``/``part.name`` samt verschachtelten
+        Sentinels.
+
+        Aktion: Je Fall einen laufenden Auftrag starten und Fortschritt, Sicht
+        sowie Auftragsdatei prüfen.
+
+        Erwartung: Nicht-String-Werte werden nie in einen Namen umgewandelt;
+        ein gültiger String im jeweils anderen Feld wird genutzt, sonst steht
+        ``?``. Keine Sentinels aus den strukturierten Werten erscheinen im
+        Fortschritt, der Sicht oder der Datei.
+        """
+        secret_dict = "GEHEIM-STRUKT-TOOL-GH473"
+        secret_list = "GEHEIM-LISTE-TOOL-GH473"
+        secret_bool = "GEHEIM-BOOL-TOOL-GH473"
+        secret_number = "GEHEIM-ZAHL-TOOL-GH473"
+        cases = (
+            (
+                "part.tool dict",
+                {
+                    "tool": {"input": {"command": secret_dict}},
+                    "state": {"input": {"command": secret_dict}},
+                },
+                "?",
+                (secret_dict,),
+            ),
+            (
+                "part.name list",
+                {"name": ["bash", secret_list]},
+                "?",
+                (secret_list,),
+            ),
+            (
+                "part.tool number with string name",
+                {"tool": 123, "name": "read"},
+                "read",
+                (),
+            ),
+            (
+                "part.tool bool with dict name",
+                {"tool": True, "name": {"nested": secret_bool}},
+                "?",
+                (secret_bool,),
+            ),
+            (
+                "part.name number",
+                {"name": 4.5},
+                "?",
+                (),
+            ),
+            (
+                "non-string fallback to string name",
+                {"tool": ["x"], "name": "  edit   file  "},
+                "edit file",
+                (),
+            ),
+        )
+        for label, part, expected, secrets in cases:
+            with self.subTest(case=label):
+                self.reset_job_files()
+                event = {"type": "tool_use", "part": part}
+                _job, _proc, _spawn = self.start(
+                    lines=[json.dumps(event, ensure_ascii=False) + "\n"],
+                    block=True,
+                )
+                view = self.wait_progress(
+                    lambda progress: bool(progress.get("tool"))
+                )
+                progress = view["progress"]
+                for secret in secrets:
+                    self.assertNotIn(
+                        secret,
+                        json.dumps(progress, ensure_ascii=False),
+                        "Strukturierter Werkzeugwert wurde in den Fortschritt "
+                        "übernommen: " + repr(progress),
+                    )
+                self.assertEqual(expected, progress["tool"], view)
+                self.assertEqual(
+                    {"tool", "at"}, set(progress),
+                    "Fortschritt enthält mehr als Werkzeugname und Zeitpunkt",
+                )
+                view_text = json.dumps(view, ensure_ascii=False)
+                for secret in secrets:
+                    self.assertNotIn(secret, view_text)
+                data = self.wait_persisted_progress(expected)
+                file_text = self.job_file().read_text(encoding="utf-8")
+                for secret in secrets:
+                    self.assertNotIn(secret, file_text)
+                    self.assertNotIn(secret, json.dumps(data, ensure_ascii=False))
+                vibe_chat.cancel_job(self.sid)
+                self.wait_state("cancelled")
+
+    def test_tool_progress_uses_name_fallback_and_truncates_long_names(self):
+        """Vorbedingung: Werkzeug-Ereignisse mit ``part.name``, ohne Namen und
+        mit überlangem Namen.
+
+        Aktion: Je Fall einen laufenden Auftrag starten und den Fortschritt
+        prüfen.
+
+        Erwartung: ``part.name`` wird ebenso normalisiert übernommen; fehlt
+        jeder Name, steht ``?``; ein langer Name wird defensiv auf höchstens
+        80 Zeichen gekürzt.
+        """
+        long_name = "x" * 120
+        cases = (
+            (
+                "part.name",
+                {"type": "tool_use", "part": {"name": "  web   search  "}},
+                "web search",
+            ),
+            (
+                "fallback",
+                {"type": "tool_use", "part": {"state": {"status": "running"}}},
+                "?",
+            ),
+            (
+                "long",
+                {"type": "tool_use", "part": {"tool": long_name}},
+                lambda progress: (
+                    isinstance(progress.get("tool"), str)
+                    and 0 < len(progress["tool"]) <= 80
+                    and progress["tool"].startswith("x" * 40)
+                ),
+            ),
+        )
+        for label, event, expected in cases:
+            with self.subTest(case=label):
+                self.reset_job_files()
+                _job, _proc, _spawn = self.start(
+                    lines=[json.dumps(event, ensure_ascii=False) + "\n"],
+                    block=True,
+                )
+                view = self.wait_progress(expected)
+                tool = view["progress"]["tool"]
+                self.assertIsInstance(tool, str)
+                self.assertLessEqual(len(tool), 80)
+                self.assertNotIn("\n", tool)
+                self.assertNotIn("  ", tool)
+                vibe_chat.cancel_job(self.sid)
+                self.wait_state("cancelled")
 
     def test_terminal_states_are_persisted_and_readable_after_clearing_the_map(self):
         """Vorbedingung: Ersatzprozesse für Timeout, Exit, Prozessfehler und
@@ -1483,6 +2016,7 @@ class ChatJobTest(unittest.TestCase):
                     "code",
                     "params",
                     "timeout",
+                    "timeout_source",
                     "started",
                     "ended",
                     "generation",
@@ -1490,9 +2024,12 @@ class ChatJobTest(unittest.TestCase):
                     "owner_instance",
                     "agent_pid",
                     "agent_pgid",
+                    "progress",
                 ):
                     self.assertIn(field, data, "Feld fehlt in der Auftragsdatei: " + field)
                 self.assertNotIn("proc", data, "Das Prozessobjekt wurde persistiert")
+                self.assertEqual("default", data["timeout_source"])
+                self.assertIsNone(data["progress"])
                 self.assertIsInstance(data["generation"], int, "Generation ist keine Ganzzahl")
                 self.assertGreaterEqual(data["generation"], 1, "Generation muss positiv sein")
                 self.assertEqual(
@@ -1542,7 +2079,18 @@ class ChatJobTest(unittest.TestCase):
                 self.assertIsNotNone(
                     persisted, "Der Endzustand ging beim Verwerfen der Map verloren"
                 )
-                for field in ("id", "state", "session", "message", "code", "params"):
+                for field in (
+                    "id",
+                    "state",
+                    "session",
+                    "message",
+                    "code",
+                    "params",
+                    "timeout",
+                    "timeout_source",
+                    "started",
+                    "progress",
+                ):
                     self.assertEqual(
                         view[field],
                         persisted.get(field),
@@ -2918,6 +3466,11 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", view["message"])
         self.assertEqual("", view["session"])
         self.assertEqual({}, view["params"])
+        self.assertEqual("default", view.get("timeout_source"))
+        self.assertIsNone(view.get("progress"))
+        self.assertIsInstance(view.get("timeout"), (int, float))
+        self.assertIsInstance(view.get("started"), (int, float))
+        self.assertIs(False, view.get("can_cancel"))
 
     def test_start_without_a_vibe_agent_is_rejected(self):
         """Vorbedingung: Kein Agent trägt die Rolle ``vibe``.
@@ -3017,7 +3570,7 @@ def chat_env(root, home, port):
         "VIBE", "VIBE_NO_CONTAINER", "VIBE_PROFILE", "VIBE_INSTALL",
         "VIBE_RUNTIME", "VIBE_STATE", "VIBE_AGENTS_DIR", "VIBE_CONFIG_FILE",
         "VIBE_CONFIG_DIR", "VIBE_UI_PORT", "VIBE_OPENCODE_PORT", "VIBE_UI_BIND",
-        "VIBE_CONTAINER", "XDG_CONFIG_HOME",
+        "VIBE_CONTAINER", "VIBE_CHAT_TIMEOUT", "XDG_CONFIG_HOME",
     ):
         env.pop(key, None)
     env.update({
@@ -3142,6 +3695,39 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         (self.state / "profiles.json").write_text(
             json.dumps({"rollen": rollen}, ensure_ascii=False), encoding="utf-8")
 
+    def write_recovered_running_job(self, sid):
+        """Persistierter laufender Auftrag einer anderen Dashboard-Instanz.
+
+        Besitzer und Agent verweisen auf den lebenden Testprozess, damit
+        ``_reconcile_orphan`` den Auftrag nicht zu ``error`` macht.
+        """
+        job_path = self.log_dir / "chat" / "jobs" / (sid + ".json")
+        job_path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": "cj_wieder",
+            "chat": sid,
+            "state": "running",
+            "session": "",
+            "message": "",
+            "code": "",
+            "params": {},
+            "timeout": 300,
+            "timeout_source": "default",
+            "started": time.time() - 5,
+            "ended": 0,
+            "generation": 1,
+            "owner_pid": os.getpid(),
+            "owner_instance": "other-dashboard-instance",
+            "agent_pid": os.getpid(),
+            "agent_pgid": 0,
+            "progress": {"tool": "bash", "at": time.time() - 2},
+        }
+        job_path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        return job_path
+
     def post(self, body):
         request = urllib.request.Request(
             self.base + "/api/chat",
@@ -3213,6 +3799,66 @@ class ChatApiEnvelopeTest(unittest.TestCase):
                 if payload.get("action") == "select":
                     self.assertEqual(unknown, body["params"].get("id"))
 
+    def test_get_chat_marks_a_recovered_running_job_not_cancellable(self):
+        """Vorbedingung: globaler Agent mit Rolle ``vibe``, eine Sitzung mit
+        persistiertem laufendem Auftrag einer anderen Dashboard-Instanz und
+        lebendem Besitzer/Agent.
+
+        Aktion: ``GET /api/chat?session=<id>`` abfragen.
+
+        Erwartung: Der Auftrag bleibt ``running``, die öffentliche Sicht trägt
+        ``can_cancel: false``; er wird also nicht still als abbrechbar und
+        nicht fälschlich als Fehler gemeldet.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+        self.write_recovered_running_job(sid)
+
+        status, chat = self.get_chat(sid)
+
+        self.assertEqual(200, status, chat)
+        job = chat.get("job") or {}
+        self.assertEqual("running", job.get("state"), job)
+        self.assertIs(False, job.get("can_cancel"), job)
+
+    def test_cancel_rejects_a_recovered_running_job_with_a_stable_code(self):
+        """Vorbedingung: globaler Agent, Sitzung mit persistiertem laufendem
+        Auftrag einer anderen Dashboard-Instanz (lebender Besitzer/Agent).
+
+        Aktion: ``POST /api/chat`` mit ``action: cancel``.
+
+        Erwartung: 400 mit ``ok: false``, stabilem Code
+        ``chat.job_not_cancellable`` und deutscher Fallback-Meldung; der
+        Auftrag bleibt ``running`` und die Datei unverändert laufend.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+        job_path = self.write_recovered_running_job(sid)
+
+        status, body = self.post({"action": "cancel", "session": sid})
+
+        self.assertEqual(400, status, body)
+        self.assertFalse(body.get("ok"), body)
+        self.assertEqual("chat.job_not_cancellable", body.get("code"), body)
+        self.assertIsInstance(body.get("params"), dict, body)
+        self.assertEqual(
+            "Dieser laufende Auftrag kann nicht von diesem Dashboard "
+            "abgebrochen werden.",
+            body.get("message"),
+            body,
+        )
+        status, chat = self.get_chat(sid)
+        self.assertEqual(200, status, chat)
+        job = chat.get("job") or {}
+        self.assertEqual("running", job.get("state"), job)
+        self.assertIs(False, job.get("can_cancel"), job)
+        data = json.loads(job_path.read_text(encoding="utf-8"))
+        self.assertEqual("running", data.get("state"), data)
+
     def test_user_message_is_stored_immediately_while_the_job_is_running(self):
         """Vorbedingung: globaler Agent mit Rolle ``vibe``, eine neue Sitzung
         und ein blockierender opencode-Ersatz (Hold-Marker).
@@ -3239,6 +3885,16 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertEqual(200, status, body)
         self.assertTrue(body.get("ok"), body)
         self.assertEqual("running", (body.get("job") or {}).get("state"), body)
+        job = body.get("job") or {}
+        for field in ("progress", "started", "timeout", "timeout_source"):
+            self.assertIn(field, job, "Feld fehlt in der Auftragssicht: " + field)
+        self.assertIsNone(job.get("progress"), job)
+        self.assertIsInstance(job.get("started"), (int, float), job)
+        self.assertGreater(job.get("started"), 0, job)
+        self.assertGreater(float(job.get("timeout")), 0, job)
+        self.assertIn(
+            job.get("timeout_source"), ("default", "env", "argument"), job
+        )
         self.assertEqual(
             [text],
             [m["text"] for m in body["session"]["messages"]
@@ -3250,6 +3906,11 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         status, chat = self.get_chat(sid)
         self.assertEqual(200, status, chat)
         self.assertEqual("running", (chat.get("job") or {}).get("state"), chat)
+        for field in ("progress", "started", "timeout", "timeout_source"):
+            self.assertIn(
+                field, chat.get("job") or {},
+                "Feld fehlt in der GET-Auftragssicht: " + field,
+            )
         self.assertEqual(
             [text],
             [m["text"] for m in chat["session"]["messages"]
@@ -3377,7 +4038,18 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         status, chat = self.get_chat(sid)
         self.assertEqual(200, status, chat)
         after = chat.get("job") or {}
-        for field in ("id", "state", "session", "message", "code", "params"):
+        for field in (
+            "id",
+            "state",
+            "session",
+            "message",
+            "code",
+            "params",
+            "timeout",
+            "timeout_source",
+            "started",
+            "progress",
+        ):
             with self.subTest(field=field):
                 self.assertEqual(before.get(field), after.get(field), chat)
         self.assertEqual("error", after.get("state"))
@@ -3420,7 +4092,18 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertEqual("job.exit", job.get("code"), body)
         self.assertEqual({"code": "4"}, job.get("params"), body)
         self.assertTrue(job.get("message"), body)
-        for field in ("id", "state", "session", "message", "code", "params"):
+        for field in (
+            "id",
+            "state",
+            "session",
+            "message",
+            "code",
+            "params",
+            "timeout",
+            "timeout_source",
+            "started",
+            "progress",
+        ):
             with self.subTest(field=field):
                 self.assertEqual(expected.get(field), job.get(field), body)
 

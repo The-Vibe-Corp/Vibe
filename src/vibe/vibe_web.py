@@ -3740,10 +3740,18 @@ class H(BaseHTTPRequestHandler):
                 extra["job"] = job
             elif action == "cancel":
                 job = vibe_chat.cancel_job(sid)
-                if job is None:
+                if job is not None:
+                    ok, msg = True, "Auftrag abgebrochen."
+                    extra["job"] = job
+                else:
+                    current = vibe_chat.job_view(runtime, sid)
+                    if current is not None and current.get("state") == "running":
+                        return fail(
+                            "chat.job_not_cancellable",
+                            "Dieser laufende Auftrag kann nicht von diesem "
+                            "Dashboard abgebrochen werden.",
+                        )
                     return fail("chat.no_job", "Kein Auftrag für diese Chat-Session.")
-                ok, msg = True, "Auftrag abgebrochen."
-                extra["job"] = job
             else:
                 return fail("chat.action_unknown", "Unbekannte Aktion")
         except ValueError as error:

@@ -19,6 +19,7 @@ REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
 
 REASONING_SENTINEL = "INTERNER-DENK-SENTINEL-278"
+TOOL_SECRET = "GEHEIMES-WERKZEUG-ARGUMENT-GH-473"
 
 # Antwort der opencode-Attrappe: Markdown mit fenced bash-Code (Zahlen,
 # Pfad und Zeichenkette liefern Hervorhebungs-Token), internen Links für die
@@ -45,6 +46,7 @@ import sys
 import time
 
 REPLY = __REPLY__
+TOOL_SECRET = __TOOL_SECRET__
 
 
 def record(argv):
@@ -69,6 +71,16 @@ def main(argv):
         return 0
     if argv[:1] != ["run"]:
         return 2
+    tool_name = os.environ.get("FAKE_OPENCODE_TOOL", "")
+    if tool_name:
+        emit({"type": "tool_use",
+              "part": {"tool": tool_name,
+                       "state": {"status": "completed",
+                                 "input": {"command": TOOL_SECRET,
+                                           "description": TOOL_SECRET,
+                                           "filePath": "/" + TOOL_SECRET}},
+                       "result": TOOL_SECRET},
+              "sessionID": "ses_chat_fake"})
     hold = os.environ.get("FAKE_OPENCODE_HOLD", "")
     if hold:
         deadline = time.time() + 25
@@ -90,9 +102,9 @@ if __name__ == "__main__":
 '''
 
 FAKE_OPENCODE = (
-    FAKE_OPENCODE_TEMPLATE.replace("__REPLY__", repr(REPLY_TEXT)).replace(
-        "__SENTINEL__", REASONING_SENTINEL
-    )
+    FAKE_OPENCODE_TEMPLATE.replace("__REPLY__", repr(REPLY_TEXT))
+    .replace("__SENTINEL__", REASONING_SENTINEL)
+    .replace("__TOOL_SECRET__", repr(TOOL_SECRET))
 )
 
 VIBE_AGENT = """---
@@ -114,6 +126,7 @@ def free_port():
 import http.client  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
@@ -179,6 +192,7 @@ class ChatUiTest(unittest.TestCase):
             "FAKE_OPENCODE_CALLS": str(cls.calls),
             "FAKE_OPENCODE_ERROR_FLAG": str(cls.fakebin / "error.flag"),
             "FAKE_OPENCODE_HOLD": str(cls.fakebin / "hold.flag"),
+            "FAKE_OPENCODE_TOOL": "bash",
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         cls.env = env
@@ -289,6 +303,52 @@ class ChatUiTest(unittest.TestCase):
             json.dumps(record, ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
         os.utime(path, (mtime, mtime))
+
+    def write_job(self, sid, **overrides):
+        """Laufenden Auftrag einer anderen Dashboard-Instanz persistieren.
+
+        Besitzer und Agent verweisen auf den lebenden Testprozess, damit die
+        Server-Instanz den Auftrag nicht als verwaist abgleicht.
+        """
+        folder = self.log_dir / "chat" / "jobs"
+        folder.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": "cj_wieder",
+            "chat": sid,
+            "state": "running",
+            "session": "",
+            "message": "",
+            "code": "",
+            "params": {},
+            "timeout": 300,
+            "timeout_source": "default",
+            "started": time.time() - 5,
+            "ended": 0,
+            "generation": 1,
+            "owner_pid": os.getpid(),
+            "owner_instance": "other-dashboard-instance",
+            "agent_pid": os.getpid(),
+            "agent_pgid": 0,
+            "progress": {"tool": "bash", "at": time.time() - 2},
+        }
+        record.update(overrides)
+        path = folder / (sid + ".json")
+        path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        return path
+
+    def select_chat_session(self, sid):
+        select = self.session_select()
+        self.wait_until(
+            lambda: sid in (
+                select.locator("option").evaluate_all(
+                    "nodes => nodes.map(node => node.value)") or []
+            ),
+            timeout=REPLY_WAIT,
+            message="Die wiederhergestellte Sitzung fehlt in der Auswahl: "
+                    + sid)
+        select.select_option(sid)
 
     def write_question(self, qid, text, options, free_text=True):
         folder = self.log_dir / "questions"
@@ -800,6 +860,259 @@ class ChatUiTest(unittest.TestCase):
         assistant = self.page.locator(
             "article.nv-chat-msg[data-nv-chat-message][data-role='assistant']")
         self.assertGreaterEqual(assistant.count(), 1)
+        self.assert_no_page_errors()
+
+    def test_running_job_shows_localized_tool_progress_and_elapsed_time(self):
+        """Vorbedingung: Chat verfügbar; die opencode-Attrappe liefert ein
+        Werkzeug-Ereignis (mit sensiblen Argumenten) und wartet dann über den
+        Hold-Marker.
+
+        Aktion: In Deutsch senden, Status prüfen, die verstrichene Zeit
+        abwarten, auf Englisch neu laden und den Status erneut prüfen; danach
+        über den Abbruchknopf beenden.
+
+        Erwartung: Solange der Auftrag ``running`` ist, zeigt
+        ``[data-nv-chat-status]`` in Deutsch ``letztes Werkzeug: bash`` samt
+        ``seit N s`` und in Englisch ``last tool: bash`` samt ``N s elapsed``,
+        ohne Argumente oder sensible Felder. Der Abbruchknopf heißt lokalisiert
+        ``Cancel`` und beendet den hängenden Lauf mit ``Cancelled.``; danach
+        verschwindet der Knopf und Senden ist wieder möglich.
+        """
+        hold = self.fakebin / "hold.flag"
+        hold.write_text("hold", encoding="utf-8")
+        self.addCleanup(lambda: hold.unlink(missing_ok=True))
+        self.post_language("de")
+        self.open_chat()
+
+        self.send("Bitte lange prüfen")
+        status = self.page.locator("[data-nv-chat-status]")
+        text = self.wait_for_text(
+            status, "letztes Werkzeug: bash", timeout=REPLY_WAIT)
+        self.assertIn("Der Assistent antwortet …", text)
+        self.assertRegex(text, r"seit \d+ s")
+        self.assertNotIn(TOOL_SECRET, text)
+        self.wait_until(
+            lambda: re.search(r"seit [1-9]\d* s",
+                              status.inner_text() or "") is not None,
+            timeout=REPLY_WAIT,
+            message="Die verstrichene Zeit wird nicht fortgeschrieben: "
+                    + repr(status.inner_text() if status.count() else ""))
+
+        self.post_language("en")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        status = self.page.locator("[data-nv-chat-status]")
+        text = self.wait_for_text(
+            status, "last tool: bash", timeout=REPLY_WAIT)
+        self.assertIn("The assistant is replying …", text)
+        self.assertRegex(text, r"\d+ s elapsed")
+        self.assertNotIn("letztes Werkzeug", text)
+        self.assertNotIn(TOOL_SECRET, text)
+
+        cancel = self.page.locator("button[data-nv-chat-cancel]")
+        cancel.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertEqual("Cancel", (cancel.inner_text() or "").strip())
+        cancel.click()
+        text = self.wait_for_text(status, "Cancelled.", timeout=REPLY_WAIT)
+        self.assertNotIn("Abgebrochen.", text)
+        self.wait_until(
+            lambda: cancel.count() == 0 or not cancel.first.is_visible(),
+            timeout=REPLY_WAIT,
+            message="Der Abbruchknopf bleibt nach dem Abbruch sichtbar")
+        send_button = self.page.locator("button[data-nv-chat-send]")
+        self.wait_until(
+            send_button.is_enabled,
+            timeout=REPLY_WAIT,
+            message="Senden bleibt nach dem Abbruch deaktiviert")
+        self.assert_no_page_errors()
+
+    def test_cancel_button_aborts_a_hanging_job_and_restores_the_composer(self):
+        """Vorbedingung: Chat verfügbar; die opencode-Attrappe wartet über den
+        Hold-Marker, der Auftrag hängt also.
+
+        Aktion: Vor dem Senden den Abbruchknopf prüfen, Nachricht senden,
+        sichtbaren Knopf ``Abbrechen`` klicken und Status, Knopf, Senden sowie
+        die persistierte Auftragsdatei prüfen.
+
+        Erwartung: ``button[data-nv-chat-cancel]`` ist nur während ``running``
+        sichtbar und deutsch beschriftet; nach dem Klick endet der hängende
+        Lauf mit ``Abgebrochen.`` (persistiert ``cancelled``/``job.cancelled``),
+        der Knopf verschwindet und Senden ist wieder möglich.
+        """
+        hold = self.fakebin / "hold.flag"
+        hold.write_text("hold", encoding="utf-8")
+        self.addCleanup(lambda: hold.unlink(missing_ok=True))
+        self.post_language("de")
+        self.open_chat()
+
+        cancel = self.page.locator("button[data-nv-chat-cancel]")
+        self.wait_until(
+            lambda: cancel.count() == 0 or not cancel.first.is_visible(),
+            message="Der Abbruchknopf ist sichtbar, obwohl kein Auftrag läuft")
+        send_button = self.page.locator("button[data-nv-chat-send]")
+
+        self.send("Bitte hängen bleiben")
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_text(status, "Der Assistent antwortet …", timeout=REPLY_WAIT)
+        self.wait_until(
+            lambda: cancel.count() > 0 and cancel.first.is_visible(),
+            timeout=REPLY_WAIT,
+            message="Der Abbruchknopf erscheint nicht während des Laufs")
+        self.assertEqual("Abbrechen", (cancel.first.inner_text() or "").strip())
+        self.wait_until(
+            lambda: not send_button.is_enabled(),
+            message="Senden bleibt während des Laufs aktiv")
+
+        cancel.first.click()
+        text = self.wait_for_text(status, "Abgebrochen.", timeout=REPLY_WAIT)
+        self.assertNotIn("Cancelled.", text)
+        self.wait_until(
+            lambda: cancel.count() == 0 or not cancel.first.is_visible(),
+            timeout=REPLY_WAIT,
+            message="Der Abbruchknopf bleibt nach dem Abbruch sichtbar")
+        self.wait_until(
+            send_button.is_enabled,
+            timeout=REPLY_WAIT,
+            message="Senden bleibt nach dem Abbruch deaktiviert")
+
+        jobs_dir = self.log_dir / "chat" / "jobs"
+
+        def cancelled_persisted():
+            if not jobs_dir.is_dir():
+                return False
+            for path in jobs_dir.glob("c*.json"):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if (
+                    data.get("state") == "cancelled"
+                    and data.get("code") == "job.cancelled"
+                ):
+                    return True
+            return False
+
+        self.wait_until(
+            cancelled_persisted,
+            message="Der Abbruch wurde nicht als job.cancelled persistiert")
+        self.assert_no_page_errors()
+
+    def test_recovered_running_job_hides_cancel_button_and_shows_localized_hint(self):
+        """Vorbedingung: Persistierter laufender Auftrag einer anderen
+        Dashboard-Instanz (kein lokaler Eintrag, ``can_cancel=false``).
+
+        Aktion: Sitzung im Chat auswählen; danach Sprache Englisch, neu laden
+        und erneut prüfen.
+
+        Erwartung: Kein Abbruchknopf sichtbar; der Status nennt lokalisiert den
+        Hinweis ``Abbruch nur im startenden Dashboard möglich`` bzw.
+        ``cancellation only possible in the starting dashboard`` zusammen mit
+        Werkzeug und verstrichener Zeit.
+        """
+        sid = "c000000000473"
+        self.write_session(
+            sid, "Wiederhergestellt", time.time(),
+            [{"id": "m1", "role": "user", "text": "Läuft noch", "at": ""}])
+        self.write_job(sid)
+        self.post_language("de")
+        self.open_chat()
+        self.select_chat_session(sid)
+
+        status = self.page.locator("[data-nv-chat-status]")
+        text = self.wait_for_text(
+            status, "Abbruch nur im startenden Dashboard möglich",
+            timeout=REPLY_WAIT)
+        self.assertIn("Der Assistent antwortet …", text)
+        self.assertIn("letztes Werkzeug: bash", text)
+        cancel = self.page.locator("button[data-nv-chat-cancel]")
+        self.wait_until(
+            lambda: cancel.count() == 0 or not cancel.first.is_visible(),
+            timeout=REPLY_WAIT,
+            message="Abbruchknopf ist trotz can_cancel=false sichtbar")
+
+        self.post_language("en")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        status = self.page.locator("[data-nv-chat-status]")
+        text = self.wait_for_text(
+            status,
+            "cancellation only possible in the starting dashboard",
+            timeout=REPLY_WAIT)
+        self.assertNotIn("Abbruch nur im startenden Dashboard möglich", text)
+        self.assertIn("last tool: bash", text)
+        self.wait_until(
+            lambda: cancel.count() == 0 or not cancel.first.is_visible(),
+            timeout=REPLY_WAIT,
+            message="Abbruchknopf ist nach Reload trotz can_cancel=false sichtbar")
+        self.assert_no_page_errors()
+
+    def test_rejected_cancel_of_recovered_job_shows_localized_error(self):
+        """Vorbedingung: Persistierter laufender Auftrag einer anderen
+        Dashboard-Instanz.
+
+        Aktion: Abbruch über ``NV.chat.cancel()`` auslösen (die API lehnt mit
+        ``chat.job_not_cancellable`` ab); danach Englisch neu laden und
+        wiederholen.
+
+        Erwartung: Die lokalisierte Fehlermeldung erscheint sichtbar mit
+        ``data-state=error`` statt still ignoriert oder vom nächsten
+        Poll-Zyklus überschrieben zu werden; der Auftrag bleibt laufend.
+        """
+        sid = "c000000000474"
+        self.write_session(
+            sid, "Wiederhergestellt", time.time(),
+            [{"id": "m1", "role": "user", "text": "Läuft noch", "at": ""}])
+        self.write_job(sid)
+        self.post_language("de")
+        self.open_chat()
+        self.select_chat_session(sid)
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_text(
+            status, "letztes Werkzeug: bash", timeout=REPLY_WAIT)
+
+        self.page.evaluate(
+            "() => Promise.resolve(NV.chat.cancel()).catch(() => false)")
+        text = self.wait_for_text(
+            status,
+            "Dieser laufende Auftrag kann nicht von diesem Dashboard "
+            "abgebrochen werden.",
+            timeout=REPLY_WAIT)
+        self.wait_for_attribute(status, "data-state", "error")
+        # Der laufende Poll (Sekundentakt) darf die Fehlermeldung nicht
+        # sofort wieder durch den Fortschrittstext ersetzen.
+        self.page.wait_for_timeout(1500)
+        self.assertIn(
+            "Dieser laufende Auftrag kann nicht von diesem Dashboard "
+            "abgebrochen werden.",
+            status.inner_text() or "",
+            "Die Abbruch-Fehlermeldung wurde überschrieben")
+
+        self.post_language("en")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_text(
+            status, "last tool: bash", timeout=REPLY_WAIT)
+        self.page.evaluate(
+            "() => Promise.resolve(NV.chat.cancel()).catch(() => false)")
+        self.wait_for_attribute(status, "data-state", "error")
+        deadline = time.time() + REPLY_WAIT
+        last = ""
+        while time.time() < deadline:
+            last = status.inner_text() or ""
+            if "Dieser laufende Auftrag" not in last and "dashboard" in last.lower():
+                break
+            self.page.wait_for_timeout(100)
+        else:
+            self.fail(
+                "Englische Abbruch-Fehlermeldung fehlt oder blieb deutsch: "
+                + repr(last))
         self.assert_no_page_errors()
 
     def test_session_list_keeps_only_the_last_five_sessions(self):

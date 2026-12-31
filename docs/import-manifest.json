@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-473",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-chat.js",
+    "tests/unit/test_chat.py",
+    "tests/unit/test_web_api_security.py",
+    "tests/unit/env_support.py",
+    "tests/browser/test_chat_ui.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-473.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-473-review-1.md",
+    "docs/reviews/GH-473-review-2.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-473 (Chat-Timeout konfigurierbar/realistisch und Fortschritt sichtbar, Review-Runden 1 und 2): src/vibe/vibe_chat.py behaelt JOB_TIMEOUT=300 als sicheres Gesamtlimit ab Auftragsstart (kein Idle-Timeout) und konfiguriert es per VIBE_CHAT_TIMEOUT (nur positive endliche Zahlen, Whitespace toleriert; ungueltige/0/negative/NaN/inf fallen auf Default zurueck und koennen das Schutzlimit nicht abschalten); Praezedenz explizites start_job(timeout=...) > gueltige Env > Default, Herkunft als timeout_source argument/env/default, explizites Argument weiter max(0.05, float(...)). Job-Datensatz und persistierte Auftragsdatei tragen timeout, timeout_source, started und progress; die oeffentliche Sicht (job_view/GET/POST /api/chat) traegt zusaetzlich boolesches can_cancel als prozesslokale Metadaten (nie persistiert; true nur fuer laufenden Auftrag mit lokalem JOBS-Eintrag des aktuellen Prozesses; wiederhergestellte/persistierte laufende und terminale Auftraege sowie Alt-/Teildateien liefern false, sichere Defaults). Werkzeug-Events aktualisieren progress={tool,at} unter JOBS_LOCK/geordneter Persistenz; _tool_progress_name akzeptiert nur echte Strings aus part.tool/part.name (Fallback ?, Whitespace normalisiert, max. 80 Zeichen) und wandelt Objekte/Listen/Zahlen/Booleans nie in Namen um, sodass keine Argumente/Inputs/Sentinels in Sicht oder Datei gelangen. Watchdog beendet bei Ablauf weiterhin mit error/job.timeout und seconds. src/vibe/vibe_cli.py exportiert VIBE_CHAT_TIMEOUT in der inneren tmux-Shell von vibe ui start (auch ohne Subcommand) nach ~/.bashrc shlex-gequotet; unset/leer exportiert leer und ueberschreibt veraltete tmux-Serverwerte, Sonderzeichen bleiben literal. src/vibe/vibe_web.py lehnt action cancel fuer einen wirksamen laufenden, aber nicht lokal abbrechbaren (wiederhergestellten) Auftrag mit chat.job_not_cancellable und deutscher Fallback-Meldung ab (chat.no_job bleibt ohne Auftrag; kein Cross-Process-Kill, GH-472-Ownership-Limit als explizite Scope-Ausnahme). bin/web/nova-chat.js zeigt waehrend running lokalisiert Basis, letztes Werkzeug und live sekündlich aktualisierte verstrichene Zeit; Abbruchbutton data-nv-chat-cancel nur bei can_cancel!==false mit lokalisiertem Abbrechen/Cancel, Hinweis 'Abbruch nur im startenden Dashboard möglich'/'cancellation only possible in the starting dashboard' bei can_cancel=false, behandelt data.ok=false mit lokalisierter Fehlermeldung (data-state=error, gegen Poll geschuetzt bis neuer Send/Sitzungswechsel/erfolgreicher Abbruch); neue Strings in de/en VIBE_I18N.extend. Tests decken Timeout-Praezedenz/Default/Schutzlimit/laengeren Lauf, Fortschritt ohne sensible Daten inkl. strukturierter Nicht-String-Felder, Launcher-Propagation mit veraltetem tmux-Server (realistische Fake-tmux/Fake-python3), can_cancel/API-Ablehnung, Browser-Fortschritt DE/EN/Reload, UI-Abbruch und Recovered-Job-Hinweis/Fehlerpfad ab. Lebende Doku support-chat.md, Delivery-Record GH-473.md, README-Eintrag und Manifestgroessen/SHA-256 der geaenderten Programmdateien aktualisiert. Optionaler Ticket-Teil 3 (nach Timeout weiterlaufen) bewusst nicht umgesetzt und dokumentiert."
+  },
+  {
    "arbeitspaket": "GH-472",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5097,9 +5118,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 43421,
+   "bytes": 46456,
    "path": "bin/web/nova-chat.js",
-   "sha256": "708fa9f94e7cc638cdecaac1521324c9e9a25180e5b5599412022f87c7e5f434"
+   "sha256": "223027a5178acb3e29de90c741898d9e71260acab5128029ef5ff56c0ff67fd4"
   },
   {
    "bytes": 28564,
@@ -5342,14 +5363,14 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 40627,
+   "bytes": 44564,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "1335cac306a85dc90d1634c85108f2a435ec3ec78a274162e3b7d6e30930d638"
+   "sha256": "42ae9419eb8f1db74520a1258e9b3643c54bb653a2c06e12cb1f8d4dad4bfce4"
   },
   {
-   "bytes": 139786,
+   "bytes": 139950,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "33271a4ad725484c86693be13168a86dad133baea4115995214e2cb0f7c4c64e"
+   "sha256": "9525ea16f99bae37209042626d8a162098d42165e847c5d97f6c5b21ef214bc6"
   },
   {
    "bytes": 9915,
@@ -5582,9 +5603,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 220521,
+   "bytes": 220957,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "61d55f47e9fe7e874479df3eeca80191a1116eb970b1d08844c0922803f0e44d"
+   "sha256": "0a6408ec16c1dba09db568be0d57deec6f015e934c73815d756c6d48fa9e8dda"
   },
   {
    "bytes": 359,
