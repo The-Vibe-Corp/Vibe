@@ -2,7 +2,7 @@
 
 ## Scope
 
-Reviewed the GH-453 worktree state in `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-453-qbmu_4uu` (branch `feature/m0p/gh-453`, base `28e6d81e9cafa95945115c8827838c0915ed7ccc`) by reading `TICKET-GH-453.json`, `AGENTS.md`, the listed changed/new files, and the relevant living docs (`docs/features/current/projects.md`, `docs/features/current/ui-shell.md`, `docs/features/README.md`, `docs/features/GH-453.md`). I also cross-checked key markers with read-only searches. I did not edit files.
+Reviewed the GH-453 worktree state in `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-453-qbmu_4uu` (branch `feature/m0p/gh-453`, base `28e6d81e9cafa95945115c8827838c0915ed7ccc`) by reading `TICKET-GH-453.json`, `AGENTS.md`, the listed changed/new files, and the relevant living docs (`docs/features/current/projects.md`, `docs/features/current/ui-shell.md`, `docs/features/README.md`, `docs/features/GH-453.md`). I also cross-checked key markers with read-only searches. I did not edit files.
 
 Tooling limitation (evidence boundary): this runtime did not expose a shell/git-diff tool, so I could not execute `git diff` myself. I verified the actual working-tree contents of all listed files and the new feature record; the change list and observed verification commands/results below are taken from the supplied run report.
 

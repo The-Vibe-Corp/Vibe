@@ -2,7 +2,7 @@
 
 **Scope**
 
-Independent read-only review of work package GH-422 (branch `feature/m0p/gh-422`, starting commit `28e6d81`, uncommitted change set) against `TICKET-GH-422.json`, the contract supplied in the assignment, and the project rules in `AGENTS.md`. I compared every claimed changed file with its start-state copy in `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-422-nfrl8fy9-baseline` (file-by-file version comparison, since this session's toolset has no shell/terminal, so no `git diff` and no test execution). I changed nothing.
+Independent read-only review of work package GH-422 (branch `feature/m0p/gh-422`, starting commit `28e6d81`, uncommitted change set) against `TICKET-GH-422.json`, the contract supplied in the assignment, and the project rules in `AGENTS.md`. I compared every claimed changed file with its start-state copy in `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-422-nfrl8fy9-baseline` (file-by-file version comparison, since this session's toolset has no shell/terminal, so no `git diff` and no test execution). I changed nothing.
 
 **Contract verification (against the diff state)**
 

@@ -3,7 +3,7 @@
 ## Outcome and revision
 
 Independent review of the GH-370 working-tree changes in the assigned worktree
-(`/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-370-5fo0l7h6`, branch
+(`/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-370-5fo0l7h6`, branch
 `feature/m0p/gh-370`, start commit `469b114`, all package changes uncommitted).
 I compared every changed production, test and documentation file against the
 pristine baseline copy next to the worktree

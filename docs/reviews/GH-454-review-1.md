@@ -2,7 +2,7 @@
 
 ## Scope / method
 
-Reviewed the GH-454 change set in `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-454-4p5v_k23` (branch `feature/m0p/gh-454`, start commit `28e6d81` as supplied) by direct file inspection of the named files, ticket, AGENTS/SPEC context, and the supplied verification evidence. I did **not** run shell commands (`git status/diff`, `scripts/verify.sh`, `check-import-manifest.py`) because no shell tool is available in this session; I verified content/structure by reading files and cross-checking the manifest entry. I did not edit any files.
+Reviewed the GH-454 change set in `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-454-4p5v_k23` (branch `feature/m0p/gh-454`, start commit `28e6d81` as supplied) by direct file inspection of the named files, ticket, AGENTS/SPEC context, and the supplied verification evidence. I did **not** run shell commands (`git status/diff`, `scripts/verify.sh`, `check-import-manifest.py`) because no shell tool is available in this session; I verified content/structure by reading files and cross-checking the manifest entry. I did not edit any files.
 
 Reviewed artifacts: `TICKET-GH-454.json`, `templates/web/README.md`, `src/vibe/vibe_results.py`, `src/vibe/vibe_services.py`, `src/vibe/vibe_guide.py`, `bin/web/nova-project-actions.js`, `bin/web/nova.css`, `bin/web/i18n.js`, `tests/unit/test_project_management.py`, `tests/unit/test_results.py`, `tests/browser/test_results_ui.py`, `docs/features/GH-454.md`, `docs/features/README.md`, `docs/features/current/projects.md`, `docs/features/current/work-packages.md`, `docs/handbuch.md`, `docs/import-manifest.json`.
 

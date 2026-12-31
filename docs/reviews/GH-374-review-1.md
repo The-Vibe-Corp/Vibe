@@ -1,7 +1,7 @@
 # Review GH-374 — round 1
 
 **Work package:** GH-374 "Auth-Fehler im Lauf: klare Meldung, keine Retries, konsistenter Status"
-**Worktree:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-374-0pn9wwmg` (branch `feature/m0p/gh-374`, base `469b114`)
+**Worktree:** `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-374-0pn9wwmg` (branch `feature/m0p/gh-374`, base `469b114`)
 **Reviewer:** read-only; no file was changed.
 
 **Method note (verification limit):** this review session provides no shell/terminal tool, so I could not re-run `python3 -m unittest`, `ruff`, `node --check`, or `scripts/check-import-manifest.py`. I reviewed the worktree statically, file by file, against the package baseline copy (`.../vibe-GH-374-0pn9wwmg-baseline`, the start state), and re-derived the changed regions from the code itself. The gate and test results quoted below are the tester's supplied evidence, not reproduced by me; I mark where I could and could not corroborate them.

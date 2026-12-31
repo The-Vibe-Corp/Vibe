@@ -1,6 +1,42 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-517",
+   "dateien": [
+    "docs/features/GH-415.md",
+    "docs/features/GH-517.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-369-review-2.md",
+    "docs/reviews/GH-369-review-3.md",
+    "docs/reviews/GH-370-review-1.md",
+    "docs/reviews/GH-370-review-2.md",
+    "docs/reviews/GH-373-review-1.md",
+    "docs/reviews/GH-374-review-1.md",
+    "docs/reviews/GH-374-review-2.md",
+    "docs/reviews/GH-379-review-1.md",
+    "docs/reviews/GH-383-review-1.md",
+    "docs/reviews/GH-397-review-1.md",
+    "docs/reviews/GH-405-review-1.md",
+    "docs/reviews/GH-412-review-1.md",
+    "docs/reviews/GH-416-review-1.md",
+    "docs/reviews/GH-419-review-1.md",
+    "docs/reviews/GH-422-review-1.md",
+    "docs/reviews/GH-423-review-1.md",
+    "docs/reviews/GH-423-review-2.md",
+    "docs/reviews/GH-424-review-1.md",
+    "docs/reviews/GH-424-review-2.md",
+    "docs/reviews/GH-449-review-1.md",
+    "docs/reviews/GH-450-review-2.md",
+    "docs/reviews/GH-453-review-1.md",
+    "docs/reviews/GH-454-review-1.md",
+    "docs/reviews/GH-517-review-1.md",
+    "tests/verify-baseline.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-517 (26 persoenliche Home-Pfade in Doku/Reviews entfernt): In 24 versionierten Markdown-Dateien (docs/features/GH-415.md und 23 Review-Berichte unter docs/reviews/GH-*.md) wurden 29 Vorkommen persoenlicher Home-Pfade (/home/<user>/ und /home/<user>-test/) durch den etablierten Platzhalter /home/nutzer/ ersetzt; der historische Aussagewert bleibt erhalten, keine Datei wurde geloescht und die Pruefregeln blieben unveraendert. tests.unit.test_release und tests.unit.test_repository_hygiene sind mit 25 Tests (1 uebersprungen) gruen; ihre head_of_vibe-Baseline-Eintraege in tests/verify-baseline.json wurden entfernt. Keine Manifest-Datei geaendert, Groessen und SHA-256 unveraendert."
+  },
+  {
    "arbeitspaket": "GH-516",
    "dateien": [
     "docs/features/GH-516.md",

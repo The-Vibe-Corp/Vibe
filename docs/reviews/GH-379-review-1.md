@@ -1,6 +1,6 @@
 # Review report — GH-379 (web project template)
 
-**Repo:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-379-9g4_tvfo` (branch `feature/m0p/gh-379`, working tree, start commit 469b114)
+**Repo:** `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-379-9g4_tvfo` (branch `feature/m0p/gh-379`, working tree, start commit 469b114)
 **Reviewed:** `templates/web/{index.html,server.js,package.json,test/server.test.js}`, `docs/import-manifest.json`, `tests/unit/test_project_management.py:1783-1825`, `docs/features/GH-379.md`, and the surrounding code (`src/vibe/vibe_cli.py:1107-1199`, `src/vibe/vibe_projects.py:335-369`, `bin/web/nova-setup.js:257-317`).
 
 **Verification limits:** this subagent had no shell tool (read-only: read/grep/glob only), so I could not rerun the unittest, `npm test`, or `check-import-manifest.py`, and could not recompute SHA-256 values. I verified what is verifiable statically, cross-checked against the reported runs, and explicitly flag what rests on supplied evidence only.

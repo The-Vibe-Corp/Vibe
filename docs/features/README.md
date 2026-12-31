@@ -171,6 +171,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-514.md](GH-514.md) — decouple Bazzite starter tests from host `xdg-open` via injectable `which`
 - [GH-515.md](GH-515.md) — pylint fixme in `vibe_packages.py` removed; `test_code_quality` baseline entry retired
 - [GH-516.md](GH-516.md) — `ruff format` for `src/vibe` already applied by GH-512; `test_core_cleanup` and formatter check green, baseline entry already retired
+- [GH-517.md](GH-517.md) — personal home paths in historical docs replaced with the `/home/nutzer` placeholder; `test_release` and `test_repository_hygiene` green, baseline entries retired
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched

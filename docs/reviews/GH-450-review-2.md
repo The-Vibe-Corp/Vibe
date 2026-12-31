@@ -1,6 +1,6 @@
 ## Scope
 
-Reviewed the uncommitted GH-450 round-2 change set in `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-450-uqizuy06` (branch `feature/m0p/gh-450`, base `28e6d81`) against round-1 review `docs/reviews/GH-450-review-1.md` and ticket `TICKET-GH-450.json`. I did not edit any files and did not re-run checks.
+Reviewed the uncommitted GH-450 round-2 change set in `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-450-uqizuy06` (branch `feature/m0p/gh-450`, base `28e6d81`) against round-1 review `docs/reviews/GH-450-review-1.md` and ticket `TICKET-GH-450.json`. I did not edit any files and did not re-run checks.
 
 Evidence reviewed (code/tests/docs):
 - `src/vibe/vibe_web.py` (`continue_preview`, `_continue_plan`, `_continue_selected_harness`, `GET /api/sessions` entry enrichment, `GET /api/continue-preview`, `POST /api/sessions continue`, `POST /api/continue`/`start_continue` contract).

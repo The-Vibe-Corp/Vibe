@@ -2,7 +2,7 @@
 
 ## Summary and scope
 
-- **Reviewed revision / change set:** worktree `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-423-amdhoha_`, branch `feature/m0p/gh-423`, starting commit `28e6d81`. Inspected the working-tree change set via `git status --short`, `git diff`, and file reads: 15 modified files plus untracked `docs/features/GH-423.md` and `docs/reviews/GH-423-review-1.md`. All are listed in the GH-423 `docs/import-manifest.json` entry.
+- **Reviewed revision / change set:** worktree `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-423-amdhoha_`, branch `feature/m0p/gh-423`, starting commit `28e6d81`. Inspected the working-tree change set via `git status --short`, `git diff`, and file reads: 15 modified files plus untracked `docs/features/GH-423.md` and `docs/reviews/GH-423-review-1.md`. All are listed in the GH-423 `docs/import-manifest.json` entry.
 - **Round-2 follow-up inspected:** commit-failure cleanup tests, `bin/web/nova-chat.js` preselection change and tests, negative `default_option` validation tests, manifest delta, and potential chat-card regressions.
 - **Finding counts:** Blocking (Critical/High/Medium) **0**; Minor optional suggestions **1**.
 - **Verdict:** All round-1 criteria remain supported, and the three follow-up items are resolved without regression.

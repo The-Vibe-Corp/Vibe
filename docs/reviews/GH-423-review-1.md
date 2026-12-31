@@ -2,7 +2,7 @@
 
 ## Summary and scope
 
-- **Reviewed revision / change set:** worktree `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-423-amdhoha_`, branch `feature/m0p/gh-423`, starting commit `28e6d81`.
+- **Reviewed revision / change set:** worktree `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-423-amdhoha_`, branch `feature/m0p/gh-423`, starting commit `28e6d81`.
 - **Scope inspected:** the complete GH-423 entry in `docs/import-manifest.json` (lines 1–24) and its changed files: `src/vibe/vibe_guide.py`, `src/vibe/vibe_packages.py`, `src/vibe/vibe_questions.py`, `bin/web/nova-widgets.js`, the updated tests in `tests/unit/test_project_guide.py`, `tests/unit/test_preflight.py`, `tests/unit/test_questions.py`, and the documentation updates in `docs/features/F9.md`, `F16.md`, `F22.md`, `README.md`, `current/projects.md`, `current/runner.md`, `GH-423.md`. Baseline snapshots were used to confirm previously existing behavior and test expectations.
 - **Finding counts:** Critical/Blocker **0**, High/Major **0**, Medium **0**, Minor **3**, Nit **0**.
 - **Verdict:** All required criteria are implemented and supported; only non-blocking Minor suggestions remain.

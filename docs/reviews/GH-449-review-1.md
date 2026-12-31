@@ -1,6 +1,6 @@
 ## Scope/Reviewed state
 
-Independent read-only review of work package `GH-449` in `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-449-53_fwrcp` (branch `feature/m0p/gh-449`, start commit `28e6d81e9cafa95945115c8827838c0915ed7ccc`, working tree as observed during review). No files were changed, no commits were created, and no tests were rewritten.
+Independent read-only review of work package `GH-449` in `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-449-53_fwrcp` (branch `feature/m0p/gh-449`, start commit `28e6d81e9cafa95945115c8827838c0915ed7ccc`, working tree as observed during review). No files were changed, no commits were created, and no tests were rewritten.
 
 Reviewed inputs: `TICKET-GH-449.json`, `AGENTS.md`, `SPEC.md`, the project instructions, and the full named change set: `src/vibe/vibe_results.py`, `src/vibe/vibe_services.py`, `bin/web/nova-project-actions.js`, `bin/web/nova-setup.js`, `bin/web/i18n.js`, `tests/unit/test_results.py`, `tests/browser/test_results_ui.py`, `tests/browser/test_setup_on4_ui.py`, `docs/features/GH-449.md` (new/untracked), `docs/features/README.md`, `docs/features/current/ui-shell.md`, `docs/features/current/work-packages.md`, `docs/handbuch.md`, and `docs/import-manifest.json`. Review was code/doc/manifest inspection; I did not rerun tests.
 

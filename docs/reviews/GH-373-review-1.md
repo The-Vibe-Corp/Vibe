@@ -2,7 +2,7 @@
 
 Ticket: TICKET-GH-373.json — "Anbieter-Schlüssel wird ungeprüft als „Connected“ gezeigt" (bug, P1)
 Branch: `feature/m0p/gh-373` · Start commit: `469b1140d73c98544eac5a5c256423c203223a40`
-Worktree: `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-373-ahx23lai`
+Worktree: `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-373-ahx23lai`
 
 ## Scope
 

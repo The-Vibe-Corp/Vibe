@@ -1,6 +1,6 @@
 # Review report GH-412
 
-**Worktree:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-412-enm0hbfo` (branch `feature/m0p/gh-412`)
+**Worktree:** `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-412-enm0hbfo` (branch `feature/m0p/gh-412`)
 **Change set:** 14 modified files + `docs/features/GH-412.md`
 **Method:** read-only static review; the worktree was compared against the baseline copy `<worktree>-baseline` (start state) file by file. No shell tool is available in this review session, so I could not run git, unittest or verify.sh, and I changed nothing.
 

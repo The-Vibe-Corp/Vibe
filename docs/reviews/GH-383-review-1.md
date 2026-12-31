@@ -2,7 +2,7 @@
 
 ## Scope
 
-- **Worktree:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-383-1kxc04_p`, branch `feature/m0p/gh-383`, start commit `469b1140d73c98544eac5a5c256423c203223a40`.
+- **Worktree:** `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-383-1kxc04_p`, branch `feature/m0p/gh-383`, start commit `469b1140d73c98544eac5a5c256423c203223a40`.
 - **Reviewed change set:** reconstructed file-by-file against the package start state in `../vibe-GH-383-1kxc04_p-baseline` (the review environment has no shell tool, so I could not run `git diff`).
 - **Actual set found:** 15 modified tracked files plus the new `docs/features/GH-383.md`: `bin/web/nova-home.js`, `nova-evals.js`, `nova-setup.js`, `src/vibe/vibe_harness.py`, six test files (`test_home_ui`, `test_shell_ui`, `test_work_ui`, `test_activity_ui`, `test_setup_vibe_agent_ui`, `test_harness`), `docs/features/README.md`, the three living docs (`ui-shell`, `costs-diagnostics`, `agents-models`) and `docs/import-manifest.json`. The "13 modified files" in the assignment counts 4 program + 6 test + 3 living docs; README and the manifest are the remaining two and are also covered by the manifest entry. Scope is the five ticket points; no unrelated refactor was found.
 - **Ticket premise vs. product reality (P3):** `HARNESSES` contains `pi` with `alternative: True` (`src/vibe/vibe_harness.py:46-68`), the settings UI offers harness selection (`bin/web/nova-settings-mcp.js:312-390`), and `docs/features/current/agents-models.md:242-243` already stated "Supported harnesses are `opencode` and `pi`". The coordinator decision "explain instead of hide" is documented in `docs/features/GH-383.md:70-82` and is consistent with the code. Acceptable.

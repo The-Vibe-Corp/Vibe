@@ -4,7 +4,7 @@ Review round: GH-405 round 1
 
 ## Scope
 
-Repository/worktree: `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-405-9gciruxk` (branch `feature/m0p/gh-405`, package start state `ef762c6`). The change set is the uncommitted working copy against the sibling baseline copy `<worktree>-baseline`, i.e. the package start state. I reviewed:
+Repository/worktree: `/home/nutzer/vibe-workspace/_logs/worktrees/vibe-GH-405-9gciruxk` (branch `feature/m0p/gh-405`, package start state `ef762c6`). The change set is the uncommitted working copy against the sibling baseline copy `<worktree>-baseline`, i.e. the package start state. I reviewed:
 
 - New: `docs/features/GH-405.md`, `tests/browser/test_ticket_dependencies_ui.py`
 - Changed: `src/vibe/vibe_tickets.py`, `src/vibe/vibe_projects.py`, `src/vibe/vibe_web.py`; `bin/web/nova-project-core.js`, `nova-project-list.js`, `nova-project-actions.js`, `nova.css`; `docs/features/README.md`, `docs/features/current/work-packages.md`, `docs/import-manifest.json`; `tests/unit/test_web_routes.py`, `tests/unit/test_work_packages.py`
