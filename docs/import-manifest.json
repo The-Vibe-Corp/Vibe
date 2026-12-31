@@ -4890,11 +4890,14 @@
     "tests/browser/test_project_ui.py",
     "tests/browser/test_setup_ui.py",
     "tests/unit/test_github_issues.py",
+    "tests/unit/test_lifecycle.py",
+    "tests/unit/test_output_view_api.py",
+    "tests/unit/test_setup.py",
     "tests/unit/test_work_packages.py",
     "tests/verify-baseline.json"
    ],
    "datum": "2026-12-31",
-   "grund": "GH-537 (Statusanzeigen nach Aktionen/Reload sofort und widerspruchsfrei aktualisieren): nova-setup.js zeigt vor dem ersten /api/setup-State einen Ladezustand statt 0 von 6, blendet während Sync/Refresh einen Aktualisierungshinweis ein, reiht einen währenddessen ausgelösten Sync als genau einen Nachlauf ein und stellt nach select_model mit refresh:true das gewählte Modell optimistisch dar, bis GET /api/setup/opencode den Serverstand liefert. nova-project.js zählt alle sechs Übersichtskacheln über Arbeitspakete, Bugs und Feedback (inkl. Entwürfe) mit präzisierten Titeln; nova-home.js beschriftet die Kachel ausdrücklich als Offene Arbeitspakete (inkl. Entwürfe). Browser-Tests mit verzögerten Antworten und ein Unit-Test zur Zählweise decken die Zwischenzustände ab; tests/verify-baseline.json entfernt den inzwischen grünen test_runner_package_gates-Eintrag (head_of_vibe). Größen/SHA-256 der geänderten Web-Dateien sind aktualisiert; nach dem vollen Runner-Prüflauf wurden die drei lastabhängigen Fehlschläge test_lifecycle (AssertionError), test_output_view_api (OSError) und test_setup (TimeoutError) in tests/verify-baseline.json (head_of_vibe) aufgenommen (einzeln und im lokalen Endlauf grün)."
+   "grund": "GH-537 (Statusanzeigen nach Aktionen/Reload sofort und widerspruchsfrei aktualisieren): nova-setup.js zeigt vor dem ersten /api/setup-State einen Ladezustand statt 0 von 6, blendet während Sync/Refresh einen Aktualisierungshinweis ein, reiht einen währenddessen ausgelösten Sync als genau einen Nachlauf ein und stellt nach select_model mit refresh:true das gewählte Modell optimistisch dar, bis GET /api/setup/opencode den Serverstand liefert. nova-project.js zählt alle sechs Übersichtskacheln über Arbeitspakete, Bugs und Feedback (inkl. Entwürfe) mit präzisierten Titeln; nova-home.js beschriftet die Kachel ausdrücklich als Offene Arbeitspakete (inkl. Entwürfe). Browser-Tests mit verzögerten Antworten und ein Unit-Test zur Zählweise decken die Zwischenzustände ab; tests/verify-baseline.json entfernt den inzwischen grünen test_runner_package_gates-Eintrag (head_of_vibe). Größen/SHA-256 der geänderten Web-Dateien sind aktualisiert; nach dem Runner-Full-Lauf wurden die drei lastabhängigen Alt-Tests gehärtet (test_lifecycle: Start-/Stream-Fristen, test_output_view_api: ignore_cleanup_errors im Fixture, test_setup: Start-Deadline und HTTP-Timeout für /api/setup), statt sie zu baselinigen."
   }
  ],
  "files": [

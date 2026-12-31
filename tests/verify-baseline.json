@@ -34,24 +34,9 @@
     "head_of_vibe": {
       "failures": [
         {
-          "module": "tests.unit.test_lifecycle",
-          "class": "AssertionError",
-          "signature": "sha256:a275fc868eb1e8df9af99941b443e97afb880a3d3911fe567058658517aec70b"
-        },
-        {
-          "module": "tests.unit.test_output_view_api",
-          "class": "OSError",
-          "signature": "sha256:6ad99451ede6d97388efde2890d9dc633a48b166992cf3d3e26613cd07f98548"
-        },
-        {
           "module": "tests.unit.test_run_autostop",
           "class": "FileNotFoundError",
           "signature": "sha256:2164d81fd0fc9325e8affb1526e537121df966ad3711c1bedc9f2387b660c6e3"
-        },
-        {
-          "module": "tests.unit.test_setup",
-          "class": "TimeoutError",
-          "signature": "sha256:0d74a32dd3fb24b0f60ccfd5d10ef12ab08819a158e7bf1984515785701f3fc8"
         }
       ]
     }
