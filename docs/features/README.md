@@ -177,6 +177,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-517.md](GH-517.md) — personal home paths in historical docs replaced with the `/home/nutzer` placeholder; `test_release` and `test_repository_hygiene` green, baseline entries retired
 - [GH-518.md](GH-518.md) — `ToastLanguageTest` uses the complete path helper and a real `proj` directory; `test_ui_language_consistency` green (57 tests), baseline entry retired
 - [GH-530.md](GH-530.md) — host-neutral guides, module names, and manual acceptance; no host-specific assumptions
+- [GH-549.md](GH-549.md) — new test baseline for the current environment: all stale failure entries removed, baseline contract test allows an empty failure list
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched
