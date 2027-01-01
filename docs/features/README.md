@@ -241,6 +241,7 @@ Living documentation: [GitHub integration](current/github.md)
 - [GH-186.md](GH-186.md) — narrow the eight broad exception handlers in the GitHub module
 - [GH-480.md](GH-480.md) — optional token for private GitHub checkouts during initial project setup
 - [GH-544.md](GH-544.md) — reopened GitHub issues reopen the linked done ticket; explicit `Ticket wieder öffnen` action in the detail panel
+- [GH-559.md](GH-559.md) — Codeberg and self-hosted Forgejo in the existing GitHub integration without extra configuration fields
 
 ### Costs, environment, and diagnostics
 

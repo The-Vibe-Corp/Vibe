@@ -5104,6 +5104,25 @@
    ],
    "datum": "2026-12-31",
    "grund": "GH-539 (MCP-Server-Umschalter aendert die Konfiguration nicht und zeigt falschen Zustand): vibe_mcp.toggle negiert ohne enabled-Angabe den gespeicherten Zustand statt ihn erneut zu setzen; der Web-Handler POST /api/mcp action=toggle liefert den resultierenden Zustand als boolesches Feld enabled; der Karten-Umschalter in nova-settings-mcp.js uebernimmt answer.enabled (Fallback GET /api/mcp) statt lokal zu invertieren. Unit-/Integrationstests pruefen Toggle und Web-Handler gegen die echte temporaere opencode.json in beiden Richtungen sowie den verweigerten Verbindungstest gegen einen deaktivierten Server; der Browserfall prueft Umschalten, Reload-Konsistenz und Deaktivierungsmeldung ohne gemockte Toggle-Antwort. Lebende Doku (MCP, Handbuch), bekannte Fehler und Manifestgroessen/SHA-256 der geaenderten Programmdateien sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-559",
+   "dateien": [
+    "bin/web/nova-project-list.js",
+    "bin/web/nova-project-status.js",
+    "docs/features/GH-559.md",
+    "docs/features/README.md",
+    "docs/features/current/github.md",
+    "docs/features/current/projects.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-559-review-1.md",
+    "src/vibe/vibe_git.py",
+    "src/vibe/vibe_github.py",
+    "src/vibe/vibe_issues.py",
+    "tests/unit/test_forge_hosts.py"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-559 (Codeberg und selbst gehostetes Forgejo in der bestehenden GitHub-Integration ohne Zusatzfelder): Plattform, Host, Schema und API werden aus der Origin abgeleitet (github.com -> GitHub, codeberg.org -> https://codeberg.org/api/v1, sonst <Schema>://<Host>/api/v1; explizites GITHUB_API gewinnt); Tokens sind auf den konfigurierten Forge-Host begrenzt und Git-Credential-Helfer pro Projekt/Clone-Host gescoped; Forgejo-REST-Abbildung fuer Issues (Pagination, Assignee clientseitig, Label-IDs/Anlage), Pull-Requests (Anlegen, Finden, Merged-Erkennung, Squash-Merge mit Konfliktbehandlung) und hostbasierte Web-Links; UI-Links und Verknuepfen-Button nutzen Host und Schema; Dokumentation aktualisiert. Groessen und SHA-256 der geaenderten importierten Dateien sind aktualisiert."
   }
  ],
  "files": [
@@ -5248,14 +5267,14 @@
    "sha256": "854cbed9602c0c716c70ae371ff492c3793437534507c8365c17401893450f1f"
   },
   {
-   "bytes": 22252,
+   "bytes": 22673,
    "path": "bin/web/nova-project-list.js",
-   "sha256": "13f55277215cf61634741ce31af94e3e1b30bf6dc6a4a02d7e97665e582de455"
+   "sha256": "730172fd4ab928c698503602e3e854777bd02edd45e3719fb964ee4fc27c43bc"
   },
   {
-   "bytes": 43708,
+   "bytes": 43829,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "e4209fdcb30c29d0f4741747b84da83bc517e83a0ebaf6b4cfe3e1ce059a80a9"
+   "sha256": "6a982cafc71228defd2bab0483730dab9668a3d6a4b3b2668d9a7539d7ccfd3a"
   },
   {
    "bytes": 31611,
@@ -5473,14 +5492,14 @@
    "sha256": "62a42ee8653b2fdbae092e64511cdc38d2095087614119de876b0cb6b7170808"
   },
   {
-   "bytes": 13803,
+   "bytes": 14007,
    "path": "src/vibe/vibe_git.py",
-   "sha256": "e918d540e90f67c13764d75020d4bc011887c5066037e00b952e76dc7e09cfbe"
+   "sha256": "b9c62086374336633f9626f72b231d5b36249b92d1c80f5afe8a5e25ad69b333"
   },
   {
-   "bytes": 89933,
+   "bytes": 106534,
    "path": "src/vibe/vibe_github.py",
-   "sha256": "f8a5d59f56357c766ed798b603a3b389f74d1feca7552faa30d4ef4c38da0a8c"
+   "sha256": "6df0e0200775ed0d29254ba050132e9609162e481b86b94f43ddb119ca859ffd"
   },
   {
    "bytes": 32870,
@@ -5498,9 +5517,9 @@
    "sha256": "4df42f50327ed0e6357fbb7f4b2886bd9a28ac647a6d3945cfe1be58c3648ffc"
   },
   {
-   "bytes": 28276,
+   "bytes": 32071,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "b1ea29f76081d6d03bbf24098382f530c351a305b16fa8ead28d22f98f8a5ca3"
+   "sha256": "4968239be0c2a4ea65d3c1ae0fada4544794c2bd0e5657999b35f7985412ed49"
   },
   {
    "bytes": 42629,

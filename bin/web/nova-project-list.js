@@ -84,7 +84,10 @@ function nvpGithubRepo(view) {
   var github = (view && view.data && view.data.github) || {};
   var enabled = github.enabled === true || github.enabled === 'true';
   var repo = String(github.repo || '').trim();
-  return enabled && repo ? repo : '';
+  if (!enabled || !repo) return '';
+  var host = String(github.host || '').trim() || 'github.com';
+  var scheme = String(github.scheme || '').trim() || 'https';
+  return {repo: repo, host: host, scheme: scheme};
 }
 
 /* GH-275: Issue-Nummer einer Zeile: ``row.github`` als ganze Zahl oder eine
@@ -100,12 +103,15 @@ function nvpGithubIssueNumber(row) {
   return match ? parseInt(match[1], 10) : null;
 }
 
-function nvpGithubIssueLink(row, repo) {
+function nvpGithubIssueLink(row, target) {
+  var repo = typeof target === 'string' ? target : String((target && target.repo) || '');
   if (!repo) return null;
   var number = nvpGithubIssueNumber(row);
   if (number == null) return null;
+  var host = String((target && target.host) || '').trim() || 'github.com';
+  var scheme = String((target && target.scheme) || '').trim() || 'https';
   var anchor = el('a', {class: 'nv-ticket-gh', 'data-nv-ticket-gh': '',
-    href: 'https://github.com/' + repo + '/issues/' + number,
+    href: scheme + '://' + host + '/' + repo + '/issues/' + number,
     target: '_blank', rel: 'noopener noreferrer'}, '↗');
   /* GH-275: Label über den i18n-Schlüssel mit Platzhalter setzen, damit die
      Übersetzungsbox (Key + Variablen) beim Sprachwechsel erhalten bleibt. */
