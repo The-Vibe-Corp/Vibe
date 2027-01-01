@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-549",
+   "dateien": [
+    "tests/verify-baseline.json",
+    "tests/unit/test_verify_baseline.py",
+    "docs/known-issues.md",
+    "docs/features/GH-549.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-549-review-1.md"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-549 (neue Test-Baseline fuer die Umgebung pi-aarch64-py3.14-namespaces): Der unveraenderte `bash scripts/verify.sh full`-Lauf war mit 4971 Tests, 127/127 bestandenen Modulen und failed_modules=0 vollstaendig gruen (Exit 0). Die veralteten Failure-Eintraege der Umgebung (tests.unit.test_code_quality doppelt, tests.unit.test_private_server, tests.unit.test_sandbox, tests.unit.test_project_guide) wurden aus tests/verify-baseline.json entfernt; die failures-Liste ist jetzt leer, version 1, min_tests 2500 und der Abschnitt head_of_vibe bleiben unveraendert. Der veraltete Vertragstest in tests/unit/test_verify_baseline.py (jetzt test_manifest_has_schema_v1_and_the_required_env_section) verlangt weiterhin Version 1, min_tests 2500, die Env-Sektion und eine Failure-Liste, erlaubt aber eine leere Liste; Rotlauf vor der Korrektur 35 Tests/1 Failure, danach 35 Tests OK. Der aufgeloeste Known-Issue-Eintrag zu den Pylint-Befunden in docs/known-issues.md wurde entfernt; Delivery-Record docs/features/GH-549.md und README-Eintrag ergaenzt, Review docs/reviews/GH-549-review-1.md. Keine Manifest-Datei geaendert, Groessen und SHA-256 unveraendert."
+  },
+  {
    "arbeitspaket": "GH-477",
    "dateien": [
     "src/vibe/vibe_questions.py",

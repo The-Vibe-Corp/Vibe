@@ -829,19 +829,24 @@ class CommittedBaselineManifestTest(unittest.TestCase):
         self.assertIsInstance(failures, list, section)
         return failures
 
-    def test_manifest_has_schema_v1_and_the_initial_values(self):
+    def test_manifest_has_schema_v1_and_the_required_env_section(self):
         """Vorbedingung: die committed Baseline.
         Aktion: JSON lesen.
-        Erwartung: ``version`` 1, ``min_tests`` 2500 und eine nicht-leere
-        Failure-Liste für die Umgebung ``pi-aarch64-py3.14-namespaces``.
-        Fehlerfall: Fehlende Datei, falsche Version, abweichende Schwelle oder
-        eine leere Umgebungssektion.
+        Erwartung: ``version`` 1, ``min_tests`` 2500 und eine vorhandene
+        Umgebungssektion für ``pi-aarch64-py3.14-namespaces`` mit einer
+        Failure-Liste. Die Liste darf leer sein, denn sie führt nur aktuell
+        fehlschlagende Tests.
+        Fehlerfall: Fehlende Datei, falsche Version, abweichende Schwelle,
+        fehlende Umgebungssektion oder ``failures`` ist keine Liste.
         """
         data = self.read()
         self.assertEqual(1, data.get("version"))
         self.assertEqual(2500, data.get("min_tests"))
-        self.assertTrue(self.failures(data),
-                        "Failures für %r dürfen nicht leer sein" % ENV_LABEL)
+        self.assertIsInstance(
+            self.failures(data),
+            list,
+            "Failures für %r müssen eine Liste sein" % ENV_LABEL,
+        )
 
     def test_manifest_failure_entries_are_schema_conform(self):
         """Vorbedingung: die committed Baseline.
