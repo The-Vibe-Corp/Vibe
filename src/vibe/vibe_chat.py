@@ -1623,8 +1623,9 @@ def _finish(job, state, message, code="", params=None, allow_pending=False):
         job["stop_tracker"] = None
         job["stop_persist_failed"] = False
         job["stop_active"] = False
+        _audit_job_end(job)
         _persist_job(job)
-        return True
+    return True
 
 
 def _finish_stop(job, reason):
@@ -1929,6 +1930,88 @@ def _audit(job, event, tool="", args=None, result_size=None, decision="allow", r
         pass
 
 
+def _job_context(job, extra=None):
+    """Kurzer, redaktionssicherer Kontext eines Chat-Auftrags für das Audit."""
+    args = {
+        "job_id": str(job.get("id") or ""),
+        "chat_session": str(job.get("chat") or ""),
+    }
+    if isinstance(extra, dict):
+        args.update(extra)
+    return args
+
+
+def _seconds_value(value):
+    """Nichtnegative, endliche Sekundenzahl; Ungültiges zählt als 0."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(number) or number < 0:
+        return 0.0
+    return number
+
+
+def _job_duration(job):
+    """Verstrichene Dauer eines Auftrags in Sekunden, nie negativ."""
+    started = _timestamp_value(job.get("started"))
+    ended = _timestamp_value(job.get("ended")) or time.time()
+    return _seconds_value(ended - started) if started else 0.0
+
+
+def _short_reason(text, fallback=""):
+    """Kompakter, einzeiliger Grund für Audit-Einträge.
+
+    Hier wird bewusst nicht auf eine kürzere Länge geschnitten: ``vibe_audit``
+    scrubbt URL-Zugangsdaten vor dem Kürzen auf ``MAX_TEXT``; eine Vorkürzung
+    könnte Zugangsdaten an der Schnittgrenze unkenntlich machen, sodass die
+    anschließende Redaktion sie nicht mehr erkennt.
+    """
+    compact = " ".join(str(text or "").split())
+    if not compact:
+        compact = " ".join(str(fallback or "").split())
+    return compact
+
+
+def _audit_job_start(job):
+    """Protokolliert den Start eines Chat-Auftrags ohne Prompt oder argv."""
+    _audit(
+        job,
+        "job_start",
+        tool="chat",
+        args=_job_context(
+            job,
+            {
+                "timeout": _seconds_value(job.get("timeout")),
+                "timeout_source": _timeout_source_value(job.get("timeout_source")),
+            },
+        ),
+    )
+
+
+def _audit_job_end(job):
+    """Protokolliert den einmaligen Endübergang eines Chat-Auftrags."""
+    state = str(job.get("state") or "")
+    code = str(job.get("code") or "")
+    reason = _short_reason(job.get("message"), "" if state == "done" else code or state)
+    _audit(
+        job,
+        "job_end",
+        tool="chat",
+        args=_job_context(
+            job,
+            {
+                "state": state,
+                "code": code,
+                "duration_s": _job_duration(job),
+            },
+        ),
+        reason=reason,
+    )
+
+
 def _tool_progress_name(part):
     """Nur der normalisierte Werkzeugname für die öffentliche Fortschrittssicht.
 
@@ -2001,7 +2084,14 @@ def _monitor(job):
                     _audit_tool(job, line, text)
                 elif kind == "error":
                     _persist(job, text)
-                    _audit(job, "error", decision="deny", reason=text)
+                    _audit(
+                        job,
+                        "error",
+                        tool="chat",
+                        args=_job_context(job),
+                        decision="deny",
+                        reason=text,
+                    )
                 elif kind == "text":
                     _persist(job, text)
         code = _wait(proc)
@@ -2274,8 +2364,29 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             "agent_pgid": 0,
             "proc": None,
         }
+        _audit_job_start(job)
         try:
-            argv = _assistant_argv(argv, os.fspath(runtime), job["job_token"])
+            original_argv = argv
+            try:
+                argv = _assistant_argv(argv, os.fspath(runtime), job["job_token"])
+            except ValueError as error:
+                _audit(
+                    job,
+                    "sandbox",
+                    tool="chat",
+                    args=_job_context(job),
+                    decision="deny",
+                    reason=_short_reason(error, "sandbox_start_failed"),
+                )
+                raise
+            if argv != original_argv:
+                _audit(
+                    job,
+                    "sandbox",
+                    tool="chat",
+                    args=_job_context(job),
+                    decision="allow",
+                )
             job["proc"] = _spawn(
                 argv,
                 os.fspath(runtime),
@@ -2306,6 +2417,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                 existing = JOBS.get(sid)
                 if existing is not None and existing["state"] == "running":
                     raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.") from error
+                _audit_job_end(job)
                 JOBS[sid] = job
                 _persist_job(job)
             return _public(job, can_cancel=False)
@@ -2334,6 +2446,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     job["code"] = "job.failed"
                     job["params"] = {"detail": "persist failed"}
                     job["ended"] = time.time()
+                    _audit_job_end(job)
                     _persist_job(job)
             return _public(job, can_cancel=(job.get("state") == "running"))
     public = _public(job, can_cancel=(job.get("state") == "running"))
