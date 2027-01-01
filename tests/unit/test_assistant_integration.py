@@ -22,8 +22,10 @@ import io
 import json
 import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -137,6 +139,164 @@ if chdir:
     os.chdir(chdir)
 os.execvpe(command[0], command, os.environ)
 '''
+
+# bwrap stand-in that also models ``--die-with-parent``: like bubblewrap, it
+# sets PR_SET_PDEATHSIG=SIGKILL on itself when the flag is present. The setting
+# survives exec and is delivered when the *parent thread* ends, which is what
+# killed a chat job started from a short-lived HTTP handler thread.
+FAKE_DIE_WITH_PARENT_BWRAP_SCRIPT = '''#!/usr/bin/env python3
+import ctypes
+import os
+import signal
+import sys
+
+args = sys.argv[1:]
+setenv = {}
+clearenv = False
+chdir = None
+die_with_parent = False
+command = []
+index = 0
+while index < len(args):
+    token = args[index]
+    if token == "--":
+        command = args[index + 1:]
+        break
+    if token == "--setenv":
+        setenv[args[index + 1]] = args[index + 2]
+        index += 3
+    elif token in ("--tmpfs", "--proc", "--dev", "--dir"):
+        index += 2
+    elif token == "--chdir":
+        chdir = args[index + 1]
+        index += 2
+    elif token in ("--symlink", "--ro-bind", "--bind"):
+        index += 3
+    elif token == "--clearenv":
+        clearenv = True
+        index += 1
+    elif token == "--die-with-parent":
+        die_with_parent = True
+        index += 1
+    else:
+        index += 1
+if not command:
+    sys.exit(2)
+if die_with_parent:
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
+        sys.exit(2)
+if clearenv:
+    os.environ.clear()
+os.environ.update(setenv)
+if chdir:
+    os.chdir(chdir)
+os.execvpe(command[0], command, os.environ)
+'''
+
+# opencode stand-in for the parent-death test: announces readiness, waits in
+# its working directory (the bwrap ``--chdir`` target) for the release file,
+# then emits one valid text event and exits cleanly.
+FAKE_DIE_WITH_PARENT_OPENCODE = '''#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+
+if sys.argv[1:2] != ["run"]:
+    raise SystemExit(2)
+ready = os.path.join(os.getcwd(), "opencode-ready")
+release = os.path.join(os.getcwd(), "opencode-release")
+with open(ready, "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+deadline = time.time() + 20
+while not os.path.exists(release) and time.time() < deadline:
+    time.sleep(0.01)
+if not os.path.exists(release):
+    print(json.dumps({"type": "error", "error": {"data": {"message": "Freigabe fehlt"}}}), flush=True)
+    raise SystemExit(1)
+print(json.dumps({
+    "type": "text",
+    "part": {"type": "text", "text": "Antwort nach Handler-Ende"},
+    "sessionID": "ses_handler_thread",
+}), flush=True)
+raise SystemExit(0)
+'''
+
+# Runs in a fresh interpreter so the module-level spawn worker state is pristine.
+# A spawn request sits queued in the parent before fork; the forked child must
+# start its own worker from a reset queue and must not execute that inherited
+# request.
+FORK_INHERITED_QUEUE_SCRIPT = '''import os
+import select
+import sys
+
+sys.path.insert(0, __SRC__)
+from vibe import vibe_chat
+
+
+class Proc:
+    returncode = 0
+
+
+def old_spawn(argv, **kwargs):
+    with open(__MARKER__, "w", encoding="utf-8") as handle:
+        handle.write("executed")
+    return Proc()
+
+
+def new_spawn(argv, **kwargs):
+    return Proc()
+
+
+vibe_chat._SPAWN_QUEUE.put(vibe_chat._SpawnRequest(old_spawn, ["inherited"], {}))
+read_fd, write_fd = os.pipe()
+pid = os.fork()
+if pid == 0:
+    os.close(read_fd)
+    try:
+        vibe_chat._spawn(["fresh"], ".", new_spawn)
+        message = b"SPAWNED"
+    except BaseException as error:
+        message = ("ERROR: " + repr(error)).encode("utf-8", "replace")
+    try:
+        os.write(write_fd, message)
+    except OSError:
+        pass
+    os._exit(0)
+os.close(write_fd)
+ready = False
+data = b""
+try:
+    ready, _, _ = select.select([read_fd], [], [], 5.0)
+    if ready:
+        data = os.read(read_fd, 4096)
+finally:
+    os.close(read_fd)
+    if not ready:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+    _, status = os.waitpid(pid, 0)
+if not ready:
+    print("CHILD_TIMEOUT")
+    sys.exit(3)
+if data != b"SPAWNED":
+    print("CHILD_FAILED: " + repr(data))
+    sys.exit(4)
+if os.path.exists(__MARKER__):
+    print("INHERITED_REQUEST_EXECUTED")
+    sys.exit(5)
+print("OK")
+'''
+
+FORK_SUPPORTED = (
+    os.name == "posix"
+    and hasattr(os, "fork")
+    and hasattr(os, "register_at_fork")
+    and hasattr(os, "waitpid")
+)
 
 
 @contextlib.contextmanager
@@ -1212,6 +1372,246 @@ class AssistantChatProxyTest(AssistantFixture):
 
     def test_chat_job_passes_proxy_environment_to_the_sandboxed_harness(self):
         exercise_proxy_chat_job(self, self.sid)
+
+
+class AssistantChatCallerThreadTest(AssistantFixture):
+    """Chat job started from a short-lived request thread, with a bwrap stand-in.
+
+    The fake bwrap sets PR_SET_PDEATHSIG=SIGKILL when the generated argv carries
+    ``--die-with-parent``. That reproduces bubblewrap's flag semantics without
+    nested namespaces: the signal fires when the thread that spawned the job
+    ends, as the HTTP request handler thread does after ``/api/chat`` returns.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.assistant = assistant_module()
+        self.audit = audit_module()
+        vibe_chat.JOBS.clear()
+
+        name = mock.patch.object(
+            vibe_agents_module(), "vibe_agent_name", return_value="vibe-agent"
+        )
+        name.start()
+        self.addCleanup(name.stop)
+        status = mock.patch.object(
+            vibe_agents_module(),
+            "vibe_agent_status",
+            return_value={
+                "name": "vibe-agent",
+                "model": "opencode/test-assistant",
+                "configured": True,
+                "missing_model": False,
+            },
+        )
+        status.start()
+        self.addCleanup(status.stop)
+
+        self.fake_opencode = self.home / ".local" / "bin" / "opencode"
+        self.fake_opencode.parent.mkdir(parents=True, exist_ok=True)
+        self.fake_opencode.write_text(FAKE_DIE_WITH_PARENT_OPENCODE, encoding="utf-8")
+        self.fake_opencode.chmod(0o755)
+        self.fake_bwrap = self.toolbin / "bwrap"
+        self.fake_bwrap.write_text(FAKE_DIE_WITH_PARENT_BWRAP_SCRIPT, encoding="utf-8")
+        self.fake_bwrap.chmod(0o755)
+        self.environ["PATH"] = (
+            str(self.fake_opencode.parent) + os.pathsep + self.environ["PATH"]
+        )
+        self.environ["VIBE_BWRAP"] = str(self.fake_bwrap)
+        os.environ.update(
+            PATH=self.environ["PATH"],
+            VIBE_BWRAP=self.environ["VIBE_BWRAP"],
+        )
+        self.pin_paths()
+        self.session = vibe_chat.new_session(self.runtime, title="Handler-Thread-Test")
+        self.sid = self.session["id"]
+        self.addCleanup(self._cleanup_job)
+
+    def _cleanup_job(self):
+        """Stops the real child and quiesces the monitor before tmp cleanup."""
+        job = vibe_chat.JOBS.get(self.sid)
+        if isinstance(job, dict):
+            with vibe_chat.JOBS_LOCK:
+                job["state"] = "cancelled"
+                job["cancelled"] = True
+                job["cancel_pending"] = False
+                job["stop_reason"] = ""
+                job["stop_active"] = False
+            proc = job.get("proc")
+            if proc is not None:
+                try:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                stream = getattr(proc, "stdout", None)
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+        with vibe_chat.JOBS_LOCK:
+            vibe_chat.JOBS.clear()
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"),
+        "PR_SET_PDEATHSIG (bwrap --die-with-parent) ist nur unter Linux prüfbar",
+    )
+    def test_chat_job_keeps_running_after_the_starting_request_thread_ends(self):
+        ready = self.runtime / "opencode-ready"
+        release = self.runtime / "opencode-release"
+        caller_errors = []
+
+        def request_handler_thread():
+            try:
+                vibe_chat.start_job(
+                    self.runtime, self.sid, "Antwort bitte", timeout=20
+                )
+                deadline = time.time() + 10
+                while not ready.exists():
+                    if time.time() > deadline:
+                        raise AssertionError("Der Agent wurde nicht bereit")
+                    time.sleep(0.01)
+            except BaseException as error:
+                caller_errors.append(error)
+
+        handler = threading.Thread(target=request_handler_thread)
+        handler.start()
+        handler.join(timeout=15)
+        self.assertFalse(handler.is_alive(), "Der Handler-Thread endete nicht")
+        self.assertEqual([], caller_errors, "start_job im Handler-Thread scheiterte")
+
+        # The starting thread is gone now; the child must still be alive and
+        # answer after the test releases it.
+        time.sleep(0.5)
+        release.write_text("go", encoding="utf-8")
+        view = wait_for_job(self, self.sid, timeout=20)
+
+        self.assertEqual("done", view["state"], view)
+        self.assertEqual("", view["code"], view)
+        record = vibe_chat.load_session(self.runtime, self.sid)
+        assistant_texts = [
+            message["text"]
+            for message in record["messages"]
+            if message["role"] == "assistant"
+        ]
+        self.assertIn("Antwort nach Handler-Ende", assistant_texts, record)
+
+
+class ChatSpawnForkSafetyTest(AssistantFixture):
+    """Fork safety of the persistent chat spawn thread and its queue.
+
+    ``vibe_chat._spawn`` delegates the Popen call to a persistent daemon thread
+    and a queue. An ``os.fork()`` child inherits those in the parent's momentary
+    state; without an ``os.register_at_fork`` reset it can deadlock on a held
+    lock or execute a request the parent had queued. Both cases are bounded via
+    pipes/select, and the child leaves with ``os._exit`` and no test assertions.
+    """
+
+    def reap_child(self, pid, timeout=2.0):
+        """Reaps a forked child within ``timeout``, killing it on timeout."""
+        deadline = time.monotonic() + timeout
+        while True:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                return status
+            if time.monotonic() >= deadline:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                _, status = os.waitpid(pid, 0)
+                return status
+            time.sleep(0.01)
+
+    @unittest.skipUnless(
+        FORK_SUPPORTED, "os.fork/register_at_fork ist auf dieser Plattform nicht verfügbar"
+    )
+    def test_forked_child_spawns_after_inheriting_a_held_spawn_worker_lock(self):
+        class FakeSpawnedProcess:
+            returncode = 0
+
+        def fake_popen(argv, **kwargs):
+            return FakeSpawnedProcess()
+
+        lock = vibe_chat._SPAWN_WORKER_LOCK
+        read_fd, write_fd = os.pipe()
+        lock.acquire()
+        try:
+            pid = os.fork()
+            if pid == 0:
+                os.close(read_fd)
+                try:
+                    result = vibe_chat._spawn(["fake-agent"], ".", fake_popen)
+                    message = (
+                        b"SPAWNED"
+                        if isinstance(result, FakeSpawnedProcess)
+                        else b"UNEXPECTED"
+                    )
+                except BaseException as error:
+                    message = ("ERROR: " + repr(error)).encode("utf-8", "replace")
+                try:
+                    os.write(write_fd, message)
+                except OSError:
+                    pass
+                os._exit(0)
+            os.close(write_fd)
+            write_fd = -1
+            ready = False
+            data = b""
+            try:
+                ready, _, _ = select.select([read_fd], [], [], 5.0)
+                if ready:
+                    data = os.read(read_fd, 4096)
+            finally:
+                os.close(read_fd)
+                if not ready:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                status = self.reap_child(pid, 2.0)
+            if not ready:
+                self.fail(
+                    "Das geforkte Kind blieb am geerbten Spawn-Worker-Lock hängen "
+                    "(kein Spawn innerhalb von 5 s)"
+                )
+            self.assertEqual(b"SPAWNED", data, data)
+            self.assertTrue(os.WIFEXITED(status), status)
+            self.assertEqual(0, os.WEXITSTATUS(status), status)
+        finally:
+            if write_fd != -1:
+                try:
+                    os.close(write_fd)
+                except OSError:
+                    pass
+            lock.release()
+
+    @unittest.skipUnless(
+        FORK_SUPPORTED, "os.fork/register_at_fork ist auf dieser Plattform nicht verfügbar"
+    )
+    def test_forked_child_does_not_run_a_spawn_request_queued_before_fork(self):
+        marker = self.root / "inherited-spawn-marker"
+        script = FORK_INHERITED_QUEUE_SCRIPT.replace(
+            "__SRC__", repr(str(SRC))
+        ).replace("__MARKER__", repr(str(marker)))
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(
+            0,
+            result.returncode,
+            "Der Fork-Prozess scheiterte: " + output,
+        )
+        self.assertIn("OK", result.stdout, output)
+        self.assertFalse(
+            marker.exists(), "Der vor dem Fork eingereihte Spawn-Auftrag lief im Kind"
+        )
 
 
 # ---------------------------------------------------------------------------

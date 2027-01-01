@@ -303,6 +303,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors
 - [GH-541.md](GH-541.md) — assistant launcher no longer covers the ticket detail delete button
 - [GH-547.md](GH-547.md) — Home view renders project content without waiting for setup probes; guide card and fresh-install redirect follow asynchronously
+- [GH-566.md](GH-566.md) — chat jobs no longer die with exit `-9` when the starting HTTP request thread ends
 
 ### Cross-cutting and internal work
 
