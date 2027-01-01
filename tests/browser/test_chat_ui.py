@@ -338,6 +338,31 @@ class ChatUiTest(unittest.TestCase):
             encoding="utf-8")
         return path
 
+    def write_timeout_job(self, sid):
+        """Persistierten Auftrag mit Timeout-Endzustand schreiben."""
+        return self.write_job(
+            sid,
+            state="error",
+            code="job.timeout",
+            params={"seconds": 300},
+            message="Zeitüberschreitung: Der Agent hat nicht innerhalb von "
+                    "300 Sekunden geantwortet.",
+            ended=time.time(),
+            progress=None,
+        )
+
+    def track_chat_requests(self, sid):
+        """Zeichnet Sitzungsabfragen an ``/api/chat?session=<sid>`` auf."""
+        urls = []
+        needle = "/api/chat?session=" + sid
+
+        def record(request):
+            if needle in request.url:
+                urls.append(request.url)
+
+        self.page.on("request", record)
+        return urls
+
     def select_chat_session(self, sid):
         select = self.session_select()
         self.wait_until(
@@ -426,6 +451,29 @@ class ChatUiTest(unittest.TestCase):
         self.fail(
             (message or "Text nicht erschienen")
             + ": erwartet " + repr(expected) + ", zuletzt " + repr(last))
+
+    def wait_for_visible_text(self, locator, expected, timeout=CHAT_WAIT,
+                              message=""):
+        """Wartet auf sichtbaren Text; Teilstring ohne Groß-/Kleinschreibung."""
+        deadline = time.time() + timeout
+        last = ""
+        visible = False
+        while time.time() < deadline:
+            try:
+                if locator.count():
+                    node = locator.first
+                    if node.is_visible():
+                        visible = True
+                        last = node.inner_text() or ""
+                        if expected.lower() in last.lower():
+                            return last
+            except PlaywrightError:
+                pass
+            self.page.wait_for_timeout(100)
+        self.fail(
+            (message or "Sichtbarer Text nicht erschienen")
+            + ": erwartet " + repr(expected) + ", zuletzt " + repr(last)
+            + ("" if visible else " (nicht sichtbar)"))
 
     def open_chat(self):
         """Startseite öffnen und den Chat sicher im Zustand ``open`` halten."""
@@ -1114,6 +1162,565 @@ class ChatUiTest(unittest.TestCase):
                 "Englische Abbruch-Fehlermeldung fehlt oder blieb deutsch: "
                 + repr(last))
         self.assert_no_page_errors()
+
+    def test_timeout_transition_shows_background_status_and_keeps_error(self):
+        """Vorbedingung: Chat mit einer Sitzung, deren persistierter Auftrag
+        gerade läuft (``running``).
+
+        Aktion: Sitzung auswählen, Auftragsdatei auf terminales
+        ``error``/``job.timeout`` umschreiben, Status prüfen, weiter pollen,
+        in Deutsch neu laden und denselben Übergang auf Englisch wiederholen.
+
+        Erwartung: ``[data-nv-chat-status]`` zeigt die lokalisierte
+        Timeout-Meldung mit ``data-state=error`` (Deutsch
+        „Zeitüberschreitung: … 300 Sekunden …“, Englisch „Timeout: … 300
+        seconds.“) und bleibt über weitere Poll-Zyklen sowie nach dem Reload
+        sichtbar. Während der Übergangsphase ist ``[data-nv-chat-background]``
+        sichtbar und nennt lokalisiert den Hintergrund („im Hintergrund“ /
+        „in the background“).
+        """
+        sid = "c000000000475"
+        timeout_de = ("Zeitüberschreitung: Der Agent hat nicht innerhalb von "
+                      "300 Sekunden geantwortet.")
+        timeout_en = "Timeout: The agent did not respond within 300 seconds."
+        self.write_session(
+            sid, "Zeitüberschreitung", time.time(),
+            [{"id": "m1", "role": "user", "text": "Läuft noch", "at": ""}])
+        self.write_job(sid)
+        self.post_language("de")
+        self.mark_setup_seen()
+        self.open_chat()
+        self.select_chat_session(sid)
+        status = self.page.locator("[data-nv-chat-status]")
+        text = self.wait_for_visible_text(
+            status, "letztes Werkzeug: bash", timeout=REPLY_WAIT,
+            message="Der laufende Auftrag wird nicht angezeigt")
+        self.assertIn("Der Assistent antwortet …", text)
+
+        self.write_timeout_job(sid)
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=REPLY_WAIT,
+            message="Die Timeout-Meldung erscheint im offenen Chat nicht")
+        self.wait_for_attribute(status, "data-state", "error")
+        background = self.page.locator("[data-nv-chat-background]")
+        self.wait_for_visible_text(
+            background, "im Hintergrund", timeout=CHAT_WAIT,
+            message="Der Hintergrundstatus fehlt nach dem Timeout")
+        self.assertTrue(
+            status.is_visible(),
+            "Die Timeout-Meldung ist neben dem Hintergrundstatus nicht sichtbar")
+
+        self.page.wait_for_timeout(2500)
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=CHAT_WAIT,
+            message="Die Timeout-Meldung verschwand beim Weiter-Pollen")
+        self.wait_for_attribute(status, "data-state", "error")
+        self.assertNotIn(
+            "letztes Werkzeug", status.inner_text() or "",
+            "Der Fortschrittstext verdeckt die Timeout-Meldung")
+
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=REPLY_WAIT,
+            message="Die Timeout-Meldung fehlt nach dem Reload")
+        self.wait_for_attribute(status, "data-state", "error")
+
+        self.write_job(sid)
+        self.post_language("en")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, "The assistant is replying", timeout=REPLY_WAIT,
+            message="Der laufende Auftrag wird nach dem Reload nicht angezeigt")
+
+        self.write_timeout_job(sid)
+        self.wait_for_visible_text(
+            status, timeout_en, timeout=REPLY_WAIT,
+            message="Die englische Timeout-Meldung erscheint nicht")
+        self.assertNotIn("Zeitüberschreitung", status.inner_text() or "")
+        self.wait_for_attribute(status, "data-state", "error")
+        background = self.page.locator("[data-nv-chat-background]")
+        self.wait_for_visible_text(
+            background, "in the background", timeout=CHAT_WAIT,
+            message="Der englische Hintergrundstatus fehlt nach dem Timeout")
+        self.assert_no_page_errors()
+
+    def test_unchanged_terminal_poll_keeps_scroll_and_message_nodes(self):
+        """Vorbedingung: Chat mit einer Sitzung, die einen langen Verlauf und
+        einen terminalen Timeout-Auftrag hat, sodass der Nachrichtenbereich
+        scrollt.
+
+        Aktion: Auf eine mittlere, nicht untere Scroll-Position scrollen, den
+        ersten Nachrichten-Knoten markieren und zwei unveränderte reguläre
+        Terminal-Polls abwarten.
+
+        Erwartung: Die nicht untere Scroll-Position bleibt erhalten und der
+        markierte Nachrichten-Knoten wird nicht ersetzt. Ein unveränderter
+        Poll darf die Nachrichten nicht neu rendern oder ans Ende springen.
+        """
+        sid = "c000000000478"
+        timeout_de = ("Zeitüberschreitung: Der Agent hat nicht innerhalb von "
+                      "300 Sekunden geantwortet.")
+        messages = []
+        for index in range(1, 29):
+            role = "user" if index % 2 else "assistant"
+            text = ("Ältere Nachricht %d mit etwas Inhalt, damit der "
+                    "Nachrichtenbereich sicher überläuft." % index)
+            messages.append({
+                "id": "m%d" % index, "role": role, "text": text, "at": ""})
+        self.write_session(sid, "Langer Verlauf", time.time(), messages)
+        self.write_timeout_job(sid)
+        self.post_language("de")
+        self.mark_setup_seen()
+        urls = self.track_chat_requests(sid)
+        self.open_chat()
+        self.select_chat_session(sid)
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=REPLY_WAIT,
+            message="Der persistierte Timeout-Status fehlt beim Öffnen der "
+                    "Sitzung")
+        self.wait_for_attribute(status, "data-state", "error")
+        self.wait_until(
+            lambda: self.messages().count() == len(messages),
+            timeout=REPLY_WAIT,
+            message="Der lange Sitzungsverlauf wird nicht vollständig gerendert")
+
+        initial = self.page.evaluate(
+            """() => {
+              const area = document.querySelector('[data-nv-chat-messages]');
+              const max = area.scrollHeight - area.clientHeight;
+              const target = Math.floor(max / 2);
+              area.scrollTop = target;
+              const first = area.querySelector('[data-nv-chat-message]');
+              if (first) {
+                first.setAttribute('data-test-scroll-marker', 'keep');
+              }
+              return {
+                top: area.scrollTop,
+                max: max,
+                target: target,
+                marker: !!first
+              };
+            }""")
+        self.assertGreater(
+            initial["max"], 50,
+            "Testvorbedingung: Der Nachrichtenbereich ist nicht scrollbar: "
+            + repr(initial))
+        self.assertTrue(
+            initial["marker"],
+            "Testvorbedingung: Kein Nachrichten-Knoten zum Markieren vorhanden")
+        self.assertGreater(initial["top"], 0, "Die Scroll-Position blieb oben")
+        self.assertLess(
+            initial["top"], initial["max"] - 20,
+            "Die Scroll-Position ist nicht deutlich über dem Ende: "
+            + repr(initial))
+
+        polls_before = len(urls)
+        self.wait_until(
+            lambda: len(urls) >= polls_before + 2,
+            timeout=CHAT_WAIT,
+            message="Es wurden keine zwei unveränderten Terminal-Polls "
+                    "beobachtet")
+
+        after = self.page.evaluate(
+            """() => {
+              const area = document.querySelector('[data-nv-chat-messages]');
+              return {
+                top: area.scrollTop,
+                max: area.scrollHeight - area.clientHeight,
+                marker: !!area.querySelector(
+                  '[data-nv-chat-message][data-test-scroll-marker="keep"]')
+              };
+            }""")
+        self.assertLessEqual(
+            abs(after["top"] - initial["top"]), 5,
+            "Der unveränderte Terminal-Poll setzte die Scroll-Position zurück: "
+            + repr({"vorher": initial, "nachher": after}))
+        self.assertTrue(
+            after["marker"],
+            "Der unveränderte Terminal-Poll ersetzte die Nachrichten-Knoten: "
+            + repr(after))
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=CHAT_WAIT,
+            message="Der Timeout-Status verschwand bei unveränderten Polls")
+        self.wait_for_attribute(status, "data-state", "error")
+        self.assert_no_page_errors()
+
+    def test_late_reply_after_timeout_appears_with_refresh_hint(self):
+        """Vorbedingung: Chat mit einer Sitzung, deren Auftrag nach einem
+        Timeout terminal endet; danach wird eine späte Assistenten-Antwort
+        direkt in die Sitzungsdatei geschrieben.
+
+        Aktion: Auftrag auf ``error``/``job.timeout`` umschreiben, die späte
+        Antwort persistieren, auf Sichtbarkeit ohne Reload prüfen, den
+        Aktualisierungsknopf anklicken und das Ganze auf Englisch wiederholen.
+
+        Erwartung: Die späte Antwort erscheint ohne manuellen Reload im
+        Verlauf; ``button[data-nv-chat-refresh]`` ist sichtbar und lokalisiert
+        beschriftet („Neue Antwort eingegangen“ / „New reply received“). Ein
+        Klick lädt die Sitzung neu, zeigt eine weitere späte Antwort und
+        entfernt den Hinweis; die Timeout-Fehlermeldung bleibt daneben sichtbar.
+        """
+        sid = "c000000000476"
+        timeout_de = ("Zeitüberschreitung: Der Agent hat nicht innerhalb von "
+                      "300 Sekunden geantwortet.")
+        timeout_en = "Timeout: The agent did not respond within 300 seconds."
+        title = "Späte Antwort"
+        base_messages = [
+            {"id": "m1", "role": "user", "text": "Läuft noch", "at": ""}]
+        self.write_session(sid, title, time.time(), base_messages)
+        self.write_job(sid)
+        self.post_language("de")
+        self.mark_setup_seen()
+        urls = self.track_chat_requests(sid)
+        self.open_chat()
+        self.select_chat_session(sid)
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, "letztes Werkzeug: bash", timeout=REPLY_WAIT,
+            message="Der laufende Auftrag wird nicht angezeigt")
+        self.write_timeout_job(sid)
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=REPLY_WAIT,
+            message="Die Timeout-Meldung erscheint im offenen Chat nicht")
+        self.wait_for_attribute(status, "data-state", "error")
+
+        area = self.page.locator("[data-nv-chat-messages]")
+        late = "Späte Antwort nach Zeitüberschreitung"
+        late_messages = base_messages + [
+            {"id": "m2", "role": "assistant", "text": late, "at": ""}]
+        self.write_session(sid, title, time.time(), late_messages)
+        self.wait_for_text(
+            area, late, timeout=CHAT_WAIT,
+            message="Die späte persistierte Antwort erscheint ohne Reload nicht")
+        refresh = self.page.locator("button[data-nv-chat-refresh]")
+        self.wait_for_visible_text(
+            refresh, "Neue Antwort eingegangen", timeout=CHAT_WAIT,
+            message="Der Aktualisierungshinweis fehlt nach der späten Antwort")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=CHAT_WAIT,
+            message="Die Timeout-Meldung verschwand neben der späten Antwort")
+        self.wait_for_attribute(status, "data-state", "error")
+
+        second = "Zweite späte Antwort nach Aktualisierung"
+        self.write_session(sid, title, time.time(), late_messages + [
+            {"id": "m3", "role": "assistant", "text": second, "at": ""}])
+        before = len(urls)
+        refresh.first.click()
+        self.wait_until(
+            lambda: len(urls) > before, timeout=1.5,
+            message="Der Klick auf den Aktualisierungshinweis lädt die "
+                    "Sitzung nicht neu")
+        self.wait_for_text(
+            area, second, timeout=REPLY_WAIT,
+            message="Die Aktualisierung rendert die neue Sitzung nicht")
+        self.wait_until(
+            lambda: refresh.count() == 0 or not refresh.first.is_visible(),
+            timeout=CHAT_WAIT,
+            message="Der Aktualisierungshinweis bleibt nach dem Klick sichtbar")
+        self.assertIn(late, self.messages_text())
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=CHAT_WAIT,
+            message="Die Timeout-Meldung verschwand nach dem Klick")
+        self.wait_for_attribute(status, "data-state", "error")
+
+        self.write_job(sid)
+        self.post_language("en")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, "The assistant is replying", timeout=REPLY_WAIT,
+            message="Der laufende Auftrag wird nach dem Reload nicht angezeigt")
+        self.write_timeout_job(sid)
+        self.wait_for_visible_text(
+            status, timeout_en, timeout=REPLY_WAIT,
+            message="Die englische Timeout-Meldung erscheint nicht")
+        self.wait_for_attribute(status, "data-state", "error")
+
+        late_en = "Late English reply after timeout"
+        area = self.page.locator("[data-nv-chat-messages]")
+        self.write_session(sid, title, time.time(), late_messages + [
+            {"id": "m3", "role": "assistant", "text": second, "at": ""},
+            {"id": "m4", "role": "assistant", "text": late_en, "at": ""}])
+        self.wait_for_text(
+            area, late_en, timeout=CHAT_WAIT,
+            message="Die späte englische Antwort erscheint ohne Reload nicht")
+        refresh = self.page.locator("button[data-nv-chat-refresh]")
+        self.wait_for_visible_text(
+            refresh, "New reply received", timeout=CHAT_WAIT,
+            message="Der englische Aktualisierungshinweis fehlt")
+        self.wait_for_visible_text(
+            status, timeout_en, timeout=CHAT_WAIT,
+            message="Die englische Timeout-Meldung verschwand neben der "
+                    "späten Antwort")
+        self.wait_for_attribute(status, "data-state", "error")
+        refresh.first.click()
+        self.wait_until(
+            lambda: refresh.count() == 0 or not refresh.first.is_visible(),
+            timeout=CHAT_WAIT,
+            message="Der englische Aktualisierungshinweis verschwindet nach "
+                    "dem Klick nicht")
+        self.assertIn(late_en, self.messages_text())
+        self.wait_for_visible_text(
+            status, timeout_en, timeout=CHAT_WAIT,
+            message="Die englische Timeout-Meldung verschwand nach dem Klick")
+        self.assert_no_page_errors()
+
+    def test_focus_and_visibilitychange_refresh_session_with_terminal_job(self):
+        """Vorbedingung: Chat offen mit einer Sitzung, deren persistierter
+        Auftrag terminal als Timeout endet; danach werden späte
+        Assistenten-Antworten in die Sitzungsdatei geschrieben.
+
+        Aktion: Fenster-``focus`` auslösen, danach ``visibilitychange`` bei
+        sichtbarem Dokument auslösen und jeweils die neue Antwort prüfen.
+
+        Erwartung: Beide Ereignisse lösen sofort eine Sitzungsabfrage aus,
+        womit die späte Antwort ohne manuellen Reload im Verlauf erscheint;
+        der klickbare Hinweis ``button[data-nv-chat-refresh]`` wird sichtbar
+        („Neue Antwort eingegangen“), und die Timeout-Fehlermeldung bleibt
+        sichtbar.
+        """
+        sid = "c000000000477"
+        timeout_de = ("Zeitüberschreitung: Der Agent hat nicht innerhalb von "
+                      "300 Sekunden geantwortet.")
+        title = "Gebundener Endzustand"
+        base_messages = [
+            {"id": "m1", "role": "user", "text": "Läuft noch", "at": ""}]
+        self.write_session(sid, title, time.time(), base_messages)
+        self.write_timeout_job(sid)
+        self.post_language("de")
+        self.mark_setup_seen()
+        urls = self.track_chat_requests(sid)
+        self.open_chat()
+        self.select_chat_session(sid)
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=REPLY_WAIT,
+            message="Der persistierte Timeout-Status fehlt beim Öffnen der "
+                    "Sitzung")
+        self.wait_for_attribute(status, "data-state", "error")
+        area = self.page.locator("[data-nv-chat-messages]")
+        refresh = self.page.locator("button[data-nv-chat-refresh]")
+
+        first = "Späte Antwort nach Fokus"
+        # Auf den nächsten regulären Terminal-Poll warten: unmittelbar danach
+        # liegt der nächste Takt rund eine Sekunde entfernt, sodass nur das
+        # Ereignis die folgende Abfrage im kurzen Fenster auslösen kann.
+        poll_before = len(urls)
+        self.wait_until(
+            lambda: len(urls) > poll_before, timeout=CHAT_WAIT,
+            message="Der reguläre Terminal-Poll der offenen Sitzung wird "
+                    "nicht beobachtet")
+        self.write_session(sid, title, time.time(), base_messages + [
+            {"id": "m2", "role": "assistant", "text": first, "at": ""}])
+        before = len(urls)
+        self.page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        self.wait_until(
+            lambda: len(urls) > before, timeout=0.6,
+            message="Der Fokus löst keine Aktualisierung der Chat-Sitzung aus")
+        self.wait_for_text(
+            area, first, timeout=REPLY_WAIT,
+            message="Die nach dem Fokus persistierte Antwort erscheint nicht")
+        self.wait_for_visible_text(
+            refresh, "Neue Antwort eingegangen", timeout=CHAT_WAIT,
+            message="Der Aktualisierungshinweis fehlt nach der "
+                    "Fokus-Aktualisierung")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=CHAT_WAIT,
+            message="Der Timeout-Status verschwand nach der "
+                    "Fokus-Aktualisierung")
+        self.wait_for_attribute(status, "data-state", "error")
+        refresh_before = len(urls)
+        refresh.first.click()
+        self.wait_until(
+            lambda: refresh.count() == 0 or not refresh.first.is_visible(),
+            timeout=CHAT_WAIT,
+            message="Der Aktualisierungshinweis verschwindet nach dem Klick "
+                    "nicht")
+        self.wait_until(
+            lambda: len(urls) > refresh_before, timeout=CHAT_WAIT,
+            message="Der Klick auf den Aktualisierungshinweis lädt die "
+                    "Sitzung nicht neu")
+
+        # Wieder unmittelbar nach einem regulären Poll das Ereignis auslösen.
+        poll_before = len(urls)
+        self.wait_until(
+            lambda: len(urls) > poll_before, timeout=CHAT_WAIT,
+            message="Der reguläre Terminal-Poll der offenen Sitzung wird "
+                    "nicht beobachtet")
+        second = "Späte Antwort nach Sichtbarkeitswechsel"
+        self.write_session(sid, title, time.time(), base_messages + [
+            {"id": "m2", "role": "assistant", "text": first, "at": ""},
+            {"id": "m3", "role": "assistant", "text": second, "at": ""}])
+        before = len(urls)
+        self.assertEqual(
+            "visible", self.page.evaluate("() => document.visibilityState"))
+        self.page.evaluate(
+            "() => document.dispatchEvent(new Event('visibilitychange'))")
+        self.wait_until(
+            lambda: len(urls) > before, timeout=0.6,
+            message="visibilitychange (sichtbar) löst keine Aktualisierung der "
+                    "Chat-Sitzung aus")
+        self.wait_for_text(
+            area, second, timeout=REPLY_WAIT,
+            message="Die nach visibilitychange persistierte Antwort erscheint "
+                    "nicht")
+        self.wait_for_visible_text(
+            refresh, "Neue Antwort eingegangen", timeout=CHAT_WAIT,
+            message="Der Aktualisierungshinweis fehlt nach visibilitychange")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=CHAT_WAIT,
+            message="Der Timeout-Status verschwand nach visibilitychange")
+        self.wait_for_attribute(status, "data-state", "error")
+        self.assert_no_page_errors()
+
+    def test_stale_presend_poll_cannot_override_new_running_send(self):
+        """Vorbedingung: Chat mit einer Sitzung, deren persistierter Auftrag
+        terminal als Timeout endet; die opencode-Attrappe wartet über den
+        Hold-Marker, sodass ein neuer Auftrag ``running`` bleibt.
+
+        Aktion: Einen regulären Terminal-Poll abwarten, dann den nächsten
+        ``GET /api/chat?session=<sid>`` per ``focus`` auslösen und über
+        ``page.route`` als Vor-Sende-Schnappschuss zurückhalten. Danach eine
+        neue Nachricht senden, den laufenden Zustand abwarten und erst dann
+        den alten GET mit dem Vor-Sende-Stand beantworten.
+
+        Erwartung: Die verspätete Antwort auf den alten GET überschreibt den
+        neuen Laufzustand nicht: die gesendete Nachricht bleibt sichtbar, der
+        Status bleibt auf dem laufenden Auftrag („Der Assistent antwortet …“,
+        ``data-state=running``), und der Sende-Knopf bleibt deaktiviert.
+        """
+        sid = "c000000000479"
+        timeout_de = ("Zeitüberschreitung: Der Agent hat nicht innerhalb von "
+                      "300 Sekunden geantwortet.")
+        title = "Vor-Sende-Rennen"
+        sent = "Neue Nachricht während eines alten Terminal-Polls"
+        base_messages = [
+            {"id": "m1", "role": "user", "text": "Läuft noch", "at": ""}]
+        hold = self.fakebin / "hold.flag"
+        hold.write_text("hold", encoding="utf-8")
+        self.addCleanup(lambda: hold.unlink(missing_ok=True))
+        self.write_session(sid, title, time.time(), base_messages)
+        self.write_timeout_job(sid)
+        self.post_language("de")
+        self.mark_setup_seen()
+        self.open_chat()
+        self.select_chat_session(sid)
+        status = self.page.locator("[data-nv-chat-status]")
+        self.wait_for_visible_text(
+            status, timeout_de, timeout=REPLY_WAIT,
+            message="Der persistierte Timeout-Status fehlt beim Öffnen der "
+                    "Sitzung")
+        self.wait_for_attribute(status, "data-state", "error")
+
+        pattern = re.compile(
+            r"/api/chat\?session=" + re.escape(sid) + r"(?:$|&)")
+        deferred = {}
+        defer_next = [False]
+        passthrough = [0]
+
+        def route_chat(route):
+            if route.request.method != "GET":
+                route.continue_()
+                return
+            if deferred.get("started"):
+                route.continue_()
+                return
+            if not defer_next[0]:
+                passthrough[0] += 1
+                route.continue_()
+                return
+            defer_next[0] = False
+            response = route.fetch()
+            deferred["status"] = response.status
+            deferred["body"] = response.text()
+            deferred["route"] = route
+            deferred["started"] = True
+
+        self.page.route(pattern, route_chat)
+        try:
+            pass_before = passthrough[0]
+            self.wait_until(
+                lambda: passthrough[0] > pass_before, timeout=CHAT_WAIT,
+                message="Kein regulärer Terminal-Poll vor dem Fokus beobachtet")
+            defer_next[0] = True
+            self.page.evaluate(
+                "() => window.dispatchEvent(new Event('focus'))")
+            self.wait_until(
+                lambda: deferred.get("started"), timeout=CHAT_WAIT,
+                message="Der per Fokus ausgelöste Sitzungs-GET wurde nicht "
+                        "abgefangen")
+            snapshot = json.loads(deferred["body"])
+            self.assertEqual(
+                "error", (snapshot.get("job") or {}).get("state"),
+                "Der zurückgehaltene Schnappschuss ist nicht terminal")
+            self.assertEqual(
+                "job.timeout", (snapshot.get("job") or {}).get("code"),
+                "Der zurückgehaltene Schnappschuss ist kein Timeout")
+            self.assertNotIn(
+                sent, json.dumps(snapshot, ensure_ascii=False),
+                "Der Vor-Sende-Schnappschuss enthält bereits die neue Nachricht")
+
+            send_button = self.page.locator("button[data-nv-chat-send]")
+            self.send(sent)
+            self.wait_until(
+                lambda: sent in self.messages_text(), timeout=REPLY_WAIT,
+                message="Die gesendete Nachricht erscheint nicht im Verlauf")
+            self.wait_for_visible_text(
+                status, "Der Assistent antwortet …", timeout=REPLY_WAIT,
+                message="Der neue laufende Auftrag wird nicht angezeigt")
+            self.wait_for_attribute(status, "data-state", "running")
+            self.wait_until(
+                lambda: not send_button.is_enabled(), timeout=REPLY_WAIT,
+                message="Der Sende-Knopf bleibt während des neuen Auftrags "
+                        "aktiv")
+
+            deferred["route"].fulfill(
+                status=deferred["status"], content_type="application/json",
+                body=deferred["body"])
+            deferred["fulfilled"] = True
+            self.page.wait_for_timeout(300)
+
+            self.assertIn(
+                sent, self.messages_text(),
+                "Die verspätete alte Terminal-Antwort entfernte die "
+                "gesendete Nachricht")
+            self.wait_for_visible_text(
+                status, "Der Assistent antwortet …", timeout=CHAT_WAIT,
+                message="Die verspätete alte Antwort setzte den Status auf "
+                        "Timeout statt auf laufend")
+            self.wait_for_attribute(status, "data-state", "running")
+            self.assertNotIn(
+                "Zeitüberschreitung", status.inner_text() or "",
+                "Die verspätete alte Antwort zeigte wieder die Timeout-Meldung")
+            self.assertTrue(
+                not send_button.is_enabled(),
+                "Die verspätete alte Antwort gab den Sende-Knopf frei, obwohl "
+                "der neue Auftrag läuft")
+            self.assert_no_page_errors()
+        finally:
+            pending = deferred.get("route")
+            if pending is not None and not deferred.get("fulfilled"):
+                try:
+                    pending.abort()
+                except PlaywrightError:
+                    pass
+            try:
+                self.page.unroute(pattern, route_chat)
+            except PlaywrightError:
+                pass
+            hold.unlink(missing_ok=True)
 
     def test_session_list_keeps_only_the_last_five_sessions(self):
         """Vorbedingung: sechs ältere Sitzungsdateien mit gestaffelter Zeit.

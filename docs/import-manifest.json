@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-475",
+   "dateien": [
+    "bin/web/nova-chat.js",
+    "tests/browser/test_chat_ui.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-475.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-475-review-1.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-475-review-2.md"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-475 (UI-Polling und Sitzungsaktualisierung nach Timeout/Fehler/laufendem Hintergrund): bin/web/nova-chat.js pollt die aktive Sitzung bei offenem Chat nicht mehr nur bei job.state running, sondern weiter waehrend einer 30s-Hintergrundphase nach terminalem Auftrag und danach verlangsamt alle 5 Sekundenticks, solange ein terminaler Auftrag an die Sitzung gebunden ist; window focus und sichtbares visibilitychange laden die Sitzung sofort. Veraltete Antworten werden per Sitzungs-ID und Sequenz verworfen, Timer-Polls haben einen In-Flight-Schutz, explizite Aktualisierungen starten immer einen Abruf. Der lokalisierte Timeout-/Fehlerstatus in [data-nv-chat-status] mit data-state=error bleibt ueber Polling, spaete Antworten, Refresh-Klicks und Reload sichtbar; ein getrennter Hintergrundstatus [data-nv-chat-background] erscheint lokalisiert waehrend der Uebergangsphase nach Timeout/Fehler. Sitzungsaenderungen werden ueber updated, Nachrichtenanzahl und letzte Nachrichtenidentitaet/-inhalt erkannt; spaete persistierte Antworten erscheinen ohne manuellen Reload und ein klickbarer Hinweis button[data-nv-chat-refresh] (Neue Antwort eingegangen - aktualisieren / New reply received - refresh) laedt die Sitzung neu, scrollt ans Ende und blendet den Hinweis aus, ohne den Fehlerstatus zu verdecken. Neue Texte stehen in de und en; bestehender Abschluss-Refresh und Assist-Abschluss bleiben erhalten. Tests im Browser decken Timeout-Uebergang mit lokalisiertem Fehler und Hintergrundstatus ueber Polling und Reload, spaete Antworten mit klickbarem Hinweis (DE/EN, Fehler bleibt) sowie Fokus-/visibilitychange-Aktualisierung mit gebundenem Endzustand ab und markieren die Setup-Stufe fuer Einzel- und Gesamtlauf. Lebende Doku support-chat.md, Delivery-Record GH-475.md, README-Eintrag und Manifestgroesse/SHA-256 von bin/web/nova-chat.js sind aktualisiert. Verifikation: gezielte neue Browser-Tests 3 OK, Browser-Chat-Suite 27 OK, i18n coverage 17 OK, verify quick Exit 0, full 4896 Tests/126 Module/0 Fehler, package Exit 0. Review-Runde 1: Unveraenderte Terminal-Polls erkennen die Sitzung ueber den Fingerprint und rendern die Nachrichten nicht neu bzw. setzen Scrollposition und DOM nicht zurueck; nur geaenderte Sitzungen und explizite Refresh-Klicks rendern und scrollen. Mutationen (send, cancel, Auswahl/neue Sitzung) invalidieren laufende aeltere Sitzungs-GETs ueber die angewendete Sequenz und setzen den In-Flight-Schutz zurueck, sodass ein Pre-Send-Terminal-Snapshot den neuen laufenden Zustand nicht ueberschreiben kann. Regressionstests decken unveraenderten Terminal-Poll mit erhaltener Scrollposition/DOM-Knoten sowie einen verzoegerten alten GET waehrend eines neuen Send ab; Browser-Chat-Suite 29 OK, i18n coverage 17 OK, quick/package Exit 0."
+  },
+  {
    "arbeitspaket": "GH-474",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5147,9 +5162,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 46456,
+   "bytes": 53236,
    "path": "bin/web/nova-chat.js",
-   "sha256": "223027a5178acb3e29de90c741898d9e71260acab5128029ef5ff56c0ff67fd4"
+   "sha256": "66a9eaf05818af86083a8c88df4154635fcefcbb002846572a14f123a52d7bf3"
   },
   {
    "bytes": 28564,
