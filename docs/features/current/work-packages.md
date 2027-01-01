@@ -193,6 +193,29 @@ dependency chains remain intact while its store ticket is still open.
   do-not-change-other-files rules. Draft wording remains model-dependent; no
   real model call is part of automated verification (`GH-461`).
 
+## Preflight and barrier questions
+
+Preflight and barrier questions from `assist_preflight` and `assist_barrier`
+carry `origin="run"` in the question store (`src/vibe/vibe_questions.py`).
+Open questions expose this field through `/api/questions`; legacy questions
+without the field load with an empty origin and stay unchanged.
+
+- These questions are answered through the existing question store and
+  `POST /api/questions`, never through `/api/chat`. A free-text answer is an
+  instruction to the waiting run/preflight agent; `assist_preflight` returns it
+  to the caller, which runs the agent in the project folder
+  (`run_agent_in`) and checks again afterwards. The option "Agent behebt die
+  Befunde" starts the same agent task derived from the current findings.
+- Progress and the result of the run appear in the run log / project Output
+  view (`#/project/<name>/output`), not as a chat reply. The dashboard labels
+  run-origin question cards in the support chat, question inbox and activity
+  view with the badge `Agent im Lauf`, the target note that the answer goes to
+  the waiting run agent rather than the chat, and a `Laufprotokoll öffnen` link
+  to the project Output view; after answering in the chat, a persistent status
+  notice keeps that link visible without adding a chat message (`GH-477`).
+- Users can therefore tell before sending that a card targets a waiting
+  run/preflight agent and where its result appears.
+
 ## Discrepancy note
 
 AP05.md's `TICKETS.md`/`FEEDBACK.md` gate and B6-statusmarken.md's marker
@@ -260,3 +283,4 @@ current.
   package ticket instead of leaving it in progress
 - [GH-449](../GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
 - [GH-461](../GH-461.md) — structured last-commit display and PO-friendly summary draft
+- [GH-477](../GH-477.md) — run/preflight question origin, visible run-agent markers and run-log link

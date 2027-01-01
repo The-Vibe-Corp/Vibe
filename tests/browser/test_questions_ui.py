@@ -673,6 +673,72 @@ class F34QuestionInboxAnswerTest(F34QuestionsTest):
             field, "input[data-nv-answer-field]")
         self.assert_no_page_errors()
 
+    def test_run_origin_question_in_inbox_shows_target_note_and_output_link(self):
+        """Vorbedingung: eine offene Frage mit ``origin="run"`` und eine
+        gewöhnliche Frage im Postfach.
+
+        Aktion: Postfach öffnen und die Lauf-Karte vor der Antwort prüfen.
+
+        Erwartung: Die Lauf-Karte trägt
+        ``data-nv-question-origin="run"``, zeigt Abzeichen „Agent im Lauf“,
+        Hinweis „Deine Antwort geht an den wartenden Lauf-Agenten, nicht an
+        den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.“ und
+        ``a[data-nv-question-output-link]`` mit „Laufprotokoll öffnen“ auf
+        ``#/project/alpha-projekt/output``. Die gewöhnliche Karte zeigt keine
+        Lauf-Markierung; keine Antwortdatei entsteht.
+        """
+        qid = QUESTION_1["id"]
+        record = dict(QUESTION_1, origin="run")
+        (self.questions_dir / (qid + ".json")).write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        self.post_language("de")
+
+        self.boot()
+        self.open_inbox_from_banner()
+
+        card = self.page.locator(
+            f"article[data-nv-question][data-nv-question-id='{qid}']")
+        card.wait_for(state="visible", timeout=20000)
+        self.assertEqual("run", card.get_attribute("data-nv-question-origin"))
+        badge = card.locator("[data-nv-question-origin-badge]")
+        badge.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Agent im Lauf", (badge.first.inner_text() or "").strip(),
+            "Das Lauf-Abzeichen im Postfach fehlt oder ist falsch beschriftet")
+        note = card.locator("[data-nv-question-target-note]")
+        note.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den "
+            "Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.",
+            (note.first.inner_text() or "").strip(),
+            "Der Hinweis auf den wartenden Lauf-Agenten fehlt im Postfach")
+        link = card.locator(
+            "a[data-nv-question-output-link]"
+            "[href='#/project/alpha-projekt/output']")
+        link.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Laufprotokoll öffnen", (link.first.inner_text() or "").strip(),
+            "Der Laufprotokoll-Link im Postfach ist falsch beschriftet")
+
+        plain = self.page.locator(
+            "article[data-nv-question]"
+            f"[data-nv-question-id='{QUESTION_2['id']}']")
+        plain.wait_for(state="visible", timeout=20000)
+        self.assertIsNone(
+            plain.get_attribute("data-nv-question-origin"),
+            "Eine gewöhnliche Frage im Postfach ist als Lauf-Frage markiert")
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-origin-badge]").count())
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-target-note]").count())
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-output-link]").count())
+        self.assertFalse(
+            (self.questions_dir / (qid + ".answer.json")).exists(),
+            "Die Lauf-Markierung im Postfach hat die Frage bereits beantwortet")
+        self.assert_no_page_errors()
+
 
 class F34QuestionBellTest(F34QuestionsTest):
     def test_bell_live_item_links_to_postbox_and_dismissible(self):
@@ -1109,6 +1175,74 @@ class F34ActivityQuestionsTest(F34QuestionsTest):
             lambda: answer_path.exists(),
             timeout=15,
             message="Antwort aus der Aktivität schreibt keine Antwortdatei")
+        self.assert_no_page_errors()
+
+    def test_activity_run_origin_question_shows_marker_note_and_output_link_in_english(self):
+        """Vorbedingung: eine offene Frage mit ``origin="run"`` und
+        UI-Sprache Englisch.
+
+        Aktion: Ansicht ``#/activity`` öffnen.
+
+        Erwartung: Die gemeinsame Karte zeigt ``data-nv-question-origin="run"``,
+        das englische Abzeichen „Agent in the run“, den Hinweis ohne deutsche
+        Reste und ``a[data-nv-question-output-link]`` „Open run log“ auf
+        ``#/project/alpha-projekt/output``. Die gewöhnliche Karte zeigt keine
+        Lauf-Markierung.
+        """
+        qid = QUESTION_1["id"]
+        record = dict(QUESTION_1, origin="run")
+        (self.questions_dir / (qid + ".json")).write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        self.post_language("en")
+
+        self.boot()
+        self.page.goto(self.base + "/#/activity")
+        self.page.locator(
+            "main#nv-main[data-nv-view='activity']").wait_for(
+            state="visible", timeout=25000)
+
+        card = self.page.locator(
+            f"article[data-nv-question][data-nv-question-id='{qid}']")
+        card.wait_for(state="visible", timeout=20000)
+        self.assertEqual("run", card.get_attribute("data-nv-question-origin"))
+        badge = card.locator("[data-nv-question-origin-badge]")
+        badge.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Agent in the run", (badge.first.inner_text() or "").strip(),
+            "Das englische Lauf-Abzeichen in der Aktivität fehlt oder ist "
+            "falsch beschriftet")
+        note = card.locator("[data-nv-question-target-note]")
+        note.wait_for(state="visible", timeout=20000)
+        note_text = (note.first.inner_text() or "").strip()
+        self.assertTrue(note_text, "Der Lauf-Hinweis in der Aktivität fehlt")
+        for fragment in ("Deine Antwort", "Laufprotokoll", "Fortschritt", "Ergebnis"):
+            self.assertNotIn(
+                fragment, note_text,
+                "Der englische Lauf-Hinweis enthält deutschen Text: "
+                + repr(note_text))
+        link = card.locator(
+            "a[data-nv-question-output-link]"
+            "[href='#/project/alpha-projekt/output']")
+        link.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Open run log", (link.first.inner_text() or "").strip(),
+            "Der englische Laufprotokoll-Link in der Aktivität ist falsch "
+            "beschriftet")
+
+        plain = self.page.locator(
+            "article[data-nv-question]"
+            f"[data-nv-question-id='{QUESTION_2['id']}']")
+        plain.wait_for(state="visible", timeout=20000)
+        self.assertIsNone(
+            plain.get_attribute("data-nv-question-origin"),
+            "Eine gewöhnliche Frage in der Aktivität ist als Lauf-Frage markiert")
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-origin-badge]").count())
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-target-note]").count())
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-output-link]").count())
         self.assert_no_page_errors()
 
 

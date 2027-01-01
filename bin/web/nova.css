@@ -1995,6 +1995,12 @@ table[data-nv-cost-projects] tr[data-nv-cost-project] td:first-child::before {
 .nv-question-answer { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); }
 .nv-question-answer input { flex: 1 1 16rem; min-width: 0; }
 .nv-question-card[aria-busy="true"] { opacity: 0.7; }
+[data-nv-question-origin-badge] { display: inline-block; padding: 0.1rem 0.55rem; margin-bottom: var(--nv-space-2); border-radius: var(--nv-radius-xs); background: var(--nv-warn-bg); color: var(--nv-warn-text); font-size: 0.75rem; font-weight: 600; }
+[data-nv-question-target-note] { margin: 0 0 var(--nv-space-2); color: var(--nv-muted); font-size: 0.8125rem; line-height: 1.35; }
+[data-nv-question-output-link] { display: inline-block; margin-bottom: var(--nv-space-2); color: var(--nv-primary); font-size: 0.8125rem; text-decoration: underline; }
+.nv-chat-question-status { padding: var(--nv-space-2, 8px); margin-bottom: var(--nv-space-2, 8px); border: 1px solid var(--nv-border); border-radius: var(--nv-radius, 4px); background: var(--nv-surface-2); font-size: 0.8rem; }
+.nv-chat-question-status:last-child { margin-bottom: 0; }
+.nv-chat-question-status [data-nv-question-output-link] { margin: var(--nv-space-1, 4px) 0 0; display: block; }
 
 /* ===== GH-57: Settings-Shell, Edit-View und Formularbausteine ===== */
 .nv-settings-layout { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: var(--nv-space-5); }
@@ -2700,6 +2706,7 @@ h2.nv-chat-heading { font-size: 1.1rem; }
 }
 .nv-chat-question:last-child { margin-bottom: 0; }
 .nv-chat-question-text { margin: 0 0 var(--nv-space-2, 8px); font-size: 0.85rem; }
+.nv-chat-question [data-nv-question-output-link] { margin-bottom: var(--nv-space-2, 8px); }
 .nv-chat-options {
   display: flex;
   flex-wrap: wrap;

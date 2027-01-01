@@ -528,11 +528,28 @@ NV.questionCard = function (question, opts) {
   var id = String(q.id || '');
   var settings = opts || {};
   var options = Array.isArray(q.options) ? q.options.map(String) : [];
-  var article = el('article', {class: 'nv-question-card',
-    'data-nv-question': '', 'data-nv-question-id': id});
+  var runOrigin = String(q.origin || '') === 'run';
+  var articleAttrs = {class: 'nv-question-card',
+    'data-nv-question': '', 'data-nv-question-id': id};
+  if (runOrigin) articleAttrs['data-nv-question-origin'] = 'run';
+  var article = el('article', articleAttrs);
   var meta = [q.project, q.agent].filter(Boolean).map(String).join(' · ');
   if (meta) article.append(el('div', {class: 'nv-question-meta'}, meta));
   article.append(el('p', {class: 'nv-question-text'}, NV.linkedText(String(q.text || ''))));
+  if (runOrigin) {
+    article.append(el('span', {class: 'nv-question-origin-badge',
+      'data-nv-question-origin-badge': ''}, tr('Agent im Lauf')));
+    article.append(el('p', {class: 'nv-question-target-note',
+      'data-nv-question-target-note': ''},
+      tr('Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.')));
+    var project = String(q.project || '');
+    if (project) {
+      article.append(el('a', {class: 'nv-question-output-link',
+        'data-nv-question-output-link': '',
+        href: '#/project/' + encodeURIComponent(project) + '/output'},
+        tr('Laufprotokoll öffnen')));
+    }
+  }
 
   var error = el('p', {class: 'nv-form-error', 'data-nv-question-error': '', hidden: ''});
   var fields = [];
@@ -1271,7 +1288,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Kein offenes Arbeitspaket bereit; es wurde nichts gestartet.': 'No open work package is ready; nothing was started.',
       'Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf.': 'Resuming is only possible while the run is stopped; a run is already active for this project.',
       'Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus (--no-session) ohne fortsetzbare Session; es wurde nichts gestartet.': 'Resuming is not possible with Pi: Pi runs in print mode (--no-session) without a resumable session; nothing was started.',
-      'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.': 'No captured session to resume: the last run did not leave a session.'
+      'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.': 'No captured session to resume: the last run did not leave a session.',
+      'Agent im Lauf': 'Agent in the run',
+      'Laufprotokoll öffnen': 'Open run log',
+      'Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.': 'Your answer goes to the waiting run agent, not to the chat. Progress and result appear in the run log.',
+      'Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.': 'Answer sent to the agent in the run. Progress and result in the run log.'
     },
     de: {
       'Fortsetzen bestätigen': 'Fortsetzen bestätigen',
@@ -1283,7 +1304,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Kein offenes Arbeitspaket bereit; es wurde nichts gestartet.': 'Kein offenes Arbeitspaket bereit; es wurde nichts gestartet.',
       'Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf.': 'Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf.',
       'Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus (--no-session) ohne fortsetzbare Session; es wurde nichts gestartet.': 'Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus (--no-session) ohne fortsetzbare Session; es wurde nichts gestartet.',
-      'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.': 'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.'
+      'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.': 'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.',
+      'Agent im Lauf': 'Agent im Lauf',
+      'Laufprotokoll öffnen': 'Laufprotokoll öffnen',
+      'Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.': 'Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.',
+      'Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.': 'Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.'
     }
   });
 }

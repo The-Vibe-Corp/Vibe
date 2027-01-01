@@ -120,6 +120,7 @@ def create(
     free_text=True,
     now=None,
     default_option=None,
+    origin="",
 ):
     """Legt eine offene Rückfrage an und liefert ihre ID."""
     text = _clean_text(text, "Frage", MAX_TEXT)
@@ -127,6 +128,7 @@ def create(
         raise ValueError("Frage fehlt")
     project = _clean_label(project, "Projekt")
     agent = _clean_label(agent, "Agent")
+    origin = _clean_label(origin, "Herkunft")
     options = normalize_options(options)
     if default_option is not None:
         if isinstance(default_option, bool) or not isinstance(default_option, int):
@@ -151,6 +153,7 @@ def create(
             "options": options,
             "free_text": bool(free_text),
             "default_option": default_option,
+            "origin": origin,
             "created": created,
         }
         payload = json.dumps(record, ensure_ascii=False, indent=1) + "\n"
@@ -200,6 +203,7 @@ def load(runtime, qid):
     record.setdefault("options", [])
     record.setdefault("free_text", True)
     record.setdefault("default_option", None)
+    record.setdefault("origin", "")
     record.setdefault("created", "")
     options = record["options"]
     default_option = record["default_option"]
@@ -211,9 +215,11 @@ def load(runtime, qid):
         or not isinstance(record["agent"], str)
         or not isinstance(record["text"], str)
         or not isinstance(record["created"], str)
+        or not isinstance(record["origin"], str)
         or len(record["text"]) > MAX_TEXT
         or len(record["project"]) > MAX_LABEL
         or len(record["agent"]) > MAX_LABEL
+        or len(record["origin"]) > MAX_LABEL
         or len(record["created"]) > 40
         or not isinstance(options, list)
         or len(options) > MAX_OPTIONS

@@ -375,7 +375,7 @@ class ChatUiTest(unittest.TestCase):
                     + sid)
         select.select_option(sid)
 
-    def write_question(self, qid, text, options, free_text=True):
+    def write_question(self, qid, text, options, free_text=True, origin=None):
         folder = self.log_dir / "questions"
         folder.mkdir(parents=True, exist_ok=True)
         record = {
@@ -387,6 +387,8 @@ class ChatUiTest(unittest.TestCase):
             "free_text": free_text,
             "created": "2026-12-10T09:00:00Z",
         }
+        if origin is not None:
+            record["origin"] = origin
         (folder / (qid + ".json")).write_text(
             json.dumps(record, ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
@@ -1808,6 +1810,178 @@ class ChatUiTest(unittest.TestCase):
         self.assertEqual(
             "Willkommen",
             json.loads(self.answer_file(second).read_text(encoding="utf-8"))["text"])
+        self.assert_no_page_errors()
+
+    def test_run_question_card_marks_run_agent_and_links_to_output(self):
+        """Vorbedingung: eine Rückfrage mit ``origin="run"`` und eine
+        gewöhnliche Frage.
+
+        Aktion: Chat öffnen, Karte vor der Antwort prüfen, den
+        Laufprotokoll-Link anklicken.
+
+        Erwartung: Die Lauf-Frage trägt ``data-nv-question-origin="run"``,
+        zeigt vor dem Absenden Abzeichen „Agent im Lauf“ und Hinweis
+        „Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat.
+        Fortschritt und Ergebnis erscheinen im Laufprotokoll.“ sowie den Link
+        ``Laufprotokoll öffnen`` auf ``#/project/proj/output``. Die gewöhnliche
+        Frage trägt keine dieser Lauf-Markierungen. Der Link wechselt zur
+        Projektansicht, beantwortet die Frage nicht und entfernt die Karte
+        nicht.
+        """
+        run_id = "q477477477477"
+        plain_id = "q478478478478"
+        self.write_question(
+            run_id, "Wie soll der Agent fortfahren?", ["Weiter"], origin="run")
+        self.write_question(plain_id, "Welche Farbe?", ["Rot", "Blau"])
+        self.post_language("de")
+
+        self.open_chat()
+
+        card = self.page.locator(
+            f"div[data-nv-chat-question][data-question-id='{run_id}']")
+        card.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertEqual(
+            "run", card.get_attribute("data-nv-question-origin"),
+            "Die Lauf-Fragekarte trägt nicht data-nv-question-origin=run")
+        badge = card.locator("[data-nv-question-origin-badge]")
+        badge.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertIn(
+            "Agent im Lauf", (badge.first.inner_text() or "").strip(),
+            "Das Lauf-Abzeichen fehlt oder ist falsch beschriftet")
+        note = card.locator("[data-nv-question-target-note]")
+        note.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertIn(
+            "Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den "
+            "Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.",
+            (note.first.inner_text() or "").strip(),
+            "Der Hinweis auf den wartenden Lauf-Agenten fehlt")
+        link = card.locator(
+            "a[data-nv-question-output-link]"
+            "[href='#/project/proj/output']")
+        link.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertIn(
+            "Laufprotokoll öffnen", (link.first.inner_text() or "").strip(),
+            "Der Link zum Laufprotokoll ist falsch beschriftet")
+
+        plain = self.page.locator(
+            f"div[data-nv-chat-question][data-question-id='{plain_id}']")
+        plain.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertIsNone(
+            plain.get_attribute("data-nv-question-origin"),
+            "Eine gewöhnliche Frage ist als Lauf-Frage markiert")
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-origin-badge]").count(),
+            "Eine gewöhnliche Frage zeigt ein Lauf-Abzeichen")
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-target-note]").count(),
+            "Eine gewöhnliche Frage zeigt einen Lauf-Hinweis")
+        self.assertEqual(
+            0, plain.locator("[data-nv-question-output-link]").count(),
+            "Eine gewöhnliche Frage zeigt einen Laufprotokoll-Link")
+
+        link.first.click()
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.assertEqual(
+            "#/project/proj/output",
+            self.page.evaluate("() => location.hash"))
+        self.assertFalse(
+            self.answer_file(run_id).exists(),
+            "Der Laufprotokoll-Link hat die Frage beantwortet")
+        self.assertGreaterEqual(
+            card.count(), 1,
+            "Der Laufprotokoll-Link hat die Fragenkarte entfernt")
+        self.assert_no_page_errors()
+
+    def test_run_question_answer_shows_status_notice_without_chat_message(self):
+        """Vorbedingung: eine offene Rückfrage mit ``origin="run"``.
+
+        Aktion: Im Chat per Freitext antworten, dann einen Fragen-Poll
+        abwarten.
+
+        Erwartung: Die Karte verschwindet; im Fragenbereich erscheint
+        dauerhaft ``div[data-nv-chat-question-status]`` mit dem Hinweis, dass
+        die Antwort an den Agenten im Lauf ging, samt Link auf das
+        Laufprotokoll. Die Antwort geht nur an ``POST /api/questions``: kein
+        ``POST /api/chat``, keine neue Chat-Nachricht und kein vorgetäuschter
+        Assistenten-Beitrag in ``[data-nv-chat-messages]``.
+        """
+        qid = "q479479479479"
+        self.write_question(
+            qid, "Wo sollen die Änderungen landen?", [], origin="run")
+        self.post_language("de")
+
+        self.open_chat()
+
+        card = self.page.locator(
+            f"div[data-nv-chat-question][data-question-id='{qid}']")
+        card.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        messages_before = self.messages().all_inner_texts()
+
+        requests = []
+
+        def record_request(request):
+            requests.append(
+                (request.method, request.url, request.post_data or ""))
+
+        self.page.on("request", record_request)
+
+        card.locator("input[data-nv-chat-answer]").fill("Bitte im Projektordner")
+        card.locator("button[data-nv-chat-answer-send]").click()
+        self.wait_until(
+            self.answer_file(qid).exists,
+            message="Die Freitext-Antwort wurde nicht über die API gespeichert")
+        self.wait_until(
+            lambda: card.count() == 0,
+            message="Die beantwortete Lauf-Fragekarte bleibt im Chat")
+        self.assertEqual(
+            "Bitte im Projektordner",
+            json.loads(self.answer_file(qid).read_text(encoding="utf-8"))["text"])
+
+        status = self.page.locator(
+            "[data-nv-chat-questions] "
+            f"div[data-nv-chat-question-status][data-question-id='{qid}']")
+        status.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertIn(
+            "Antwort an den Agenten im Lauf gesendet. Fortschritt und "
+            "Ergebnis im Laufprotokoll.",
+            (status.first.inner_text() or "").strip(),
+            "Der Abschlusshinweis im Fragenbereich fehlt oder ist falsch")
+        link = status.locator(
+            "a[data-nv-question-output-link]"
+            "[href='#/project/proj/output']")
+        link.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertIn(
+            "Laufprotokoll öffnen", (link.first.inner_text() or "").strip(),
+            "Der Laufprotokoll-Link im Abschlusshinweis ist falsch beschriftet")
+        self.assertEqual(
+            0,
+            self.page.locator(
+                "[data-nv-chat-messages] [data-nv-chat-question-status]"
+            ).count(),
+            "Der Abschlusshinweis wurde als Chat-Nachricht eingefügt")
+
+        self.assertTrue(
+            any(method == "POST" and url.endswith("/api/questions")
+                for method, url, _data in requests),
+            "Die Antwort wurde nicht an POST /api/questions gesendet")
+        chat_posts = [
+            (method, url, data)
+            for method, url, data in requests
+            if method == "POST" and "/api/chat" in url
+        ]
+        self.assertEqual(
+            [], chat_posts,
+            "Die Fragekarten-Antwort löste eine Chat-Anfrage aus: "
+            + repr(chat_posts))
+
+        self.page.wait_for_timeout(1500)
+        self.assertTrue(
+            status.first.is_visible(),
+            "Der Abschlusshinweis verschwindet beim nächsten Fragen-Poll")
+        self.assertEqual(
+            messages_before, self.messages().all_inner_texts(),
+            "Die Fragekarten-Antwort erzeugte eine Chat-Nachricht")
         self.assert_no_page_errors()
 
     def test_chat_texts_switch_between_german_and_english(self):

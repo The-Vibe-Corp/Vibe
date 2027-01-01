@@ -360,6 +360,98 @@ class QuestionStoreTest(unittest.TestCase):
 
         self.assertEqual([item["id"] for item in items], [qid])
 
+    def test_origin_is_stored_and_defaults_to_empty(self):
+        default_id = self.make(text="Ohne Herkunft")
+        run_id = self.make(text="Frage an den Lauf-Agenten", origin="run")
+
+        default_question = self.questions.load(self.runtime, default_id)
+        run_question = self.questions.load(self.runtime, run_id)
+        self.assertEqual("", default_question["origin"])
+        self.assertEqual("run", run_question["origin"])
+
+        listed = {
+            item["id"]: item
+            for item in self.questions.open_questions(self.runtime)
+        }
+        self.assertEqual("", listed[default_id]["origin"])
+        self.assertEqual("run", listed[run_id]["origin"])
+
+        stored = json.loads(
+            (self.runtime / "questions" / (run_id + ".json")).read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual("run", stored["origin"])
+
+    def test_legacy_question_without_origin_loads_with_empty_origin(self):
+        qid = "q" + "a" * 12
+        folder = self.runtime / "questions"
+        folder.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": qid,
+            "project": "proj",
+            "agent": "vibe",
+            "text": "Frage aus dem alten Format",
+            "options": ["Ja", "Nein"],
+            "free_text": True,
+            "created": "2026-11-02T00:00:00Z",
+        }
+        (folder / (qid + ".json")).write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+
+        question = self.questions.load(self.runtime, qid)
+
+        self.assertEqual("", question["origin"])
+        self.assertEqual(
+            [qid],
+            [item["id"] for item in self.questions.open_questions(self.runtime)],
+        )
+
+    def test_invalid_origin_is_rejected_and_malformed_stored_origin_is_skipped(self):
+        invalid = [
+            123,
+            ["run"],
+            {"name": "run"},
+            "x" * (self.questions.MAX_LABEL + 1),
+        ]
+        for origin in invalid:
+            with self.subTest(create_origin=origin):
+                with self.assertRaises(ValueError):
+                    self.questions.create(
+                        self.runtime, text="Frage", origin=origin
+                    )
+        folder = self.runtime / "questions"
+        self.assertEqual(
+            [] if not folder.exists() else sorted(folder.iterdir()), []
+        )
+
+        qid = self.make(text="Gute Frage")
+        folder = self.runtime / "questions"
+        for index, origin in enumerate(invalid):
+            broken = "q" + f"{index:012x}"
+            record = {
+                "id": broken,
+                "project": "proj",
+                "agent": "",
+                "text": "Frage mit defekter Herkunft",
+                "options": [],
+                "free_text": True,
+                "origin": origin,
+                "created": "2026-11-02T00:00:00Z",
+            }
+            (folder / (broken + ".json")).write_text(
+                json.dumps(record), encoding="utf-8"
+            )
+            with self.subTest(stored_origin=origin):
+                with self.assertRaises(ValueError) as raised:
+                    self.questions.load(self.runtime, broken)
+                self.assertIn("nicht lesbar", str(raised.exception))
+
+        items = self.questions.open_questions(self.runtime)
+
+        self.assertEqual([item["id"] for item in items], [qid])
+
     def test_wait_times_out_and_returns_a_later_answer(self):
         qid = self.make()
 
@@ -1052,6 +1144,35 @@ class QuestionApiTest(unittest.TestCase):
         self.assertEqual(question["project"], "proj")
         self.assertEqual(question["text"], "Welche Farbe?")
         self.assertEqual(question["options"], ["Rot", "Blau"])
+
+    def test_api_lists_question_origin_and_answers_without_changing_it(self):
+        plain_id = self.questions.create(
+            self.log_dir, project="proj", text="Alte Frage"
+        )
+        run_id = self.questions.create(
+            self.log_dir, project="proj", text="Frage an den Lauf-Agenten",
+            origin="run",
+        )
+
+        status, body = self.request("/api/questions")
+
+        self.assertEqual(status, 200, body)
+        by_id = {question["id"]: question for question in body["questions"]}
+        self.assertEqual("", by_id[plain_id]["origin"])
+        self.assertEqual("run", by_id[run_id]["origin"])
+
+        status, body = self.request(
+            "/api/questions", {"action": "answer", "id": run_id, "text": "Weiter"}
+        )
+
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            "Weiter",
+            self.questions.load(self.log_dir, run_id)["answer"]["text"],
+        )
+        self.assertEqual(
+            self.questions.load(self.log_dir, run_id)["origin"], "run"
+        )
 
     def test_api_passes_default_option_through_and_answers_it(self):
         qid = self.questions.create(
@@ -2216,6 +2337,40 @@ class PackageHintRuntimeTest(unittest.TestCase):
                 "--runtime " + str(self.runtime), barrier_hint,
                 "Der BARRIER-Hinweis schickt den Agenten ohne Laufzeitordner",
             )
+
+    def test_preflight_and_barrier_question_origin_is_run(self):
+        questions = load_questions()
+        preflight_runtime = self.root / "preflight-runtime"
+        barrier_runtime = self.root / "barrier-runtime"
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = self.packages.assist_preflight(
+                str(self.project),
+                str(self.root / "agents"),
+                "",
+                "",
+                runtime=str(preflight_runtime),
+                project_name="proj",
+                timeout=0,
+            )
+        self.assertEqual(result.get("action"), "timeout", result)
+        preflight = questions.open_questions(preflight_runtime)
+        self.assertEqual(len(preflight), 1, preflight)
+        self.assertEqual(preflight[0].get("origin"), "run")
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = self.packages.assist_barrier(
+                str(self.project),
+                "F1",
+                reason="Reparaturlimit erreicht.",
+                runtime=str(barrier_runtime),
+                project_name="proj",
+                timeout=0,
+            )
+        self.assertEqual(result.get("action"), "timeout", result)
+        barrier = questions.open_questions(barrier_runtime)
+        self.assertEqual(len(barrier), 1, barrier)
+        self.assertEqual(barrier[0].get("origin"), "run")
 
 
 if __name__ == "__main__":

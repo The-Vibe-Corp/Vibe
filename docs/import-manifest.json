@@ -1,6 +1,28 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-477",
+   "dateien": [
+    "src/vibe/vibe_questions.py",
+    "src/vibe/vibe_packages.py",
+    "bin/web/nova-chat.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css",
+    "tests/unit/test_questions.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/browser/test_chat_ui.py",
+    "tests/browser/test_questions_ui.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/current/work-packages.md",
+    "docs/features/GH-477.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-477-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-477 (Fragekarten-Antwort an wartenden Lauf-/Preflight-Agenten sichtbar vom Chat trennen): src/vibe/vibe_questions.py ergaenzt optionale Herkunft origin an Rueckfrage-Datensaetzen; create(..., origin=\"\") validiert sie wie andere Labels ueber _clean_label(origin, \"Herkunft\") (maximal MAX_LABEL, keine Steuerzeichen, nur Strings, getrimmt) und persistiert origin; load() setzt fuer Altdateien origin=\"\" und lehnt strukturell ungueltige gespeicherte Werte (Nicht-String oder laenger als MAX_LABEL) mit \"nicht lesbar\" ab, sodass open_questions solche Dateien wie andere defekte Datensaetze ueberspringt; die API listet origin und Antworten aendern es nicht. src/vibe/vibe_packages.py setzt in assist_preflight und assist_barrier beim questions.create origin=\"run\". bin/web/nova-chat.js kennzeichnet Lauf-Fragen (question.origin === \"run\") vor der Antwort mit data-nv-question-origin=\"run\", sichtbarem Abzeichen [data-nv-question-origin-badge] (Agent im Lauf / Agent in the run), Hinweis [data-nv-question-target-note] (Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat; Fortschritt und Ergebnis erscheinen im Laufprotokoll) und bei Projektname mit Link a[data-nv-question-output-link] (Laufprotokoll oeffnen / Open run log) auf #/project/<encodeURIComponent(project)>/output; gewoehnliche Fragen tragen keine dieser Markierungen. Nach erfolgreicher Antwort sendet chatAnswerQuestion weiterhin ausschliesslich POST /api/questions (kein POST /api/chat), entfernt die Karte und haengt bei Lauf-Herkunft einen dauerhaften Status [data-nv-chat-question-status][data-question-id] in chatQuestions (nicht in chatMessages, keine Assistenten-Nachricht) mit Bestaetigungstext und demselben Laufprotokoll-Link an; chatQuestions.hidden und chatRenderQuestions behandeln Status-Hinweise als sichtbaren Inhalt, und Fragen-Polls versoehnen nur [data-nv-chat-question]-Karten, sodass der Hinweis erhalten bleibt. Alle neuen Texte stehen in den de- und en-Bloecken von VIBE_I18N.extend (inkl. vertraglicher EN-Labels Agent in the run und Open run log). bin/web/nova-widgets.js ergaenzt die gemeinsame NV.questionCard (Postfach/Aktivitaet) um dieselben Lauf-Markierungen, Hinweis- und Linkelemente am bestehenden article[data-nv-question]-Wurzelelement mit denselben DE/EN-Texten; gewoehnliche Karten bleiben unveraendert. bin/web/nova.css ergaenzt kleine Stile fuer Abzeichen, Hinweis, Laufprotokoll-Link und Chat-Status. Doku: docs/features/current/support-chat.md (Abschnitt Questions and answers) und docs/features/current/work-packages.md (Abschnitt Preflight and barrier questions) beschreiben origin=\"run\", sichtbare Kennzeichnung und Link vor dem Absenden, Status-Hinweis ohne Chat-Antwort und unveraenderte Alt-/andere Fragen; docs/features/README.md verlinkt den Delivery-Record docs/features/GH-477.md. Vom unabhaengigen Tester ergaenzte Tests in tests/unit/test_questions.py, tests/unit/test_i18n_coverage.py, tests/browser/test_chat_ui.py und tests/browser/test_questions_ui.py decken Speicherung/Default/Validierung, API-Liste und Antwort-Erhalt der Herkunft, Preflight-/Barrier-Herkunft, EN-Texte, Chat- und Postfach-/Aktivitaets-Markierungen und den Status-Hinweis ohne Chat-Nachricht ab. Verifikation (Coder, gruen nach Implementierung): fokussierte neue Unit-Faelle 6 Tests OK; tests.unit.test_questions + test_i18n_coverage + test_ui_language_consistency 140 Tests OK; fokussierte Browser-Faelle mit PLAYWRIGHT_BROWSERS_PATH: zwei neue Chat-Tests und zwei neue Fragen-UI-Tests OK sowie vier bestehende Fragekarten-/Postfach-/Aktivitaetstests OK; check-import-manifest OK, verify quick Exit 0, verify package Exit 0. Autorisierter finaler Full-Lauf auf dem Paket-Worktree: Exit 0, 4971 Tests, 127/127 Module bestanden, 0 Fehler (VERIFY_RESULT: mode=full tests=4971 failed_modules=0); unabhaengiges Review Runde 1 (docs/reviews/GH-477-review-1.md): PASS, keine Critical/High/Medium-Befunde, zwei optionale Hinweise ohne Nacharbeit."
+  },
+  {
    "arbeitspaket": "GH-476",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5197,9 +5219,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 53236,
+   "bytes": 56363,
    "path": "bin/web/nova-chat.js",
-   "sha256": "66a9eaf05818af86083a8c88df4154635fcefcbb002846572a14f123a52d7bf3"
+   "sha256": "714025b71b847601b5890d3f8c4ddab011bfcc9afee3b5383cb329e16513fe0f"
   },
   {
    "bytes": 28564,
@@ -5312,14 +5334,14 @@
    "sha256": "0ab783605865c081c804bebbf867c52b25383cbc6170e44f505d9aa7b4136cbf"
   },
   {
-   "bytes": 48193,
+   "bytes": 50062,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "aab36f0f0f3e05aadc598c7c4fed48895970b7fb4999cf193ff9ef745887d9dc"
+   "sha256": "5a1529a38768287ac7bf6b13200fa5d0f79d73efca4f9f63b0c7d1c27ce3f2ed"
   },
   {
-   "bytes": 148334,
+   "bytes": 149373,
    "path": "bin/web/nova.css",
-   "sha256": "a1926bb989e83fe197c3aaf12c41e94e2c3c76890528aac551f64f94c93666e0"
+   "sha256": "d72d88746ba856457e066d8a4d0d4a620ea9f091f0dda7cf2542c87f8dfbb2da"
   },
   {
    "bytes": 332,
@@ -5547,9 +5569,9 @@
    "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
-   "bytes": 99173,
+   "bytes": 99229,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "ddefd16dbe4e36ae96c05db146aec22d0b37a0690563c541be964e5e4637ec8d"
+   "sha256": "06462b18c6c6d1c3a2356934b456bede36bac0c7e37c9241cda4090fc85bdf9b"
   },
   {
    "bytes": 30075,
@@ -5572,9 +5594,9 @@
    "sha256": "51f020a8866dbf05253fed0fd359b8f883300bda82a0134324d718772140cbf4"
   },
   {
-   "bytes": 13095,
+   "bytes": 13316,
    "path": "src/vibe/vibe_questions.py",
-   "sha256": "1c26d0079c21356fc0fab2e1eacdec83e95ddd43db43ab7ce03d757e63557288"
+   "sha256": "6de62a728ba3c086c24efa39d01e6fbbab4c6a00a303274424dc0ce3e426b596"
   },
   {
    "bytes": 38197,

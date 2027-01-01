@@ -423,6 +423,27 @@ conversation, size and scroll position when the user switches views.
   `POST /api/questions` endpoint (zero-based option index or text).
 - Answered questions disappear from the chat and from the shared question
   banner/mailbox.
+- Questions created by a waiting run or preflight agent carry `origin="run"`
+  (`assist_preflight` and `assist_barrier`); legacy and other questions have an
+  empty origin and stay unchanged. A run-origin card is marked before the user
+  answers: it carries `data-nv-question-origin="run"`, the visible badge
+  `Agent im Lauf` / `Agent in the run`, the note
+  `Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat.
+  Fortschritt und Ergebnis erscheinen im Laufprotokoll.` / `Your answer goes
+  to the waiting run agent, not to the chat. Progress and result appear in the
+  run log.`, and, for a named project, a link `Laufprotokoll öffnen` /
+  `Open run log` to `#/project/<name>/output`. Non-run cards show none of
+  these markers.
+- Answering a run-origin question still posts only to `POST /api/questions`;
+  the chat never sends the answer to `/api/chat` and never fabricates an
+  assistant reply. After a successful answer the card is removed and a
+  persistent status notice (`div[data-nv-chat-question-status]` with
+  `data-question-id` inside `[data-nv-chat-questions]`, not in the message
+  log) shows `Antwort an den Agenten im Lauf gesendet. Fortschritt und
+  Ergebnis im Laufprotokoll.` / `Answer sent to the agent in the run. Progress
+  and result in the run log.` together with the same run-log link. The notice
+  remains visible across subsequent `/api/questions` polls, which reconcile
+  only question cards (`[data-nv-chat-question]`).
 
 ## Rendering
 
@@ -556,3 +577,10 @@ conversation, size and scroll position when the user switches views.
   exit, stream/spawn/sandbox failure, timeout and cancel; stream error entries
   carry job ID and chat session, and prompts, argv and credentials stay out of
   the log.
+- `GH-477` separates question-card answers for a waiting run/preflight agent
+  from chat-assistant messages: run-origin questions show a visible run-agent
+  badge, target note and run-log link before answering, and a successful
+  answer shows a persistent status notice with the run-log link in the
+  questions area without sending to `/api/chat` or adding an assistant message.
+  The shared question card in the inbox and activity view shows the same
+  markers.
