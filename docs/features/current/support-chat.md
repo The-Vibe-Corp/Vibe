@@ -64,6 +64,40 @@ conversation, size and scroll position when the user switches views.
   `chat.job_not_cancellable`), the localized error is shown with
   `data-state=error` and kept across the one-second poll until a new send, a
   session switch or a successful cancel clears it.
+- Session updates are not limited to `job.state === 'running'` (`GH-475`).
+  While the chat is open with a session, it polls the session every second
+  while a job runs, and after a job reaches a terminal state (`done`,
+  `error`/timeout or `cancelled`) it keeps polling for a 30-second
+  background/transitional phase and then on every fifth one-second tick while
+  the terminal job stays bound to the session. A separate visible status
+  element `[data-nv-chat-background]` shows the localized hint
+  `Auftrag im Hintergrund – neue Antwort wird automatisch geladen.` /
+  `Job in the background – new reply will be loaded automatically.` during the
+  background phase after a timeout/error end state; it is hidden when no job
+  exists, while a job runs and after the phase ends, and never replaces the
+  localized error status, which stays visible with `data-state="error"` across
+  further polling, late renderings, refreshes and reloads.
+- Unchanged session polls only update session data, job and status; they do not
+  replace the message DOM or reset `scrollTop`, so scroll position, selection
+  and focus in the transcript survive terminal polling. Changed sessions still
+  render and scroll to the bottom as needed.
+- Window `focus` and `document` `visibilitychange` (while the document is
+  visible) immediately fetch the active session when the chat is open with a
+  bound job. Responses for a switched session are ignored, while an explicit
+  refresh click always starts a fresh fetch. Starting a send, a session
+  selection, a new session or a cancel invalidates older in-flight session
+  polls (and the send result invalidates polls started during its POST), so a
+  pre-mutation snapshot cannot overwrite the newer running/composer state.
+- When a non-running job's session changes while the chat is open, new or
+  changed messages (detected from the session `updated` value, message count
+  and last message identity/content) are rendered automatically and a visible
+  clickable `button[data-nv-chat-refresh]` shows the localized hint
+  `Neue Antwort eingegangen – aktualisieren` / `New reply received – refresh`.
+  Clicking it immediately fetches the active session, renders the result,
+  scrolls to the bottom and clears the hint without re-showing it for that
+  refresh. The hint is cleared on a new send, a session switch or a new
+  session; normal completion of a running job still renders the reply and
+  triggers the one-time assist completion refresh.
 - The widget is styled with the Nova design tokens and follows light, dark and
   accent themes. The chat is fully localized (German source keys, English
   translations).
@@ -489,3 +523,8 @@ conversation, size and scroll position when the user switches views.
   inherited environment is outside this userspace discoverability.
 - `GH-541` keeps the floating chat clear of the right-side context panel so it
   no longer covers the ticket detail controls, including the delete button.
+- `GH-475` keeps the open chat polling a session after a terminal job
+  (background/transitional phase, then slower cadence), adds the separate
+  localized background status, immediate refresh on window focus and visible
+  `visibilitychange`, and automatic rendering of late persisted replies with a
+  clickable localized refresh hint while preserving the timeout/error status.
