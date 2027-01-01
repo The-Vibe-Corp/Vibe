@@ -64,6 +64,40 @@ conversation, size and scroll position when the user switches views.
   `chat.job_not_cancellable`), the localized error is shown with
   `data-state=error` and kept across the one-second poll until a new send, a
   session switch or a successful cancel clears it.
+- Session updates are not limited to `job.state === 'running'` (`GH-475`).
+  While the chat is open with a session, it polls the session every second
+  while a job runs, and after a job reaches a terminal state (`done`,
+  `error`/timeout or `cancelled`) it keeps polling for a 30-second
+  background/transitional phase and then on every fifth one-second tick while
+  the terminal job stays bound to the session. A separate visible status
+  element `[data-nv-chat-background]` shows the localized hint
+  `Auftrag im Hintergrund – neue Antwort wird automatisch geladen.` /
+  `Job in the background – new reply will be loaded automatically.` during the
+  background phase after a timeout/error end state; it is hidden when no job
+  exists, while a job runs and after the phase ends, and never replaces the
+  localized error status, which stays visible with `data-state="error"` across
+  further polling, late renderings, refreshes and reloads.
+- Unchanged session polls only update session data, job and status; they do not
+  replace the message DOM or reset `scrollTop`, so scroll position, selection
+  and focus in the transcript survive terminal polling. Changed sessions still
+  render and scroll to the bottom as needed.
+- Window `focus` and `document` `visibilitychange` (while the document is
+  visible) immediately fetch the active session when the chat is open with a
+  bound job. Responses for a switched session are ignored, while an explicit
+  refresh click always starts a fresh fetch. Starting a send, a session
+  selection, a new session or a cancel invalidates older in-flight session
+  polls (and the send result invalidates polls started during its POST), so a
+  pre-mutation snapshot cannot overwrite the newer running/composer state.
+- When a non-running job's session changes while the chat is open, new or
+  changed messages (detected from the session `updated` value, message count
+  and last message identity/content) are rendered automatically and a visible
+  clickable `button[data-nv-chat-refresh]` shows the localized hint
+  `Neue Antwort eingegangen – aktualisieren` / `New reply received – refresh`.
+  Clicking it immediately fetches the active session, renders the result,
+  scrolls to the bottom and clears the hint without re-showing it for that
+  refresh. The hint is cleared on a new send, a session switch or a new
+  session; normal completion of a running job still renders the reply and
+  triggers the one-time assist completion refresh.
 - The widget is styled with the Nova design tokens and follows light, dark and
   accent themes. The chat is fully localized (German source keys, English
   translations).
@@ -114,7 +148,7 @@ conversation, size and scroll position when the user switches views.
   a stored opencode session. It is never written to the chat session file; only
   the caller stores messages, unchanged.
 - Only one job runs per chat session. Every job has a total timeout measured
-  from its start (not an idle timeout) and is stopped as a process group; a
+  from its start (not an idle timeout) and is stopped as a process tree; a
   cancel action is available through the API and through the UI cancel button.
   The timeout defaults to `JOB_TIMEOUT = 300` seconds. It can be configured
   with the environment variable `VIBE_CHAT_TIMEOUT`; valid values are positive,
@@ -124,9 +158,10 @@ conversation, size and scroll position when the user switches views.
   normalization `max(0.05, float(...))`. Invalid values (empty, non-numeric,
   zero, negative, NaN or infinity) are ignored and fall back to the safe
   default, so the environment can never disable the protective limit. When the
-  limit expires, the process is stopped and the job ends as
-  `error`/`job.timeout` with `params={"seconds": ...}`; continuing a job after
-  a timeout is deliberately not implemented. `vibe ui start` (including the
+  limit expires, the whole process tree is stopped with confirmed SIGTERM/SIGKILL
+  escalation and only then does the job end as `error`/`job.timeout` with
+  `params={"seconds": ...}`; continuing a job after a timeout is deliberately
+  not implemented (see Agent jobs for the stop model). `vibe ui start` (including the
   start without an explicit `start` subcommand) explicitly exports the
   caller's `VIBE_CHAT_TIMEOUT` into the dashboard tmux session after sourcing
   `~/.bashrc`, using `shlex.quote` so whitespace and shell special characters
@@ -143,8 +178,8 @@ conversation, size and scroll position when the user switches views.
   into `progress`; the separate audit log still records redacted tool events.
 - Job metadata (`id`, `chat`, `state`, `session`, `message`, `code`, `params`,
   `timeout`, `timeout_source`, `started`, `ended`, `generation`, `owner_pid`,
-  `owner_instance`, `agent_pid`, `agent_pgid`, `progress`, without process or
-  runtime objects) is written
+  `owner_instance`, `agent_pid`, `agent_pgid`, `progress`, `stop_reason`,
+  `agent_tree`, without process or runtime objects) is written
   through the shared storage layer
   (`vibe_storage.write_text(..., mode=0o600)`) to
   `<runtime>/chat/jobs/<id>.json`. `timeout_source` is `default`, `env` or
@@ -204,19 +239,68 @@ conversation, size and scroll position when the user switches views.
   same error as the local single-job guard. A terminal persisted job remains
   replaceable by a new job. If persisting the initial `running` record fails
   after the spawn, the start fails closed and no monitor or watchdog thread is
-  started. Termination is bounded and confirmed for the leader AND its process
-  group: SIGTERM/`terminate` is sent to the group and leader, exit and
-  disappearance of the POSIX group are polled against a monotonic grace
-  timeout, then SIGKILL is escalated to the group/PID (even if the leader has
-  already exited, so surviving grandchildren are hit) and both are polled
-  again. Leader exit alone is not success while group members survive. Only
-  after confirmed leader+group stop does the local job become terminal
-  `error`/`job.failed` with message and parameters (and a best-effort terminal
-  write avoids a lingering running file), so the next start can retry. If
-  termination cannot be confirmed, the local job stays `running` (blocking,
-  without a retryable `job.failed`), and a subsequent start is rejected. On
-  filesystems without working `flock`, this serialization is best effort like
-  the rest of `vibe_storage`.
+  started. The process tree is identified and persisted from job spawn, not
+  only at stop: immediately after spawning, POSIX records descendants via
+  `/proc` PPID traversal (robust `/proc/<pid>/stat` parsing with PID start
+  times) plus members of captured descendant-led groups while such a group
+  still has a live captured member. Each job also gets a random inherited
+  token: `start_job` passes `VIBE_CHAT_JOB_TOKEN` in the child environment and
+  explicitly forwards only that token through the assistant sandbox's
+  `sandbox_env`/`bwrap_argv` construction as a `--setenv` entry after
+  `--clearenv` (optional `job_token` parameter; other host variables remain
+  excluded). Every scan additionally finds same-UID processes carrying that
+  token in `/proc/<pid>/environ`; delayed forks that outlive their parent,
+  including after reparenting into a new session and inside the sandbox, are
+  added with their PID/start time while they remain observable through the
+  inherited token or captured ancestry. A descendant that clears its inherited
+  environment and leaves the captured ancestry is not discoverable by this
+  userspace mechanism. This is necessary because the
+  assistant sandbox invokes `bwrap` with
+  `--unshare-pid --die-with-parent --new-session`: the inner `opencode`
+  process gets its own session and process group, so a signal only to the
+  leader's group can miss it. A `/proc` snapshot with an unreadable or
+  unparseable numeric entry (or an unreadable same-UID environ with a real
+  command line) is treated as incomplete; a root that disappears, becomes a
+  zombie or changes start time during capture marks the tracker unreliable;
+  already vanished processes, zombies and transient freshly forked pre-exec
+  children (empty cmdline/no fds) are skipped as not-yet-settled.
+  Termination is bounded and confirmed for the leader AND its process tree:
+  real captured PIDs are signalled atomically via Linux pidfd (`pidfd_open`
+  plus start-time verification before and after open, then
+  `pidfd_send_signal`), never via numeric `killpg` or check-then-`kill`; a
+  start-time mismatch or any unreliability aborts the signalling pass without
+  signalling, so a reused PID/PGID cannot hit a foreign process. The tree is
+  re-scanned while members live, polled against a monotonic grace timeout
+  after SIGTERM, escalated to SIGKILL, and polled again; zombie-aware
+  confirmation requires two consecutive clean passes: each verifies tracked
+  PIDs are gone, performs a fresh token/PPID scan and rechecks. Any same-UID
+  process from the snapshot that vanishes (disappears, becomes a zombie or
+  changes start time) during a token scan invalidates the pass regardless of
+  its parent and forces another scan; the bounded retry fails closed as
+  blocking when churn persists. Leader exit alone is not success while tree
+  members survive; natural monitor completion and monitor output-stream
+  errors wait for that confirmed tree-gone check (stream errors finalize
+  `job.failed` only then), and an unreliable tracker stays non-terminal
+  instead of claiming `done`, `job.exit` or `job.failed`. If complete tree
+  membership cannot be established (leader missing/zombie at capture, `/proc`
+  or pidfd unavailable/unreadable, partial `/proc` read error, unresolved
+  churn, or an identity conflict), the operation fails closed: it stays
+  non-terminal and blocking rather than claiming a confirmed stop. Because
+  kernel namespace/cgroup containment is not available in this environment,
+  this confirmation is userspace `/proc`-based; persistent ambiguity remains
+  blocking rather than terminal. Before every signal the refreshed
+  tree identity and stop state must be persisted; a failed write aborts the
+  stop before any signal and leaves the job visibly blocking
+  (`job.stop_failed`). Only after confirmed tree stop does the local job
+  become terminal `error`/`job.failed` with message and parameters (and a
+  best-effort terminal write avoids a lingering running file), so the next
+  start can retry. If termination cannot be confirmed, the local job stays
+  `running` (blocking, without a retryable `job.failed`), and a subsequent
+  start is rejected. Fake handles without PIDs keep the handle-only
+  `terminate`/`kill` path; real PIDs on non-POSIX systems or without pidfd
+  receive no signals and fail closed as blocking. On filesystems without
+  working `flock`, this serialization is best effort like the rest of
+  `vibe_storage`.
 - Orphan recovery uses both the owner identity and the agent child. A persisted
   `running` job whose `owner_instance` equals the current process image is
   never reconciled and keeps blocking. A different nonempty `owner_instance`
@@ -238,14 +322,42 @@ conversation, size and scroll position when the user switches views.
   `wait()`, while a surviving group member blocks replacement until it exits.
   `job_view` never terminates a surviving child. A legacy `running` job with
   missing/unknown owner (`owner_pid` 0 or still alive) also remains `running`
-  and blocking.
-- Cancellation uses the same confirmed leader+group termination: the cancel
-  action sets an internal pending flag, stops the monitor from finishing the
-  job early, and only marks/persists `cancelled`/`job.cancelled` after
-  `_stop_confirmed` confirms leader exit and POSIX group disappearance. If
-  termination cannot be confirmed, the job stays `running` and blocking (no
-  `job.cancelled` is persisted) and replacement starts are rejected. Live
-  process ownership remains with the starting process: a restarted or other
+  and blocking. New job records carry `stop_reason` and a persisted
+  `agent_tree` (`reliable`, `root_pid`, `root_group`, `pids` as
+  `[pid, starttime]` pairs plus the inherited job `token`), written already at
+  spawn and refreshed before any stop signal. Orphan recovery keeps a
+  `running` record blocking whenever that tree is unreliable, the key is
+  present but null/invalid, any listed PID with matching start time still
+  lives, or the job token still appears in a same-UID process environment; a
+  record with a nonempty `stop_reason` but no usable tree also stays blocking.
+  Only legacy records without the `agent_tree` key and without a stop reason
+  keep the old leader/group-only recovery. This keeps a second process from
+  reconciling and starting a replacement while a tracked or token-bearing
+  new-session descendant of the old job is still observable, including a
+  delayed fork that appeared after the persisted snapshot and owner loss
+  before any stop request. It does not cover a descendant that cleared its
+  inherited token and left captured ancestry; confirmation remains a bounded
+  userspace `/proc` check rather than kernel-enforced containment.
+- Cancellation and timeout use the same confirmed tree termination. Both
+  atomically record a stop reason (`cancel` or `timeout`) under `JOBS_LOCK`
+  before any signal, so the monitor cannot finish the job early as `done` or
+  `job.exit`, and late output/session/progress events after the stop was
+  requested are neither persisted nor appended to the transcript. Only after
+  `_stop_confirmed` confirms the leader and the whole captured tree are gone
+  does the job become `cancelled`/`job.cancelled` (cancel) or
+  `error`/`job.timeout` (timeout). If termination cannot be confirmed, the job
+  stays `running` and blocking and exposes the failed stop as
+  `code="job.stop_failed"`, a non-empty message and
+  `params={"reason": "cancel"|"timeout"}` in the public view and persisted
+  record; no terminal `job.cancelled` or `job.timeout` is persisted, and
+  replacement starts are rejected without spawning. A cancel request for a
+  locally running job remains retryable and can take over an inactive failed
+  timeout stop; a watcher finalizes a later confirmed exit according to the
+  stored stop reason (only for a reliable tracker), even if the monitor thread
+  already exited during the active stop. The session-capture write is
+  serialized under `JOBS_LOCK` with the stop check, so a late `session` event
+  cannot overwrite the stored opencode session after cancel/timeout returned.
+  Live process ownership remains with the starting process: a restarted or other
   process can read the persisted running or terminal state, but it cannot
   cancel a job owned by another process or a live job. `POST /api/chat` with
   `action: cancel` rejects such a recovered running job with `ok: false`, the
@@ -328,7 +440,13 @@ conversation, size and scroll position when the user switches views.
   locally owned running job can be cancelled explicitly through the API or the
   chat UI; a recovered running job of another or older process remains running
   and blocking and is not cancellable from this dashboard (GH-472 ownership
-  limit, see Agent jobs).
+  limit, see Agent jobs). A stop that cannot be confirmed keeps the job
+  `running` and blocking with `job.stop_failed`, so no replacement job starts
+  on the same session while an old process might live. The tree stop relies on
+  Linux `/proc` and pidfd; where those are unavailable for a real process PID
+  the stop fails closed and stays blocking instead of claiming a terminal
+  state. A failed reliable stop leaves a daemon watcher polling until the tree
+  disappears or the job becomes terminal.
 - Chat session and job files are written through the shared storage layer,
   which requests atomic replacement and owner-only permissions (`0600`); actual
   enforcement depends on the filesystem and is not guaranteed on FUSE/NTFS.
@@ -382,5 +500,31 @@ conversation, size and scroll position when the user switches views.
   in progress; and shows localized progress with live elapsed time, an explicit
   cancel button only for locally cancellable jobs plus the localized hint and
   error state in the chat UI.
+- `GH-474` hardens chat job stops against the sandbox's `--new-session`
+  process tree: POSIX descendants, captured group members and inherited
+  job-token descendants are tracked via `/proc` with start times from spawn,
+  with the token explicitly passed through bwrap `--setenv` after
+  `--clearenv`; same-UID vanish during a token scan invalidates the pass and
+  the bounded confirmation fails closed blocking on persistent churn (no
+  kernel namespace/cgroup backend here); real PIDs are signalled atomically
+  via pidfd (never numeric
+  `killpg`/check-then-`kill`), confirmed and escalated to SIGKILL, with
+  fail-closed blocking when the tree is unreliable, `/proc`/pidfd is absent
+  or partially unreadable, or stop persistence fails; foreign processes stay
+  untouched; persisted `stop_reason` and `agent_tree` (including explicit-null
+  and token handling) keep orphan reconciliation/replacement blocked while
+  old descendants are observable through tracked PIDs or the token; natural
+  monitor completion and stream errors wait for the bounded userspace
+  tree-gone check; timeout and cancel share stop-pending coordination and a
+  watcher finalizes later confirmed exits; late text and session writes after
+  stop are suppressed; unconfirmed stops stay blocking `running` with
+  `job.stop_failed` and `params.reason`; and replacement jobs are rejected
+  while the old tree cannot be confirmed gone. A descendant that clears its
+  inherited environment is outside this userspace discoverability.
 - `GH-541` keeps the floating chat clear of the right-side context panel so it
   no longer covers the ticket detail controls, including the delete button.
+- `GH-475` keeps the open chat polling a session after a terminal job
+  (background/transitional phase, then slower cadence), adds the separate
+  localized background status, immediate refresh on window focus and visible
+  `visibilitychange`, and automatic rendering of late persisted replies with a
+  clickable localized refresh hint while preserving the timeout/error status.

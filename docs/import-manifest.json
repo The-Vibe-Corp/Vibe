@@ -1,6 +1,50 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-475",
+   "dateien": [
+    "bin/web/nova-chat.js",
+    "tests/browser/test_chat_ui.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-475.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-475-review-1.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-475-review-2.md"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-475 (UI-Polling und Sitzungsaktualisierung nach Timeout/Fehler/laufendem Hintergrund): bin/web/nova-chat.js pollt die aktive Sitzung bei offenem Chat nicht mehr nur bei job.state running, sondern weiter waehrend einer 30s-Hintergrundphase nach terminalem Auftrag und danach verlangsamt alle 5 Sekundenticks, solange ein terminaler Auftrag an die Sitzung gebunden ist; window focus und sichtbares visibilitychange laden die Sitzung sofort. Veraltete Antworten werden per Sitzungs-ID und Sequenz verworfen, Timer-Polls haben einen In-Flight-Schutz, explizite Aktualisierungen starten immer einen Abruf. Der lokalisierte Timeout-/Fehlerstatus in [data-nv-chat-status] mit data-state=error bleibt ueber Polling, spaete Antworten, Refresh-Klicks und Reload sichtbar; ein getrennter Hintergrundstatus [data-nv-chat-background] erscheint lokalisiert waehrend der Uebergangsphase nach Timeout/Fehler. Sitzungsaenderungen werden ueber updated, Nachrichtenanzahl und letzte Nachrichtenidentitaet/-inhalt erkannt; spaete persistierte Antworten erscheinen ohne manuellen Reload und ein klickbarer Hinweis button[data-nv-chat-refresh] (Neue Antwort eingegangen - aktualisieren / New reply received - refresh) laedt die Sitzung neu, scrollt ans Ende und blendet den Hinweis aus, ohne den Fehlerstatus zu verdecken. Neue Texte stehen in de und en; bestehender Abschluss-Refresh und Assist-Abschluss bleiben erhalten. Tests im Browser decken Timeout-Uebergang mit lokalisiertem Fehler und Hintergrundstatus ueber Polling und Reload, spaete Antworten mit klickbarem Hinweis (DE/EN, Fehler bleibt) sowie Fokus-/visibilitychange-Aktualisierung mit gebundenem Endzustand ab und markieren die Setup-Stufe fuer Einzel- und Gesamtlauf. Lebende Doku support-chat.md, Delivery-Record GH-475.md, README-Eintrag und Manifestgroesse/SHA-256 von bin/web/nova-chat.js sind aktualisiert. Verifikation: gezielte neue Browser-Tests 3 OK, Browser-Chat-Suite 27 OK, i18n coverage 17 OK, verify quick Exit 0, full 4896 Tests/126 Module/0 Fehler, package Exit 0. Review-Runde 1: Unveraenderte Terminal-Polls erkennen die Sitzung ueber den Fingerprint und rendern die Nachrichten nicht neu bzw. setzen Scrollposition und DOM nicht zurueck; nur geaenderte Sitzungen und explizite Refresh-Klicks rendern und scrollen. Mutationen (send, cancel, Auswahl/neue Sitzung) invalidieren laufende aeltere Sitzungs-GETs ueber die angewendete Sequenz und setzen den In-Flight-Schutz zurueck, sodass ein Pre-Send-Terminal-Snapshot den neuen laufenden Zustand nicht ueberschreiben kann. Regressionstests decken unveraenderten Terminal-Poll mit erhaltener Scrollposition/DOM-Knoten sowie einen verzoegerten alten GET waehrend eines neuen Send ab; Browser-Chat-Suite 29 OK, i18n coverage 17 OK, quick/package Exit 0."
+  },
+  {
+   "arbeitspaket": "GH-474",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_assistant.py",
+    "tests/unit/test_chat.py",
+    "tests/unit/test_agent_management.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-474.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-474-review-1.md",
+    "docs/reviews/GH-474-review-2.md",
+    "docs/reviews/GH-474-review-3.md",
+    "docs/reviews/GH-474-review-4.md",
+    "docs/reviews/GH-474-review-5.md",
+    "docs/reviews/GH-474-review-6.md",
+    "docs/reviews/GH-474-review-7.md",
+    "docs/reviews/GH-474-review-8.md",
+    "tests/unit/test_demo.py",
+    "tests/unit/test_project_view.py",
+    "docs/reviews/GH-474-review-9.md",
+    "tests/unit/test_gates.py",
+    "tests/unit/test_web_api_security.py",
+    "docs/reviews/GH-474-review-10.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-31",
+   "grund": "GH-474 (zuverlässiger Stopp des gesamten Sandbox-Prozessbaums und Schutz vor Altaufträgen, Review-Runde 1): src/vibe/vibe_chat.py erfasst vor jedem Stopp auf POSIX den Prozessbaum über /proc (PPID-Kette, Mitglieder erfasster Gruppen, Startzeiten, robuste stat-Zerlegung) und signalisiert echte PIDs atomar per Linux-pidfd (pidfd_open mit Startzeitprüfung vor und nach dem Öffnen, pidfd_send_signal), ohne numerisches killpg oder Prüf-dann-kill; Startzeitkonflikte, fehlendes/lesunfähiges /proc, fehlendes pidfd oder ein fehlender/Zombie-Führer bei der Erfassung setzen reliable=false und lassen den Stopp fail-closed blockierend (running/job.stop_failed), statt einen Endzustand zu behaupten. SIGTERM mit begrenzter Gnadenfrist, dann SIGKILL, Bestätigung nur bei reliablem Tracker, Führer-Ende und keiner lebenden erfassten PID (Zombies ausgenommen). Timeout und Abbruch koordinieren sich über Stop-Pending; späte Text-/Fortschritts-/Session-Ereignisse werden verworfen, _capture_session serialisiert Stop-Prüfung und set_opencode_session unter JOBS_LOCK (JOBS_LOCK vor STORE_LOCK). Persistierte Auftragsdateien tragen stop_reason und agent_tree (reliable, root_pid, root_group, pids als [pid, starttime]) und werden vor jedem Signal geschrieben; _reconcile_orphan hält Aufträge mit unzuverlässigem/lebendigem agent_tree oder stop_reason ohne Baum blockierend und lässt Legacy-Aufträge unverändert. Ein inaktiver fehlgeschlagener Timeout-Stopp kann von cancel übernommen werden; ein Watcher schließt einen unbestätigten zuverlässigen Stopp bei späterem bestätigtem Ende gemäß Stoppgrund ab (auch nach Monitor-Ende); unzuverlässige Tracker schließen nie automatisch ab. Tests decken zusätzlich persistierte agent_tree-Waisen mit lebendem Neu-Sitzungs-Nachfahren und unzuverlässigem Baum, Führer-Ende vor der Stop-Erfassung, fehlendes /proc bei Abbruch/Timeout, kein numerisches killpg, veraltete PID-Startzeit ohne fremdes Signal, Watcher-Abschluss nach Monitor-Ende, cancel-Übernahme und späte Session-Schreib-Serialisierung ab; der loadabhängige TemporaryDirectory-ENOTEMPTY-Flake in tests/unit/test_agent_management.AgentBackupApiTest.tearDownClass wurde durch deterministisches Warten auf das Ende der Prozessgruppe und Wiederholung des temporären Aufräumens behoben (keine Assertion abgeschwächt). Lebende Doku support-chat.md, Delivery-Record GH-474.md, README-Eintrag und Manifestgröße/SHA-256 von src/vibe/vibe_chat.py sind aktualisiert; Test-first-Rotlauf-Evidenz ist dokumentiert. Review-Runde 2: Baumidentität wird bereits beim Spawn erfasst und in der ersten running-Datei persistiert (agent_tree mit reliable/PIDs/Startzeiten); _proc_table behandelt unlesbare/unparsebare numerische /proc-Einträge als unvollständig (nur verschwundene Prozesse werden übersprungen); _new_tree_tracker prüft den Führer nach dem Scan erneut (Fehlen/Zombie/Startzeitwechsel -> reliable=false); _signal_tree validiert alle PIDs vorab und bricht bei unzuverlässigem Tracker ohne jedes Signal ab; _monitor schließt natürliche Aufträge (done/job.exit) erst bei nachweislich verschwundenem Baum ab und wartet sonst blockierend; neue Formatdatensätze mit explizit null/ungültigem agent_tree fallen nicht auf Führer/Gruppen-Prüfung zurück; Tests unterscheiden Linux-pidfd-/proc-Erfolgspfade per Capability-Guard von POSIX-Fail-closed-Fällen und decken fehlendes pidfd, Capture-Fenster, einzelnen unlesbaren Nachfahren, Spawn-Baum bei Besitzerverlust, natürliches Führer-Ende mit lebendem DEVNULL-Nachfahren, cancel in diesem Zustand und explizites Null-agent_tree ab. Review-Runde 3: kontinuierliche Baumidentität über ein pro Auftrag zufälliges, geerbtes Token VIBE_CHAT_JOB_TOKEN (Env-Kopie erhält bestehende Umgebung); _scan_tree findet gleich-UID-Prozesse mit Token in /proc/<pid>/environ samt Startzeit und erfasst so verzögerte Forks nach Führer-Ende/Reparenting; Token wird in agent_tree persistiert und von _agent_tree_has_live_pid für die Altprozess-Sperre frischer Prozesse genutzt. Monitor-Streamfehler laufen durch dieselbe Stopp-/Baum-Bestätigung und schließen job.failed erst nach nachweislich verschwundenem Baum ab. _persist_stop_locked liefert den Schreibstatus; _acquire_stop bricht vor jedem Signal ab und bleibt sichtbar blockierend (job.stop_failed, stop_persist_failed gegen Monitor-Auto-Retry); _stop_confirmed bricht per on_tracker-Rückgabe vor SIGTERM/SIGKILL bei Persistenzfehler ab. _signal_tree nutzt Handle-terminate/kill nur noch für PID-lose Fake-Handles; reale PIDs verlangen POSIX, pidfd und zuverlässigen Tracker und erhalten sonst keine Signale. Tests decken verzögerten Fork bei SIGTERM (Abbruch/Timeout), verzögerten Fork nach Persistenz mit Besitzerverlust, natürliches Führer-Ende nach verzögertem Fork, Streamfehler mit realem Baum, Persistenzfehler vor Signal samt Altstand-Blockade, Nicht-POSIX mit realer PID sowie Fake-Handle ohne PID ab; der Linux-pidfd-Capability-Guard prüft nun pidfd_open und pidfd_send_signal(0) tatsächlich und schützt auch die Root-Exit-/Unlesbar-Tests. Unter paralleler Last werden zusätzlich kurzlebige Zombie-Environ-Lesefehler (Status Z) sowie frische Fork-/Exec-Übergänge (leere cmdline bzw. FDSize 0) von echten unlesbaren gleich-UID-Prozessen unterschieden, damit der Token-Scan nicht fälschlich unzuverlässig wird; vier parallele Chat-Testläufe bestanden. Review-Runde 4: src/vibe/vibe_assistant.py erhält ein optionales job_token durch sandbox_env/bwrap_argv/run/wrap, das nur bei gültigem nichtleerem String als VIBE_CHAT_JOB_TOKEN in die kontrollierte Sandbox-Umgebung bzw. als --setenv nach --clearenv aufgenommen wird (Default None unverändert, kein allgemeiner Env-Durchgriff); _assistant_argv/start_job leiten das Auftrags-Token weiter, sodass innere Sandbox-Prozesse es erben. _tree_gone bestätigt nun geordnet: zuerst sind alle erfassten PIDs fort, dann frischer Token-/PPID-Scan, erneute Prüfung und Wiederholung bei neuen PIDs (begrenzt, bei Wechsel fail-closed), sodass ein Fork/Exit im Bestätigungsfenster nicht übersehen wird; _wait_stopped/Monitor nutzen diese Bestätigung, _stop_confirmed scannt vor SIGTERM/SIGKILL. Zusätzliche Tests decken Clear-Env-bwrap-Token-Propagation mit verzögertem Kind, Fork während finaler Bestätigung (natürlich/Abbruch/Timeout) sowie die pidfd-Nutzungsguards für zwei bestehende Startfehler-Tests ab. Review-Runde 5: _tree_gone bestätigt mit zwei aufeinanderfolgenden sauberen Durchgängen (jeweils erfasste PIDs fort, frischer Token-/PPID-Scan, Reliability- und PID-Neunachweis; PID-Änderung setzt Zähler zurück; begrenzt auf 6 Durchläufe, bei Wechsel fail-closed); _agent_tree_has_live_pid verlangt bei vorhandenem Token ebenfalls zwei saubere Token-/PID-Durchgänge, sodass ein Fork/Exit zwischen Tabellenerstellung und Environ-Lesung weder lokal noch bei der Waisen-Wiederherstellung übersehen wird. Tests decken pausierten Token-Scan mit C→D-Fork für lokale Bestätigung und Waisenprüfung sowie Clear-Env-Leader-Exit/Reparenting ab. Review-Runde 6: Token-Scan erkennt Churn — verschwindet ein gleich-UID-Prozess mit orphan-/erfassungsverdächtigem PPID zwischen Tabellenschnappschuss und Environ-Lesung, gilt der Durchlauf nicht als sauber (scan_churn setzt Zähler zurück und wiederholt; begrenzte Durchläufe fallen bei anhaltendem Wechsel fail-closed blockierend statt terminal aus). _tree_gone und _agent_tree_has_live_pid verlangen zwei aufeinanderfolgende saubere Token-/PID-Durchläufe; zweite gestaffelte Fork-Regressionen C→D→E für lokale Bestätigung und Waisen-Wiederherstellung abgedeckt; Doku-Formulierung entsprechend präzisiert. Review-Runde 7: _vanish_is_suspicious behandelt nun jeden während des Token-Scans verschwindenden/verzombenden/startzeitgewechselten gleich-UID-Prozess als Churn, unabhängig vom Tabellen-Elternteil (auch externer Subreaper); begrenzte Wiederholung (6) bleibt fail-closed blockierend. Zusätzliche Regressionen decken Live-Elternteil-C→D→E für lokale Bestätigung und Waisenprüfung sowie Cancel/Timeout-Fork im zweiten sauberen Scan ab; Doku-Aussagen zu Grenzen der Userspace-Bestätigung präzisiert. Review-Runde 8: _proc_table meldet Enumerations-Churn ((table, churn) bzw. None), wenn eine in listdir('/proc') vorhandene numerische PID vor dem ersten _proc_stat verschwindet (ohne Lesefehler); _scan_tree OR-t das in scan_churn, _new_tree_tracker wiederholt die Initialerfassung begrenzt (4) solange Churn anhält und der Führer lebt, sonst reliable=false fail-closed; _tree_gone und _agent_tree_has_live_pid setzen bei Enumerations-Churn die Sauberzählung zurück und wiederholen begrenzt fail-closed. Tests decken die listdir→stat-Lücke C→D/D→E für natürliche Bestätigung, Abbruch, Timeout und Waisen-Wiederherstellung ab. Zusätzlich wurde der loadabhängige TemporaryDirectory-ENOTEMPTY-Flake in tests/unit/test_demo.DemoApiFixture.tearDownClass durch begrenzte Cleanup-Wiederholung (3s) deterministisch behoben (keine Assertion abgeschwächt) und die Initial-Capture-Retry-Grenze auf 16 erhöht sowie Setup-Zeitfenster in GH-474-Timeouttests unter Volllast erweitert. Review-Runde 9: _scan_tree führt known_zombies (PID,Startzeit) je Tracker; neu beobachtete Zombies im Tabellenschnappschuss lösen einmalig scan_churn aus, bekannte Zombies nicht; _agent_tree_has_live_pid führt call-lokales known_zombies und wertet neue Zombies als unaufgelösten Durchgang. _new_tree_tracker retry-Grenze 16 bleibt; Pass-Grenzen unter Parallellast auf 24 (Waisen) bzw. 16 (tree_gone) erhöht, weiterhin fail-closed. Vier Regressionen mit ungeernteten C/D-Zombies in der listdir→stat-Lücke für natürlich/Abbruch/Timeout/Waisen ergänzt."
+  },
+  {
    "arbeitspaket": "GH-473",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5137,9 +5181,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 46456,
+   "bytes": 53236,
    "path": "bin/web/nova-chat.js",
-   "sha256": "223027a5178acb3e29de90c741898d9e71260acab5128029ef5ff56c0ff67fd4"
+   "sha256": "66a9eaf05818af86083a8c88df4154635fcefcbb002846572a14f123a52d7bf3"
   },
   {
    "bytes": 28564,
@@ -5367,9 +5411,9 @@
    "sha256": "3afa97676de7d45a5946faeee2e09d2b8fdbc9ecde2c30381131d2f76a55368f"
   },
   {
-   "bytes": 25640,
+   "bytes": 26251,
    "path": "src/vibe/vibe_assistant.py",
-   "sha256": "84525ac8d624536e0de744e0f09be073e99488b80d2e13ad3a3d0db446491628"
+   "sha256": "3d838c19d2a24188c43c5b22336e2ece42285d31864315b038a9d7791477303e"
   },
   {
    "bytes": 7127,
@@ -5382,9 +5426,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 44564,
+   "bytes": 86862,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "42ae9419eb8f1db74520a1258e9b3643c54bb653a2c06e12cb1f8d4dad4bfce4"
+   "sha256": "6a3c76a1b2c675902c104e70da488efe25aa3b697ba81eb7b4b0ffe493ebd11b"
   },
   {
    "bytes": 139950,

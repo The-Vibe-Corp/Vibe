@@ -6790,7 +6790,27 @@ class AgentBackupApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        # Die Prozessgruppe kann nach SIGKILL noch kurz aus Zombies bestehen
+        # und Dateien im temporären HOME anfassen; erst nach ihrem Verschwinden
+        # aufräumen, statt in eine vorübergehende Betriebssystem-Race zu laufen.
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                os.killpg(cls.pgid, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                break
+            time.sleep(0.02)
+        deadline = time.time() + 5
+        while True:
+            try:
+                cls.tmp.cleanup()
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise
+                time.sleep(0.05)
 
     def setUp(self):
         self.path = self.agents / "tester.md"

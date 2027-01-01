@@ -38,6 +38,25 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def cleanup_temporary(tmp, timeout=3):
+    """Räumt ein temporäres Verzeichnis mit begrenzten Wiederholungen auf.
+
+    Nachzügler im OpenCode-Cache können nach dem Serverende noch kurz Dateien
+    anlegen; ohne Wiederholung schlägt TemporaryDirectory.cleanup() dann mit
+    ENOTEMPTY fehl. Scheitert es auch nach dem Zeitlimit, wird der Fehler
+    unverändert weitergereicht.
+    """
+    deadline = time.time() + timeout
+    while True:
+        try:
+            tmp.cleanup()
+            return
+        except OSError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 class WebApiFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -121,7 +140,7 @@ class WebApiFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         flag = self.pause_flag()
@@ -706,7 +725,7 @@ class AccessDashboardFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def request(
         self,
@@ -1215,7 +1234,7 @@ class AllowlistHttpTest(AccessDashboardFixture):
         if getattr(cls, "log_file", None) is not None:
             cls.log_file.close()
         if getattr(cls, "tmp", None) is not None and cls.tmp is not None:
-            cls.tmp.cleanup()
+            cleanup_temporary(cls.tmp)
 
     @classmethod
     def open_extra_server(cls, ui_json_data):
@@ -3095,7 +3114,7 @@ class PasswordCliDashboardFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def request(self, method, path, body=None, token=None, cookie=None, origin=None):
         if body is not None and not isinstance(body, (bytes, bytearray)):
