@@ -1198,6 +1198,7 @@ def assist_preflight(
                 options=ASSIST_OPTIONS,
                 free_text=True,
                 default_option=default_option,
+                origin="run",
             )
         except questions.AutonomousActiveError:
             print("PREFLIGHT: Autonomer Modus aktiv; keine Rückfrage gestellt.")
@@ -1384,6 +1385,7 @@ def assist_barrier(
             text=_barrier_text(name, package_id, reason, language=language, state_dir=state_dir),
             options=BARRIER_OPTIONS,
             free_text=True,
+            origin="run",
         )
     except questions.AutonomousActiveError:
         print("BARRIER: Autonomer Modus aktiv; keine Rückfrage gestellt.")

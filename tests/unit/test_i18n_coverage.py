@@ -513,6 +513,43 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
         )
 
 
+class RunQuestionOriginEnglishCoverageTest(unittest.TestCase):
+    """Question cards that target a waiting run agent resolve in English."""
+
+    def test_run_question_origin_texts_have_english_entries(self):
+        """Precondition: the effective English dictionaries.
+        Action: look up the run-origin badge, target note, output link label
+        and post-answer status text.
+        Expected: badge and link resolve to their contracted English labels;
+        both sentences have a non-empty English entry without German
+        fragments. Failure: the run-agent hint stays German in English mode.
+        """
+        entries = _english_entries()
+        contracted = {
+            "Agent im Lauf": "Agent in the run",
+            "Laufprotokoll öffnen": "Open run log",
+        }
+        for german, english in contracted.items():
+            with self.subTest(german=german):
+                self.assertEqual(english, entries.get(german))
+
+        german_sentences = (
+            "Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den "
+            "Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.",
+            "Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis "
+            "im Laufprotokoll.",
+        )
+        for german in german_sentences:
+            with self.subTest(german=german):
+                english = entries.get(german)
+                self.assertTrue(english, "no English entry for: " + german)
+                self.assertNotEqual(german, english)
+                for fragment in (
+                    "Laufprotokoll", "Fortschritt", "Deine Antwort", "gesendet"
+                ):
+                    self.assertNotIn(fragment, english)
+
+
 class GermanRemnantIdentityCoverageTest(unittest.TestCase):
     """German UI remnants resolve as German identities in German mode."""
 

@@ -81,6 +81,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Bitte eine Antwort eingeben.': 'Bitte eine Antwort eingeben.',
       'Antwort nicht gespeichert.': 'Antwort nicht gespeichert.',
       'Antwort gespeichert.': 'Antwort gespeichert.',
+      'Agent im Lauf': 'Agent im Lauf',
+      'Laufprotokoll öffnen': 'Laufprotokoll öffnen',
+      'Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.':
+        'Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.',
+      'Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.':
+        'Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.',
       'Fehler': 'Fehler',
       'Abgebrochen.': 'Abgebrochen.',
       'Kein Vibe-Agent konfiguriert.': 'Kein Vibe-Agent konfiguriert.',
@@ -137,6 +143,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Bitte eine Antwort eingeben.': 'Please enter an answer.',
       'Antwort nicht gespeichert.': 'Answer not saved.',
       'Antwort gespeichert.': 'Answer saved.',
+      'Agent im Lauf': 'Agent in the run',
+      'Laufprotokoll öffnen': 'Open run log',
+      'Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.':
+        'Your answer goes to the waiting run agent, not to the chat. Progress and result appear in the run log.',
+      'Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.':
+        'Answer sent to the agent in the run. Progress and result in the run log.',
       'Fehler': 'Error',
       'Abgebrochen.': 'Cancelled.',
       'Kein Vibe-Agent konfiguriert.': 'No Vibe agent configured.',
@@ -896,12 +908,38 @@ function chatRefreshQuestions() {
 
 /* ---------- Open questions inside the chat ---------- */
 
+function chatQuestionOutputHref(project) {
+  var name = String(project || '');
+  return name ? '#/project/' + encodeURIComponent(name) + '/output' : '';
+}
+
+function chatQuestionHasContent() {
+  return !!chatQuestions.querySelector(
+    '[data-nv-chat-question], [data-nv-chat-question-status]');
+}
+
 function chatQuestionCard(question) {
   var id = String(question.id || '');
-  var card = el('div', {class: 'nv-chat-question', 'data-nv-chat-question': '',
-    'data-question-id': id});
+  var runOrigin = String(question.origin || '') === 'run';
+  var attrs = {class: 'nv-chat-question', 'data-nv-chat-question': '',
+    'data-question-id': id};
+  if (runOrigin) attrs['data-nv-question-origin'] = 'run';
+  var card = el('div', attrs);
   card.append(el('p', {class: 'nv-chat-question-text'},
     NV.linkedText(String(question.text || ''))));
+  if (runOrigin) {
+    card.append(el('span', {class: 'nv-question-origin-badge',
+      'data-nv-question-origin-badge': ''}, tr('Agent im Lauf')));
+    card.append(el('p', {class: 'nv-question-target-note',
+      'data-nv-question-target-note': ''},
+      tr('Deine Antwort geht an den wartenden Lauf-Agenten, nicht an den Chat. Fortschritt und Ergebnis erscheinen im Laufprotokoll.')));
+    var outputHref = chatQuestionOutputHref(question.project);
+    if (outputHref) {
+      card.append(el('a', {class: 'nv-question-output-link',
+        'data-nv-question-output-link': '', href: outputHref},
+        tr('Laufprotokoll öffnen')));
+    }
+  }
   var options = Array.isArray(question.options) ? question.options.map(String) : [];
   if (options.length) {
     var row = el('div', {class: 'nv-chat-options'});
@@ -952,6 +990,24 @@ function chatQuestionCard(question) {
   return card;
 }
 
+function chatAppendQuestionStatus(id, href) {
+  Array.prototype.slice.call(
+    chatQuestions.querySelectorAll('[data-nv-chat-question-status]')
+  ).forEach(function (entry) {
+    if (entry.getAttribute('data-question-id') === id) entry.remove();
+  });
+  var status = el('div', {class: 'nv-chat-question-status',
+    'data-nv-chat-question-status': '', 'data-question-id': id,
+    role: 'status'});
+  status.append(el('span', {}, tr('Antwort an den Agenten im Lauf gesendet. Fortschritt und Ergebnis im Laufprotokoll.')));
+  if (href) {
+    status.append(el('a', {class: 'nv-question-output-link',
+      'data-nv-question-output-link': '', href: href},
+      tr('Laufprotokoll öffnen')));
+  }
+  chatQuestions.append(status);
+}
+
 function chatAnswerQuestion(card, id, payload) {
   var body = {action: 'answer', id: id};
   var engine = i18n();
@@ -962,8 +1018,13 @@ function chatAnswerQuestion(card, id, payload) {
       throw new Error(String(chatText(result.code, result.params, result.message)
         || tr('Antwort nicht gespeichert.')));
     }
+    var runOrigin = card.getAttribute('data-nv-question-origin') === 'run';
+    var outputLink = runOrigin
+      ? card.querySelector('a[data-nv-question-output-link]') : null;
+    var outputHref = outputLink ? outputLink.getAttribute('href') : '';
     card.remove();
-    chatQuestions.hidden = !chatQuestions.querySelector('[data-nv-chat-question]');
+    if (runOrigin) chatAppendQuestionStatus(id, outputHref);
+    chatQuestions.hidden = !chatQuestionHasContent();
     toast(String(tr('Antwort gespeichert.')));
     chatRefreshQuestions();
   }).catch(function (error) {
@@ -994,7 +1055,7 @@ function chatRenderQuestions(list) {
     var id = String(question.id);
     if (!chatFindQuestion(id)) chatQuestions.append(chatQuestionCard(question));
   });
-  chatQuestions.hidden = !chatQuestions.querySelector('[data-nv-chat-question]');
+  chatQuestions.hidden = !chatQuestionHasContent();
 }
 
 /* ---------- Assist API: existing AI entry points route through the chat ---------- */

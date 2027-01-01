@@ -296,6 +296,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-474.md](GH-474.md) — reliable stop of the whole sandbox process tree and protection against old jobs
 - [GH-475.md](GH-475.md) — chat keeps polling after terminal jobs, shows background status and late replies with a clickable refresh hint
 - [GH-476.md](GH-476.md) — chat job lifecycle audit entries for start, sandbox activation/denial and terminal end states with redacted reasons and durations
+- [GH-477.md](GH-477.md) — question cards targeting a waiting run/preflight agent are marked with badge, target note and run-log link; post-answer status notice without a chat reply
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
 - [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors
