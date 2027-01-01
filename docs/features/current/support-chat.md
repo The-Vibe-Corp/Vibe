@@ -258,7 +258,12 @@ conversation, size and scroll position when the user switches views.
   assistant sandbox invokes `bwrap` with
   `--unshare-pid --die-with-parent --new-session`: the inner `opencode`
   process gets its own session and process group, so a signal only to the
-  leader's group can miss it. A `/proc` snapshot with an unreadable or
+  leader's group can miss it. The job process is spawned from a persistent
+  daemon spawn thread (`GH-566`), not from the short-lived HTTP request handler
+  thread, so `--die-with-parent` (`PR_SET_PDEATHSIG`) only fires when the
+  dashboard process itself exits, not when the request that started the job
+  returns; spawn exceptions still propagate unchanged to `start_job`. A
+  `/proc` snapshot with an unreadable or
   unparseable numeric entry (or an unreadable same-UID environ with a real
   command line) is treated as incomplete; a root that disappears, becomes a
   zombie or changes start time during capture marks the tracker unreliable;
@@ -584,3 +589,10 @@ conversation, size and scroll position when the user switches views.
   questions area without sending to `/api/chat` or adding an assistant message.
   The shared question card in the inbox and activity view shows the same
   markers.
+- `GH-566` starts chat job processes from a persistent daemon spawn thread in
+  `vibe_chat` instead of the short-lived HTTP request handler thread, so the
+  sandbox's `--die-with-parent` no longer kills the job with `-9` when
+  `POST /api/chat` returns; the job keeps running until completion, timeout or
+  cancel, and the dashboard process exit still ends it. An `os.register_at_fork`
+  child callback resets the spawn queue, worker and lock, so a forked child
+  neither inherits a held lock nor executes requests queued before the fork.

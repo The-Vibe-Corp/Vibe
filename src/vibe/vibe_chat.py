@@ -15,6 +15,7 @@ Oberfläche zeigt sie nie und sie gehören auch nicht in den Verlauf.
 import json
 import math
 import os
+import queue
 import re
 import signal
 import subprocess
@@ -2200,23 +2201,104 @@ def _watchdog(job):
     _run_owned_stop(job, reason)
 
 
+# Spawn-Anfragen laufen über einen dauerhaften Hilfs-Thread: bubblewrap setzt
+# bei ``--die-with-parent`` PR_SET_PDEATHSIG, das beim Ende des erzeugenden
+# Threads feuert. Ein HTTP-Handler-Thread endet nach der Antwort; der Prozess
+# soll aber bis zum Ende des Dashboards weiterlaufen (GH-566).
+_SPAWN_QUEUE = queue.Queue()
+_SPAWN_WORKER = None
+_SPAWN_WORKER_LOCK = threading.Lock()
+
+
+def _reset_spawn_state_after_fork():
+    """Ersetzt Queue, Lock und Worker nach ``os.fork`` im Kind.
+
+    Das Kind erbt weder den Worker-Thread noch einen nutzbaren Queue-/Lock-
+    Zustand: Ein im Elternprozess gehaltener Lock würde sonst verklemmen, und
+    bereits eingereihte Anfragen dürften nicht im Kind ausgeführt werden. Die
+    frischen Objekte werden ohne den geerbten Lock erzeugt.
+    """
+    global _SPAWN_QUEUE, _SPAWN_WORKER, _SPAWN_WORKER_LOCK
+    _SPAWN_QUEUE = queue.Queue()
+    _SPAWN_WORKER = None
+    _SPAWN_WORKER_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_spawn_state_after_fork)
+
+
+class _SpawnRequest:
+    """Eine Popen-Anfrage samt Ergebnis oder Fehler für den Aufrufer."""
+
+    __slots__ = ("spawn", "argv", "kwargs", "proc", "error", "done")
+
+    def __init__(self, spawn, argv, kwargs):
+        self.spawn = spawn
+        self.argv = argv
+        self.kwargs = kwargs
+        self.proc = None
+        self.error = None
+        self.done = threading.Event()
+
+
+def _spawn_worker_loop():
+    while True:
+        request = _SPAWN_QUEUE.get()
+        try:
+            request.proc = request.spawn(request.argv, **request.kwargs)
+        except BaseException as error:  # noqa: BLE001 - unverändert an Aufrufer
+            request.error = error
+        finally:
+            request.done.set()
+
+
+def _spawn_worker():
+    """Liefert den dauerhaften Spawn-Thread und startet ihn bei Bedarf."""
+    global _SPAWN_WORKER
+    with _SPAWN_WORKER_LOCK:
+        if _SPAWN_WORKER is None or not _SPAWN_WORKER.is_alive():
+            worker = threading.Thread(
+                target=_spawn_worker_loop,
+                name="vibe-chat-spawn",
+                daemon=True,
+            )
+            worker.start()
+            _SPAWN_WORKER = worker
+        return _SPAWN_WORKER
+
+
 def _spawn(argv, runtime, popen, env=None):
-    """Startet den Agentenprozess mit unveränderter Umgebung plus Zusatzwerten."""
+    """Startet den Agentenprozess mit unveränderter Umgebung plus Zusatzwerten.
+
+    Der Spawn läuft im dauerhaften Spawn-Thread, damit ``--die-with-parent``
+    (PR_SET_PDEATHSIG) erst beim Ende des Dashboard-Prozesses und nicht beim
+    Ende des kurzlebigen Aufrufer-Threads feuert.
+    """
     spawn = popen or subprocess.Popen
     child_env = dict(os.environ)
     if isinstance(env, dict):
         for key, value in env.items():
             child_env[str(key)] = str(value)
-    return spawn(
+    request = _SpawnRequest(
+        spawn,
         argv,
-        cwd=runtime,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        start_new_session=True,
-        env=child_env,
+        {
+            "cwd": runtime,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "errors": "replace",
+            "start_new_session": True,
+            "env": child_env,
+        },
     )
+    _spawn_worker()
+    _SPAWN_QUEUE.put(request)
+    request.done.wait()
+    if request.error is not None:
+        raise request.error
+    return request.proc
 
 
 _CAPABILITY_HINT = (

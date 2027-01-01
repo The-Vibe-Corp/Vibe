@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-566",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "tests/unit/test_assistant_integration.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-566.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-566-review-1.md",
+    "docs/reviews/GH-566-review-2.md"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-566 (Chat-Auftrag endet mit Exit -9/SIGKILL nach dem Senden, inkl. Review-Nacharbeit zur Fork-Sicherheit): src/vibe/vibe_chat.py startet den Agentenprozess jetzt ueber einen dauerhaften Daemon-Spawn-Thread (lazy gestartet, Queue mit Anfrage/Ergebnis-Event) statt im kurzlebigen HTTP-Handler-Thread. Bubblewrap setzt bei --die-with-parent PR_SET_PDEATHSIG=SIGKILL, das beim Ende des erzeugenden Threads feuert; mit dem dauerhaften Thread feuert es erst beim Ende des Dashboard-Prozesses, sodass der Auftrag nach der HTTP-Antwort weiterlaeuft. Spawn-Aufruf, Umgebungs-Snapshot (VIBE_CHAT_JOB_TOKEN), popen-Injektion und Fehlerweitergabe (OSError, ValueError und andere Ausnahmen) bleiben aus Sicht von start_job unveraendert; Sandbox-argv und --die-with-parent bleiben erhalten. Ein mit hasattr(os, 'register_at_fork') abgesicherter after_in_child-Callback ersetzt im geforkten Kind Queue, Worker und Lock durch frische Objekte (ohne den geerbten Lock zu nehmen), sodass ein Kind weder an einem geerbten Lock verklemmt noch vor dem Fork eingereihte Spawn-Anfragen ausfuehrt. Tester-Regressionstests: AssistantChatCallerThreadTest.test_chat_job_keeps_running_after_the_starting_request_thread_ends vor dem Fix rot (Exit -9/job.exit), nach dem Fix gruen; ChatSpawnForkSafetyTest (gehaltener Lock, geerbte Queue) und AssistantChatCallerThreadTest gruen; test_assistant_integration 31 Tests OK (5 skipped), test_chat 136 Tests OK, test_assistant_sandbox 47 Tests OK, Doku-/Code-Quality 22 Tests OK. Lebende Doku support-chat.md, Delivery-Record GH-566.md und README-Eintrag ergaenzt; Manifestgroesse/SHA-256 von src/vibe/vibe_chat.py aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-549",
    "dateien": [
     "tests/verify-baseline.json",
@@ -5478,9 +5493,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 90269,
+   "bytes": 92997,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "69b2c4586ae085c9f6b72a5c88abbb3106d3a2eebbf6fcd6dabd66e38462caa9"
+   "sha256": "e8754713989331354bc5c926c056052f4f51a24b540e74b94295589e25d39c0d"
   },
   {
    "bytes": 139950,
