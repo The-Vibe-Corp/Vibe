@@ -165,18 +165,20 @@ def checkout_from_github(url, name=None, branch=None, token=None):
 
     Mit ``branch`` wird genau dieser Branch ausgecheckt (AP9); ohne Angabe
     gilt der Standard-Branch des Remotes. Mit ``token`` wird ein privates
-    GitHub-Repository direkt mit diesem Token ausgecheckt und der Token
-    verschlüsselt als Projekt-Token gespeichert (nur für github.com-Adressen;
-    der Inhalt erscheint in keiner Meldung und keiner Datei im Projekt).
+    Repository auf einem unterstützten Host (github.com, Codeberg, Forgejo)
+    direkt mit diesem Token ausgecheckt und der Token verschlüsselt als
+    Projekt-Token gespeichert (der Inhalt erscheint in keiner Meldung und
+    keiner Datei im Projekt).
 
     Liefert (Name, Zusammenfassung). Fehler werden als ValueError mit
     verständlicher Meldung geworfen; ein fehlgeschlagener Aufruf hinterlässt
     kein halbes Projekt (Auschecken und Übernahme räumen den Zielordner auf,
-    wenn er vorher nicht existierte). github.com-Adressen werden zusätzlich
-    verknüpft (GITHUB_REPO/GITHUB_ENABLED wie bei „vibe github link“), ohne
-    einen GitHub-REST-API-Aufruf oder Token zu benötigen; das Setzen des
-    Remote-Standard-Branch fragt den Git-Remote selbst ab. Andere Remotes
-    bleiben ohne GitHub-Schlüssel.
+    wenn er vorher nicht existierte). Adressen mit ``owner/name``-Slug auf
+    github.com, Codeberg oder einem Forgejo-Host werden zusätzlich verknüpft
+    (GITHUB_REPO/GITHUB_ENABLED wie bei „vibe github link“), ohne einen
+    GitHub-REST-API-Aufruf oder Token zu benötigen; die Plattform wird später
+    aus der Origin abgeleitet. Das Setzen des Remote-Standard-Branch fragt den
+    Git-Remote selbst ab. Andere Remotes bleiben ohne GitHub-Schlüssel.
     """
     vibe_paths.current()
     url = str(url or "").strip()
@@ -186,7 +188,8 @@ def checkout_from_github(url, name=None, branch=None, token=None):
     slug = vibe_github.parse_remote_url(url)
     if supplied and not slug:
         raise ValueError(
-            "Ein GitHub-Token kann nur für GitHub-Adressen (github.com) verwendet werden"
+            "Ein GitHub-Token kann nur für unterstützte GitHub-/Forge-Adressen "
+            "(github.com, Codeberg, Forgejo) verwendet werden"
         )
     name = _checkout_name(url, name)
     target = os.path.join(default_workspace(), name)

@@ -5,9 +5,26 @@ History: see the ticket records linked at the end.
 
 GitHub is optional per project: when enabled, Vibe clones repositories, moves
 branches, prepares merge requests, and synchronizes issues with the ticket store.
-GitHub is the GitHub adaptor of the shared remote lifecycle described in
-[Runner and package flow](runner.md); its observable behaviour and exit codes
-are unchanged.
+The same integration also serves Codeberg and self-hosted Forgejo instances
+through the existing `GITHUB_*` keys (`GH-559`); there are no separate forge
+keys, UI fields, or ticket fields. GitHub is the GitHub adaptor of the shared
+remote lifecycle described in [Runner and package flow](runner.md); its
+observable behaviour and exit codes are unchanged.
+
+## Supported hosts and platform detection
+
+- `github.com` uses the GitHub REST API (`https://api.github.com`).
+- `codeberg.org` uses the Forgejo API at `https://codeberg.org/api/v1`.
+- Any other Forgejo host uses `<scheme>://<host>/api/v1` derived from the
+  `origin` remote URL. An explicitly configured `GITHUB_API` takes precedence
+  for the API base.
+- The platform (`github` or `forgejo`), host, and scheme are derived from the
+  `origin` remote, not from a configuration field. `status()` exposes the
+  derived `forge`, `host`, `scheme`, and API base. REST calls to Forgejo use
+  `Authorization: token <token>`; GitHub keeps `Bearer`.
+- Git and REST work with HTTPS and SSH origins for all supported hosts. Web
+  links (merge requests and issues) are built from the configured host, scheme,
+  and repository rather than from API `html_url` values.
 
 ## Configuration and clone
 
@@ -31,17 +48,28 @@ are unchanged.
   identity keys into its git subprocesses, so merge commits use the
   configured identity without sandbox-specific workarounds.
 - `vibe clone <url> [name] [--branch <branch>]` checks out the repository,
-  adopts it with the local template defaults, and records a github.com
-  repository as enabled with its owner/name (`AP8`).
+  adopts it with the local template defaults, and records a repository with an
+  `owner/name` slug on `github.com`, Codeberg, or a supported Forgejo host as
+  enabled with `GITHUB_ENABLED=1` and `GITHUB_REPO=<owner/name>` (`AP8`,
+  `GH-559`). The platform is later derived from the origin; no forge key is
+  written.
 - Initial checkout in the Nova home view or `POST /api/clone` accepts an
-  optional GitHub token for private `github.com` repositories (`GH-480`). The
-  token is passed only through the process environment to the clone and
-  stored encrypted as the new project's token; follow-up Git calls resolve it
-  through the existing credential chain, where an environment
-  `GITHUB_TOKEN`/`GH_TOKEN` still takes precedence. The token is removed again
-  with the target folder if checkout or adoption fails. A token supplied
-  for a non-GitHub remote is rejected before any clone; the token never appears
-  in argv, project files, HTTP responses, or error messages.
+  optional token for private repositories on GitHub, Codeberg, and self-hosted
+  Forgejo hosts (`GH-480`, `GH-559`). The token is passed only through the
+  process environment to the clone and stored encrypted as the new project's
+  token; follow-up Git calls resolve it through the existing credential chain,
+  where an environment `GITHUB_TOKEN`/`GH_TOKEN` still takes precedence. The
+  token is removed again with the target folder if checkout or adoption fails.
+  A token supplied for a `file://` or otherwise unsupported remote is rejected
+  before any clone; the token never appears in argv, project files, HTTP
+  responses, or error messages.
+- Git credential helpers are scoped to the configured forge host: a Forgejo
+  project configures `credential.<scheme>://<host>.helper`, GitHub and
+  unconfigured projects keep `credential.https://github.com.helper`. A clone
+  scopes the helper to the clone URL's host only when a token is supplied
+  explicitly; a fallback credential from the project or global chain keeps the
+  default `github.com` scope and is never offered to another clone host. The
+  token itself is still passed through the environment, never in argv.
 
 ## Tokens
 
@@ -52,8 +80,10 @@ are unchanged.
   `<state>/github-token.key`. Encryption uses scrypt key derivation and
   AES-256-GCM for new entries; older version-1 HMAC-stream payloads remain
   readable. Permissions are 0600 best effort.
-- Stored tokens are sent only to `api.github.com` and `github.com` Git URLs,
-  never to a configured third-party host. Tokens are masked in logs and errors.
+- Stored tokens are sent only to the API of the configured forge project
+  (official `api.github.com` for GitHub, the derived or explicitly configured
+  Forgejo API otherwise) and to Git URLs of that host, never to other hosts.
+  Tokens are masked in logs and errors.
 
 ## Status and branch operations
 
@@ -65,7 +95,14 @@ are unchanged.
   `<branch>:<target>`; checkout refuses uncommitted changes and branches held by
   another worktree.
 - `pr` creates a merge request only with explicit confirmation. `test` checks
-  the configured connections; `link`/`unlink` manage the remote.
+  the configured connections; `link`/`unlink` manage the remote. The Git &
+  GitHub link button builds the clone URL from the configured host and scheme,
+  defaulting to `https://github.com` for older views.
+- Merge requests use `/repos/<owner>/<repo>/pulls` on both platforms. Forgejo
+  squash-merges through `POST .../pulls/<n>/merge` with `{"Do": "squash"}` and
+  reports `merged`/`merged_at`; a conflict (405/409 or `merged: false`) is
+  reported as a conflict. `pr_url` values and UI links use
+  `<scheme>://<host>/<owner>/<repo>/pulls/<n>`.
 
 ## Runner integration
 
@@ -118,7 +155,14 @@ are unchanged.
 - Since GH-275, work-package cards of a GitHub-linked project show a small
   link icon behind the ticket number that opens the corresponding issue in a
   new tab, for every package type and status. The issue number comes from the
-  ticket's `github` field or from a `GH-<n>` ID.
+  ticket's `github` field or from a `GH-<n>` ID. On Forgejo projects the link
+  is built from the configured host, scheme, and repository
+  (`<scheme>://<host>/<owner>/<repo>/issues/<n>`); older views without host
+  information default to `https://github.com` (`GH-559`).
+- Forgejo issue sync lists with `state=all`, `limit`/`page` pagination, and
+  filters the assignee client-side. Labels are resolved to Forgejo label IDs
+  and missing labels are created before they are attached; pull requests are
+  excluded from the issue list.
 - In the Nova UI the single `Sync issues` button is a top action of the project
   detail view, next to the ticket-creation actions (`GH-128`). The header is
   shared by all project tabs, so the button is visible above the Work board as
@@ -149,3 +193,4 @@ in [Runner and package flow](runner.md), not to GitHub mode.
 - Per-project package branch pattern and Git identity: [GH-360](../GH-360.md).
 - Issues: [AP3-Korbat](../AP3-Korbat.md), [GH-47](../GH-47.md).
 - Exception handling in the GitHub module: [GH-186](../GH-186.md).
+- Codeberg and Forgejo hosts in the existing GitHub integration: [GH-559](../GH-559.md).

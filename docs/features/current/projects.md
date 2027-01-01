@@ -122,9 +122,10 @@ use a neutral fallback naming the actual stored type.
   GitHub projects, foreign origins, missing data roots, and non-repositories.
 - `vibe clone <url> [name] [--branch <branch>]` checks out a repository, adds
   missing template files, keeps non-managed environment keys, remaps project
-  agents to local agents, and stores github.com repositories as
-  `GITHUB_ENABLED=1` with `GITHUB_REPO=<owner/name>`. It does not commit the
-  adopted changes.
+  agents to local agents, and stores repositories with an `owner/name` slug on
+  `github.com`, Codeberg, or a self-hosted Forgejo host as `GITHUB_ENABLED=1`
+  with `GITHUB_REPO=<owner/name>` (`GH-559`). It does not commit the adopted
+  changes.
 - The web template ships `templates/web/README.md` with concrete `Start`
   (`npm start`, default port 8080 and URL `http://127.0.0.1:8080`, `PORT`
   override) and `Tests` (`npm test`) sections (`GH-454`). `vibe new <name> web`

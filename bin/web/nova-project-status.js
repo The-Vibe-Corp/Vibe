@@ -558,6 +558,8 @@ function nvpTroubleshootingSection(name, token, data) {
    → Issues. */
 function nvpGithubSection(name, token, github) {
   var g = github || {};
+  var host = String(g.host || '').trim() || 'github.com';
+  var scheme = String(g.scheme || '').trim() || 'https';
   var error = nvpErrorBox();
 
   function post(body, onResult) {
@@ -674,7 +676,7 @@ function nvpGithubSection(name, token, github) {
       nvpShowError(error, tr('Repository in der Form owner/name angeben'));
       return;
     }
-    post({action: 'link', url: 'https://github.com/' + value + '.git'}, function (result) {
+    post({action: 'link', url: scheme + '://' + host + '/' + value + '.git'}, function (result) {
       if (result && result.ok !== false) {
         setTx(connectionState, tr('Verknüpft'));
         NV.render();
