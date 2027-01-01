@@ -1,6 +1,22 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-476",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "tests/unit/test_assistant_integration.py",
+    "docs/features/current/support-chat.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/GH-476.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-476-review-1.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-476-review-2.md"
+   ],
+   "datum": "2027-01-01",
+   "grund": "GH-476 (Audit-Log fuer Chat-Job-Lebenszyklus, Review-Runde 1): src/vibe/vibe_chat.py schreibt den Chat-Job-Lebenszyklus best-effort in das bestehende Assistant-Audit (tool chat): job_start nach Erzeugung von Job-ID und Startparametern mit args.job_id, args.chat_session, args.timeout und args.timeout_source (ohne Prompt, vollstaendige argv oder Secrets); sandbox-Eintrag mit args.job_id/args.chat_session, decision allow nur wenn vibe_assistant.wrap die argv tatsaechlich umhuelle, decision deny mit Kurzgrund bei ausdruecklich aktivierter aber nicht baubarer Sandbox (fail closed, kein Spawn), kein allow bei off oder auto ohne bwrap. Genau ein terminaler job_end-Eintrag pro Enduebergang mit args.job_id, args.chat_session, args.state, args.code, nichtnegativer numerischer Dauer args.duration_s und kurzem reason (nicht leer bei Fehler/Timeout/Cancel) aus dem zentralen _finish sowie den synchronen Startfehlerpfaden in start_job (Spawn-/Sandbox-Fehler und bestaetigt fehlgeschlagene erste Persistenz); abgedeckt sind done, job.exit, Stream-/Spawn-/Sandbox-Fehler job.failed, Timeout job.timeout und Cancel job.cancelled. Bestehende Stream-error-Events in _monitor werden um args.job_id/args.chat_session ergaenzt, Kurzgrund bleibt ueber vibe_audit.redact redigiert; Schreib- und Importfehler stoppen oder veraendern den Job nicht, wrap bleibt seiteneffektfrei. Review-Runde 1: _short_reason kuerzt nicht mehr auf 200 Zeichen vor; es kompaktiert nur noch einzeilig, sodass vibe_audit.record URL-Zugangsdaten vor seiner MAX_TEXT-Kuerzung scrubbt und Credentials an der Kuerzungsgrenze nicht mehr unredigiert durchrutschen (Regressionstests fuer job_end- und Sandbox-deny-Grund). Die Reihenfolge-Garantie gilt nur fuer den terminalen job_end-Eintrag: _finish schreibt job_end mit den finalen Feldern unter JOBS_LOCK vor _persist_job, die synchronen Startfehler-/Persistenzfehlerpfade auditieren vor JOBS-Eintrag bzw. Persistenz, sodass wait_state/job_view den terminalen Zustand erst nach abgeschlossenem job_end-Schreiben sehen. Vorbestehende Tool-/Stream-Error-Audit-Writes in _monitor bleiben ausserhalb von JOBS_LOCK und koennen bei Cancel/Timeout nach terminaler Sichtbarkeit und begonnenem Cleanup noch landen; diese Race ist nicht Teil von GH-476 und als Scope-Grenze dokumentiert. Test-first-Evidenz: urspruenglicher fokussierter Rotlauf der neuen Lifecycle-Tests vor Implementierung 15 Tests/10 Failures (job_start/sandbox/job_end fehlten, wait_audit erhielt [], Provider-Error ohne job_id/chat_session, Audit-Aufrufe nicht versucht), danach gruen; zusaetzlicher Rotlauf der zwei neuen Truncation-Boundary-Regressionstests vor dem Redaktionsfix 2 Tests FAILED (failures=16) wegen unredigierter Zugangsdaten an der 200-Zeichen-Grenze, danach AssistantChatTest 17 Tests OK. Weitere Tests: test_assistant_integration 28 Tests OK (5 verschachtelte bwrap-Tests uebersprungen), test_assistant_integration + test_chat 164 Tests OK, test_assistant_sandbox 47 OK, test_code_quality und test_documentation_contract 22 OK. Finaler Full-Lauf auf dem Stand nach den Review-Fixes (vom Tester ausgefuehrt): Exit 0, 4910 Tests, 126/126 Module bestanden, 0 fehlgeschlagen, keine Baseline-Ausnahme. Lebende Doku support-chat.md und security-sandbox.md, Delivery-Record GH-476.md, README-Eintrag, Review-Runde-1-Datei, Review-Runde-2-Datei sowie Manifestgroesse/-SHA-256 von src/vibe/vibe_chat.py aktualisiert. check-import-manifest, check-syntax und check-no-secrets sind gruen, verify quick Exit 0. Review-Runde 2: PASS (keine neuen Critical/High/Medium-Befunde und keine optionalen Hinweise; Doku-Abschluss mit 22 Quality-/Dokumentationstests, Manifest- und Secret-Check sowie verify quick Exit 0)."
+  },
+  {
    "arbeitspaket": "GH-475",
    "dateien": [
     "bin/web/nova-chat.js",
@@ -5407,9 +5423,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 86862,
+   "bytes": 90269,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "6a3c76a1b2c675902c104e70da488efe25aa3b697ba81eb7b4b0ffe493ebd11b"
+   "sha256": "69b2c4586ae085c9f6b72a5c88abbb3106d3a2eebbf6fcd6dabd66e38462caa9"
   },
   {
    "bytes": 139950,

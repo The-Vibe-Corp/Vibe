@@ -231,8 +231,30 @@ password, secret and API-key fields are masked, proxy variable keys
 are masked, credentials embedded in URLs inside free strings such as `args`
 or `reason` (`http://user:pass@host:port`) are replaced by `***`, and long
 strings are truncated; the file is owner-only, rotates at 8 MiB, and a write
-error never stops the assistant. `vibe assistant audit [--limit N]` reads it
-back.
+error or missing module never stops the assistant or a chat job. `vibe
+assistant audit [--limit N]` reads it back.
+
+Chat jobs (tool `chat`) additionally record their lifecycle (`GH-476`) without
+prompts, complete arguments or secrets:
+
+- `job_start` after job ID and start parameters exist, with `args.job_id`,
+  `args.chat_session`, `args.timeout` and `args.timeout_source`.
+- `sandbox` with `args.job_id` and `args.chat_session`: `decision="allow"` when
+  the assistant sandbox actually wraps the opencode call; `decision="deny"`
+  with a short reason when an explicitly enabled sandbox cannot be built (fail
+  closed, no process spawn). `off` and `auto` without `bwrap` record no sandbox
+  `allow`.
+- Exactly one terminal `job_end` per end transition with `args.job_id`,
+  `args.chat_session`, `args.state` (`done`/`error`/`cancelled`), `args.code`,
+  non-negative `args.duration_s` and a short reason (non-empty for errors,
+  timeouts and cancels). Covered ends are normal completion, non-zero exit
+  (`job.exit`), stream, spawn and sandbox failures (`job.failed`), timeout
+  (`job.timeout`) and cancellation (`job.cancelled`).
+- Agent stream `error` events carry `args.job_id` and `args.chat_session` plus
+  their redacted short reason.
+
+Arguments and reasons are redacted by `vibe_audit.redact` before writing, so
+secret-looking keys and URL credentials never reach the log.
 
 ## Secrets
 
@@ -285,7 +307,7 @@ gap, not current behavior.
   [F7](../F7.md), [B7-subagent-permissions](../B7-subagent-permissions.md),
   [GH-202](../GH-202.md), [GH-307](../GH-307.md), [GH-337](../GH-337.md),
   [GH-370](../GH-370.md), [GH-411](../GH-411.md), [GH-471](../GH-471.md),
-  [GH-494](../GH-494.md).
+  [GH-476](../GH-476.md), [GH-494](../GH-494.md).
 - Data and process safety: [V-003](../V-003.md), [V-005](../V-005.md).
 - Keys and secrets: [AP23](../AP23.md),
   [GH-155](../GH-155.md),

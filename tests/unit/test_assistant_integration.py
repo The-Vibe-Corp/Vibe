@@ -368,6 +368,71 @@ class FakePopen:
         return self.proc
 
 
+class RaisingPopen:
+    """Popen replacement whose spawn attempt fails before any process exists."""
+
+    def __init__(self, error):
+        self.error = error
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append({"argv": list(argv), "kwargs": dict(kwargs)})
+        raise self.error
+
+
+class BlockingChatStream:
+    """Stdout stream that keeps the monitor waiting until the job is stopped."""
+
+    def __init__(self):
+        self.released = threading.Event()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self.released.wait(10)
+        raise StopIteration
+
+
+class BlockingChatProcess:
+    """Popen stand-in that stays running until terminate/kill is called."""
+
+    def __init__(self):
+        self.returncode = None
+        self.terminated = threading.Event()
+        self.killed = threading.Event()
+        self.stdout = BlockingChatStream()
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated.set()
+        self.returncode = 0
+        self.stdout.released.set()
+
+    def kill(self):
+        self.killed.set()
+        self.returncode = -9
+        self.stdout.released.set()
+
+
+class BrokenChatStream:
+    """Stdout stream whose first read fails like a broken pipe."""
+
+    def __init__(self, message="kaputter Stream"):
+        self.message = message
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise OSError(self.message)
+
+
 class AssistantFixture(unittest.TestCase):
     """Isolated HOME, workspace, install, runtime and fake tools."""
 
@@ -552,12 +617,82 @@ class AssistantChatTest(AssistantFixture):
         for proc in self.procs:
             proc.terminated = True
 
-    def start(self, lines=(), code=0):
-        proc = FakeProcess(lines, code)
+    def start(self, lines=(), code=0, prompt="Wie geht das?", timeout=None, proc=None):
+        if proc is None:
+            proc = FakeProcess(lines, code)
         self.procs.append(proc)
         spawn = FakePopen(proc)
-        job = vibe_chat.start_job(self.runtime, self.sid, "Wie geht das?", popen=spawn)
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, prompt, popen=spawn, timeout=timeout
+        )
         return job, proc, spawn
+
+    def audit_entries(self, limit=1000):
+        return self.audit.entries(runtime=str(self.runtime), limit=limit)
+
+    def wait_audit(self, predicate, timeout=5):
+        deadline = time.time() + timeout
+        entries = []
+        while time.time() < deadline:
+            entries = self.audit_entries()
+            if predicate(entries):
+                return entries
+            time.sleep(0.02)
+        self.fail("Audit-Zustand nicht erreicht: " + repr(entries))
+
+    def assert_job_entry(self, entry, job_id, event):
+        self.assertEqual(event, entry.get("event"), entry)
+        self.assertEqual("chat", entry.get("tool"), entry)
+        args = entry.get("args")
+        self.assertIsInstance(args, dict, entry)
+        self.assertEqual(job_id, args.get("job_id"), entry)
+        self.assertEqual(self.sid, args.get("chat_session"), entry)
+        self.assertTrue(str(entry.get("session") or "").strip(), entry)
+
+    def assert_single_job_end(self, entries, job_id):
+        ends = [entry for entry in entries if entry.get("event") == "job_end"]
+        matching = [
+            entry
+            for entry in ends
+            if isinstance(entry.get("args"), dict)
+            and entry["args"].get("job_id") == job_id
+        ]
+        self.assertEqual(
+            1, len(ends), "Genau ein terminales job_end erwartet: " + repr(entries)
+        )
+        self.assertEqual(
+            1,
+            len(matching),
+            "job_end ohne passende Job-ID: " + repr(ends),
+        )
+        return matching[0]
+
+    def assert_duration(self, entry):
+        args = entry.get("args")
+        self.assertIsInstance(args, dict, entry)
+        duration = args.get("duration_s")
+        self.assertIsInstance(duration, (int, float), entry)
+        self.assertNotIsInstance(duration, bool, entry)
+        self.assertGreaterEqual(duration, 0, entry)
+
+    def assert_reason_present(self, entry):
+        reason = entry.get("reason")
+        self.assertTrue(str(reason or "").strip(), "Kurzgrund fehlt: " + repr(entry))
+
+    def boundary_credential_text(self, leading="", user="creduser476", password="credpass476"):
+        """Reason text whose URL userinfo ends exactly before the 200-char cut.
+
+        ``leading`` accounts for a caller-owned prefix that is prepended before
+        the reason reaches the audit truncation boundary.
+        """
+        url_body = "http://" + user + ":" + password
+        padding = "x" * (200 - len(leading) - len(url_body))
+        return padding + url_body + "@host.invalid/api"
+
+    def assert_no_credentials(self, text, user, password):
+        for leaked in (user, password, user[:6], password[:6]):
+            with self.subTest(leaked=leaked):
+                self.assertNotIn(leaked, text)
 
     def wait_state(self, state, timeout=5):
         deadline = time.time() + timeout
@@ -635,6 +770,388 @@ class AssistantChatTest(AssistantFixture):
             any(item.get("event") == "error" for item in entries),
             "Fehler-Ereignis fehlt im Audit-Log: " + repr(entries),
         )
+
+    def test_successful_job_lifecycle_is_audited_without_prompt_or_secrets(self):
+        credentials = "secretuser" + ":" + "secretpass"
+        prompt = (
+            "Antwort bitte PROMPT-MARKER-GH476 "
+            "api_key=SUPERSECRET-GH476 "
+            + "http://" + credentials + "@provider.invalid/api"
+        )
+        lines = [
+            json.dumps(
+                {
+                    "type": "text",
+                    "part": {"type": "text", "text": "Fertig"},
+                    "sessionID": "ses_success_476",
+                }
+            )
+            + "\n"
+        ]
+        with mock.patch.dict(os.environ, {"VIBE_ASSISTANT_SANDBOX": "on"}):
+            job, _proc, _spawn = self.start(lines=lines, prompt=prompt)
+        self.wait_state("done")
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        starts = [item for item in entries if item.get("event") == "job_start"]
+        self.assertEqual(1, len(starts), entries)
+        start_entry = starts[0]
+        self.assert_job_entry(start_entry, job["id"], "job_start")
+        start_args = start_entry["args"]
+        self.assertIsInstance(start_args.get("timeout"), (int, float), start_entry)
+        self.assertNotIsInstance(start_args.get("timeout"), bool, start_entry)
+        self.assertGreater(start_args["timeout"], 0, start_entry)
+        self.assertEqual("default", start_args.get("timeout_source"), start_entry)
+
+        sandboxes = [item for item in entries if item.get("event") == "sandbox"]
+        allowed = [item for item in sandboxes if item.get("decision") == "allow"]
+        self.assertTrue(allowed, "Sandbox-Freigabe fehlt: " + repr(entries))
+        for allow in allowed:
+            self.assert_job_entry(allow, job["id"], "sandbox")
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("done", end["args"].get("state"), end)
+        self.assertEqual("", end["args"].get("code"), end)
+        self.assert_duration(end)
+
+        start_text = json.dumps(start_entry, ensure_ascii=False)
+        for argv_token in ("--standalone", "--thinking", "--format", "Wie geht das?"):
+            with self.subTest(argv_token=argv_token):
+                self.assertNotIn(argv_token, start_text)
+        log_text = (self.runtime / AUDIT_FILE).read_text(encoding="utf-8")
+        for leaked in (
+            "PROMPT-MARKER-GH476",
+            "SUPERSECRET-GH476",
+            "secretuser",
+            "secretpass",
+            "Antwort bitte",
+        ):
+            with self.subTest(leaked=leaked):
+                self.assertNotIn(leaked, log_text)
+
+    def test_disabled_sandbox_does_not_audit_a_sandbox_allow(self):
+        with mock.patch.dict(os.environ, {"VIBE_ASSISTANT_SANDBOX": "off"}):
+            job, _proc, _spawn = self.start()
+        self.wait_state("done")
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        sandboxes = [item for item in entries if item.get("event") == "sandbox"]
+        self.assertEqual(
+            [],
+            [item for item in sandboxes if item.get("decision") == "allow"],
+            "Ohne angewendete Sandbox darf kein allow-Eintrag entstehen: "
+            + repr(entries),
+        )
+        starts = [item for item in entries if item.get("event") == "job_start"]
+        self.assertTrue(starts, "job_start fehlt im Audit-Log: " + repr(entries))
+        self.assert_job_entry(starts[0], job["id"], "job_start")
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("done", end["args"].get("state"), end)
+        self.assertEqual("", end["args"].get("code"), end)
+        self.assert_duration(end)
+
+    def test_nonzero_exit_is_audited_as_job_end_error(self):
+        job, _proc, _spawn = self.start(code=2)
+        view = self.wait_state("error")
+        self.assertEqual("job.exit", view["code"], view)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.exit", end["args"].get("code"), end)
+        self.assert_duration(end)
+        self.assert_reason_present(end)
+
+    def test_provider_error_event_is_audited_with_job_context_and_redacted_reason(self):
+        credentials = "urluser" + ":" + "urlpass476"
+        error_event = {
+            "type": "error",
+            "error": {
+                "name": "UnknownError",
+                "data": {
+                    "message": (
+                        "Providerfehler: "
+                        + "http://" + credentials + "@proxy.invalid:8080 nicht erreichbar"
+                    )
+                },
+            },
+            "sessionID": "ses_error_476",
+        }
+        lines = [json.dumps(error_event, ensure_ascii=False) + "\n"]
+        job, _proc, _spawn = self.start(lines=lines, code=0)
+        self.wait_state("done")
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "error" for item in items)
+            and any(item.get("event") == "job_end" for item in items)
+        )
+
+        errors = [item for item in entries if item.get("event") == "error"]
+        self.assertEqual(1, len(errors), entries)
+        entry = errors[0]
+        args = entry.get("args")
+        self.assertIsInstance(args, dict, entry)
+        self.assertEqual(job["id"], args.get("job_id"), entry)
+        self.assertEqual(self.sid, args.get("chat_session"), entry)
+        self.assert_reason_present(entry)
+        self.assertIn("Providerfehler", entry.get("reason", ""), entry)
+        serialized = json.dumps(entry, ensure_ascii=False)
+        for secret in ("urluser", "urlpass476"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, serialized)
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("done", end["args"].get("state"), end)
+        self.assert_duration(end)
+
+    def test_stream_failure_is_audited_as_job_failed_end(self):
+        proc = FakeProcess(code=0)
+        proc.stdout = BrokenChatStream()
+        job, _proc, _spawn = self.start(proc=proc)
+        view = self.wait_state("error")
+        self.assertEqual("job.failed", view["code"], view)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.failed", end["args"].get("code"), end)
+        self.assert_duration(end)
+        self.assert_reason_present(end)
+
+    def test_job_end_reason_redacts_url_credentials_at_truncation_boundary(self):
+        user = "creduser476"
+        password = "credpass476"
+        leading = "Der Agentenprozess ist fehlgeschlagen: "
+        error_text = self.boundary_credential_text(
+            leading=leading, user=user, password=password
+        )
+        proc = FakeProcess(code=0)
+        proc.stdout = BrokenChatStream(error_text)
+        job, _proc, _spawn = self.start(proc=proc)
+        view = self.wait_state("error")
+        self.assertEqual("job.failed", view["code"], view)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.failed", end["args"].get("code"), end)
+        self.assert_reason_present(end)
+        self.assert_no_credentials(json.dumps(end, ensure_ascii=False), user, password)
+        log_text = (self.runtime / AUDIT_FILE).read_text(encoding="utf-8")
+        self.assert_no_credentials(log_text, user, password)
+
+    def test_timeout_is_audited_as_error_job_timeout_with_duration(self):
+        proc = BlockingChatProcess()
+        self.addCleanup(proc.stdout.released.set)
+        job, _proc, _spawn = self.start(proc=proc, timeout=0.15)
+        view = self.wait_state("error")
+        self.assertEqual("job.timeout", view["code"], view)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        starts = [item for item in entries if item.get("event") == "job_start"]
+        self.assertTrue(starts, "job_start fehlt im Audit-Log: " + repr(entries))
+        self.assert_job_entry(starts[0], job["id"], "job_start")
+        self.assertAlmostEqual(
+            0.15, float(starts[0]["args"].get("timeout")), places=3
+        )
+        self.assertEqual("argument", starts[0]["args"].get("timeout_source"))
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.timeout", end["args"].get("code"), end)
+        self.assert_duration(end)
+        self.assertGreaterEqual(
+            end["args"]["duration_s"], 0.1, "Timeout-Dauer ist unplausibel kurz"
+        )
+        self.assert_reason_present(end)
+
+    def test_cancel_is_audited_as_cancelled_job_end(self):
+        proc = BlockingChatProcess()
+        self.addCleanup(proc.stdout.released.set)
+        job, _proc, _spawn = self.start(proc=proc)
+        view = vibe_chat.cancel_job(self.sid)
+        self.assertEqual("cancelled", view["state"], view)
+        self.assertEqual("job.cancelled", view["code"], view)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("cancelled", end["args"].get("state"), end)
+        self.assertEqual("job.cancelled", end["args"].get("code"), end)
+        self.assert_duration(end)
+        self.assert_reason_present(end)
+
+    def test_sandbox_build_failure_is_audited_deny_and_never_spawns(self):
+        spawn = FakePopen(FakeProcess())
+        with mock.patch.dict(
+            os.environ,
+            {
+                "VIBE_ASSISTANT_SANDBOX": "on",
+                "VIBE_BWRAP": str(self.root / "missing-bwrap"),
+            },
+        ):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Wie geht das?", popen=spawn
+            )
+        self.assertEqual("error", job["state"], job)
+        self.assertEqual("job.failed", job["code"], job)
+        self.assertEqual(
+            [], spawn.calls, "Bei fehlgeschlagener Sandbox wurde ein Prozess gestartet"
+        )
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        sandboxes = [item for item in entries if item.get("event") == "sandbox"]
+        denies = [item for item in sandboxes if item.get("decision") == "deny"]
+        self.assertTrue(
+            denies, "Sandbox-Verweigerung fehlt im Audit-Log: " + repr(entries)
+        )
+        self.assertEqual(
+            [], [item for item in sandboxes if item.get("decision") == "allow"], entries
+        )
+        for deny in denies:
+            self.assert_job_entry(deny, job["id"], "sandbox")
+            self.assert_reason_present(deny)
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.failed", end["args"].get("code"), end)
+        self.assert_duration(end)
+        self.assert_reason_present(end)
+
+    def test_spawn_failure_is_audited_as_job_failed_end(self):
+        spawn = RaisingPopen(OSError("kein Prozess gestartet"))
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Wie geht das?", popen=spawn
+        )
+        self.assertEqual("error", job["state"], job)
+        self.assertEqual("job.failed", job["code"], job)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("chat", end.get("tool"), end)
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.failed", end["args"].get("code"), end)
+        self.assert_duration(end)
+        self.assert_reason_present(end)
+
+    def test_sandbox_deny_reason_redacts_url_credentials_at_truncation_boundary(self):
+        user = "creduser476"
+        password = "credpass476"
+        error_text = self.boundary_credential_text(user=user, password=password)
+        spawn = FakePopen(FakeProcess())
+        with mock.patch.dict(os.environ, {"VIBE_ASSISTANT_SANDBOX": "on"}):
+            with mock.patch.object(
+                self.assistant, "wrap", side_effect=ValueError(error_text)
+            ):
+                job = vibe_chat.start_job(
+                    self.runtime, self.sid, "Wie geht das?", popen=spawn
+                )
+        self.assertEqual("error", job["state"], job)
+        self.assertEqual("job.failed", job["code"], job)
+        self.assertEqual(
+            [], spawn.calls, "Bei fehlgeschlagener Sandbox wurde ein Prozess gestartet"
+        )
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "sandbox" for item in items)
+            and any(item.get("event") == "job_end" for item in items)
+        )
+
+        sandboxes = [item for item in entries if item.get("event") == "sandbox"]
+        denies = [item for item in sandboxes if item.get("decision") == "deny"]
+        self.assertTrue(
+            denies, "Sandbox-Verweigerung fehlt im Audit-Log: " + repr(entries)
+        )
+        self.assertEqual(
+            [], [item for item in sandboxes if item.get("decision") == "allow"], entries
+        )
+        deny = denies[0]
+        self.assert_job_entry(deny, job["id"], "sandbox")
+        self.assert_reason_present(deny)
+        self.assert_no_credentials(json.dumps(deny, ensure_ascii=False), user, password)
+        log_text = (self.runtime / AUDIT_FILE).read_text(encoding="utf-8")
+        self.assert_no_credentials(log_text, user, password)
+        end = self.assert_single_job_end(entries, job["id"])
+        self.assertEqual("error", end["args"].get("state"), end)
+        self.assertEqual("job.failed", end["args"].get("code"), end)
+
+    def test_audit_record_exception_does_not_stop_the_job(self):
+        with mock.patch.object(
+            self.audit, "record", side_effect=RuntimeError("Audit kaputt")
+        ) as record:
+            job, _proc, _spawn = self.start()
+            view = self.wait_state("done")
+        self.assertEqual("done", view["state"], view)
+        self.assertEqual("", view["code"], view)
+        self.assertTrue(record.called, "Der Audit-Aufruf wurde nicht einmal versucht")
+
+    def test_unwritable_audit_file_does_not_stop_the_job(self):
+        blocked = self.runtime / AUDIT_FILE
+        blocked.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(
+            self.audit, "record", wraps=self.audit.record
+        ) as record:
+            job, _proc, _spawn = self.start()
+            view = self.wait_state("done")
+        self.assertEqual("done", view["state"], view)
+        self.assertEqual("", view["code"], view)
+        self.assertTrue(record.called, "Der Audit-Aufruf wurde nicht einmal versucht")
+        self.assertTrue(blocked.is_dir())
+
+    def test_cli_audit_json_reports_job_id_state_code_and_duration_for_failed_run(self):
+        self.cli = self.load_cli()
+        job, _proc, _spawn = self.start(code=3)
+        view = self.wait_state("error")
+        self.assertEqual("job.exit", view["code"], view)
+        entries = self.wait_audit(
+            lambda items: any(item.get("event") == "job_end" for item in items)
+        )
+        self.assert_single_job_end(entries, job["id"])
+
+        code, out, err = self.run_cli("assistant", "audit", "--json")
+        self.assertEqual(0, code, out + err)
+        printed = json.loads(out)
+        self.assertIsInstance(printed, list, out)
+        matches = [
+            item
+            for item in printed
+            if item.get("event") == "job_end"
+            and isinstance(item.get("args"), dict)
+            and item["args"].get("job_id") == job["id"]
+        ]
+        self.assertEqual(1, len(matches), out)
+        entry = matches[0]
+        self.assertEqual("chat", entry.get("tool"), entry)
+        self.assertEqual("error", entry["args"].get("state"), entry)
+        self.assertEqual("job.exit", entry["args"].get("code"), entry)
+        self.assertEqual(self.sid, entry["args"].get("chat_session"), entry)
+        duration = entry["args"].get("duration_s")
+        self.assertIsInstance(duration, (int, float), entry)
+        self.assertNotIsInstance(duration, bool, entry)
+        self.assertGreaterEqual(duration, 0, entry)
+        self.assert_reason_present(entry)
+        self.assertIn(job["id"], out)
 
 
 def vibe_agents_module():

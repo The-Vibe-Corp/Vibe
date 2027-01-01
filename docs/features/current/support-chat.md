@@ -388,11 +388,32 @@ conversation, size and scroll position when the user switches views.
   model provider through the host proxy. Provider credentials, the opencode
   password and other host secrets remain excluded, and proxy credentials are
   redacted from the audit log.
-- Every tool event and error of the job is recorded in
-  `<runtime>/assistant-audit.jsonl` with the session ID, redacted arguments and
-  result size; a failing audit write never stops the job. Tool events also
-  update the public job progress with only the normalized tool name and
-  timestamp, never the arguments or result.
+- Every tool event, error and job lifecycle transition of the job is recorded
+  in `<runtime>/assistant-audit.jsonl` (`GH-476`); a failing audit write or
+  import never stops or changes the job. Tool events carry the session ID,
+  redacted arguments and result size and also update the public job progress
+  with only the normalized tool name and timestamp, never the arguments or
+  result. Error events from the agent stream carry `args.job_id` and
+  `args.chat_session` in addition to their redacted short reason.
+- Chat jobs use the audit tool `chat` for lifecycle entries:
+  `job_start` is written after the job ID and start parameters exist and
+  records `args.job_id`, `args.chat_session`, `args.timeout` and
+  `args.timeout_source`; prompts, complete argv and secrets are never
+  recorded. `sandbox` records `decision="allow"` with `args.job_id` and
+  `args.chat_session` only when the assistant sandbox actually wraps the
+  opencode call; an explicitly enabled sandbox that cannot be built fails
+  closed and records `decision="deny"` with a short reason, while `off` and
+  `auto` without `bwrap` record no `allow`. Exactly one terminal `job_end` is
+  written per transition to `done`, `error` or `cancelled` with
+  `args.job_id`, `args.chat_session`, `args.state`, `args.code`, a
+  non-negative numeric `args.duration_s` and a short `reason` (never empty for
+  error, timeout or cancel). This covers normal completion, non-zero exit
+  (`job.exit`), stream, spawn and sandbox failures (`job.failed`), timeout
+  (`job.timeout`) and cancellation (`job.cancelled`). Audit arguments and
+  reasons pass through `vibe_audit.redact`, so secret-looking fields, URL
+  credentials and overly long text stay redacted. A failed chat run is
+  therefore traceable through `vibe assistant audit` by job ID, end state,
+  code and duration without logging prompts or credentials.
 
 ## Questions and answers
 
@@ -528,3 +549,10 @@ conversation, size and scroll position when the user switches views.
   localized background status, immediate refresh on window focus and visible
   `visibilitychange`, and automatic rendering of late persisted replies with a
   clickable localized refresh hint while preserving the timeout/error status.
+- `GH-476` records the chat job lifecycle in the assistant audit log:
+  `job_start` with timeout and source, sandbox `allow`/`deny` when the
+  assistant sandbox is applied or fails closed, and exactly one terminal
+  `job_end` with state, code, non-negative duration and short reason for done,
+  exit, stream/spawn/sandbox failure, timeout and cancel; stream error entries
+  carry job ID and chat session, and prompts, argv and credentials stay out of
+  the log.
