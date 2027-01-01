@@ -125,6 +125,11 @@ conversation, size and scroll position when the user switches views.
 
 ## Agent jobs
 
+The binding state model, operating decisions (single dashboard per runtime,
+total timeout without reattach, optional best-effort sandbox) and the
+versioned job-file schema are documented in the ADR
+[Chat job lifecycle](../../adr/chat-job-lifecycle.md) (`GH-568`).
+
 - Sending a message stores the user message in the session immediately before
   the job starts, so it is visible during the run and survives a reload; the
   assistant reply is appended to the same session when the job completes
@@ -596,3 +601,11 @@ conversation, size and scroll position when the user switches views.
   cancel, and the dashboard process exit still ends it. An `os.register_at_fork`
   child callback resets the spawn queue, worker and lock, so a forked child
   neither inherits a held lock nor executes requests queued before the fork.
+- `GH-568` records the binding architecture decisions and the chat job state
+  model in the ADR
+  [Chat job lifecycle](../../adr/chat-job-lifecycle.md): timeout ends the job
+  without reattach and is a total limit from start, one dashboard per runtime
+  with ownership used for crash recovery only, optional best-effort sandbox,
+  the six logical states and allowed transitions (`running`, `stopping`,
+  `done`, `error`, `cancelled`, `stop_failed`) and schema version 1 of
+  `chat/jobs/<sid>.json`. No code changed in this package.

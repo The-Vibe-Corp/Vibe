@@ -304,6 +304,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-541.md](GH-541.md) — assistant launcher no longer covers the ticket detail delete button
 - [GH-547.md](GH-547.md) — Home view renders project content without waiting for setup probes; guide card and fresh-install redirect follow asynchronously
 - [GH-566.md](GH-566.md) — chat jobs no longer die with exit `-9` when the starting HTTP request thread ends
+- [GH-568.md](GH-568.md) — ADR for the chat job lifecycle: state machine, transitions, job-file schema and operating assumptions
 
 ### Cross-cutting and internal work
 
