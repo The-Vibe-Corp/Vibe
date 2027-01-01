@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-568",
+   "dateien": [
+    "docs/adr/chat-job-lifecycle.md",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-568.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-568-review-1.md",
+    "docs/reviews/GH-568-review-2.md"
+   ],
+   "datum": "2027-01-02",
+   "grund": "GH-568 (R-0 Architekturentscheidung, keine Code- oder Testaenderung): Neues ADR docs/adr/chat-job-lifecycle.md mit vier expliziten Entscheidungen (D1 Timeout beendet den Job ohne Reattach; D2 genau ein Dashboard pro Runtime mit Lock, Ownership nur fuer Crash-Recovery; D3 Sandbox optional mit Best-Effort-Semantik; D4 Timeout ist Gesamtlimit ab Start, kein Idle-Timeout), dem Zustandsautomaten mit sechs logischen Zustaenden (running, stopping, done, error, cancelled, stop_failed), 15 erlaubten Uebergaengen T1-T15 als Tabelle und Mermaid-Diagramm samt Zuordnung jeder Zustandsmutation in src/vibe/vibe_chat.py (start_job, _finish, _reconcile_orphan, _acquire_stop/_run_owned_stop/_mark_stop_failed), den Persistenz-Invarianten (Stop-/Start-Persistenzfehler, Best-Effort-Terminalpersistenz, Orphan-Reconciliation-Fallback) und dem versionierten Schema (Version 1, implizit ohne schema_version) der Jobdatei chat/jobs/<sid>.json inklusive Pflichtfeldern, Altdatei-Defaults (auch progress), Bedeutung des agent_tree-Schluessels und nicht persistierter Laufzeitfelder. Maintainer-Bestaetigung der vier Entscheidungen liegt in der Rueckfrage q20ea203950ea vor. support-chat.md verlinkt das ADR und dokumentiert die Entscheidung in History; Delivery-Record GH-568.md und README-Eintrag ergaenzt. Unabhaengiges Review Runde 1: CHANGES REQUIRED (Orphan-Reconciliation-Fallback); Korrekturen im ADR und Tester-Gegenpruefung; Review Runde 2: PASS. Kein Programmfile geaendert, daher keine Groessen-/SHA-256-Aenderung in den Manifest-Dateien."
+  },
+  {
    "arbeitspaket": "GH-566",
    "dateien": [
     "src/vibe/vibe_chat.py",
