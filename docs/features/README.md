@@ -292,6 +292,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-462.md](GH-462.md) — finish missing-step separator, distinct save label for the test-suite editor, and chat reload recovery during a running answer
 - [GH-472.md](GH-472.md) — persisted chat job state and localized terminal status survive reload and dashboard restart
 - [GH-473.md](GH-473.md) — configurable chat timeout, localized job progress with live elapsed time, and explicit UI cancel button
+- [GH-474.md](GH-474.md) — reliable stop of the whole sandbox process tree and protection against old jobs
 - [GH-490.md](GH-490.md) — keyless OpenCode free models as usable provider access, visible free-model choice, and truthful decision aid
 - [GH-492.md](GH-492.md) — OpenCode setup step done only with connected access; Finish lists both missing provider and Vibe agent
 - [GH-496.md](GH-496.md) — serialized save/select and key check, quiet running state without contradictory warnings, clear failure alert, and retry on rejected/check errors

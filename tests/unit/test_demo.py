@@ -599,7 +599,19 @@ class DemoApiFixture(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        # Nachzügler im OpenCode-Cache können nach dem Serverende noch kurz
+        # Dateien anlegen; das temporäre Verzeichnis wird deshalb begrenzt
+        # wiederholt aufgeräumt, statt an einer vorübergehenden ENOTEMPTY-Race
+        # zu scheitern.
+        deadline = time.time() + 3
+        while True:
+            try:
+                cls.tmp.cleanup()
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise
+                time.sleep(0.05)
 
     def request(self, path, payload=None, token=True):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None

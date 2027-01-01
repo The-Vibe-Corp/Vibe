@@ -1135,7 +1135,19 @@ class ApiProjectBlockingTest(unittest.TestCase):
         if cls.proc.stdout:
             cls.proc.stdout.close()
         cls.hanging.close()
-        cls.tmp.cleanup()
+        # Nachzügler im OpenCode-Cache können nach dem Serverende noch kurz
+        # Dateien anlegen; das temporäre Verzeichnis wird deshalb begrenzt
+        # wiederholt aufgeräumt, statt an einer vorübergehenden ENOTEMPTY-Race
+        # zu scheitern.
+        deadline = time.time() + 3
+        while True:
+            try:
+                cls.tmp.cleanup()
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise
+                time.sleep(0.05)
 
     def get(self, path):
         req = urllib.request.Request(
