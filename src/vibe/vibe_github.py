@@ -50,9 +50,10 @@ lesbar; beim Schreiben gewinnen Projekt-Tokens.
 
 Der Token taucht in keinem Log, keiner Konfiguration im Projekt und
 keiner Fehlermeldung auf. Gespeicherte Zugangsdaten werden ausdrücklich
-nur GitHub-Endpunkten übergeben: der offiziellen REST-API
-(api.github.com) und Git-URLs mit dem Host github.com. Gegenüber
-konfigurierbaren anderen Hosts wird niemals der hinterlegte Token
+nur der Forge-API des konfigurierten Projekts übergeben (offizielle
+GitHub-API oder abgeleitete bzw. explizit gesetzte Forgejo-API) sowie
+Git-URLs dieses Hosts (github.com bei GitHub, sonst der erkannte
+Forge-Host). An andere Hosts wird niemals der hinterlegte Token
 versendet; der Umgebungstoken behält sein bisheriges REST-Verhalten.
 """
 
@@ -111,8 +112,9 @@ def token_from_env():
 
 TOKEN_FILE = "github-token"
 CREDENTIAL_ENV_NAME = "VIBE_GITHUB_CREDENTIAL"
-# URL-gültige Konfiguration: Die Zugangsdaten gelten ausschließlich für
-# https://github.com von Git-Aufrufen, nie für andere Hosts.
+# URL-gültige Konfiguration: Standardbereich https://github.com für
+# GitHub- und unkonfigurierte Projekte; Forgejo-Projekte und ausdrücklich
+# übergebene Clone-Tokens nutzen URL-gescopte Helper-Schlüssel.
 CREDENTIAL_CONFIG_KEY = "credential.https://github.com.helper"
 CREDENTIAL_HELPER_VALUE = (
     "!f() { printf 'username=x-access-token\\n'; "
@@ -537,30 +539,183 @@ def _package_branch_pattern(values):
     return PACKAGE_BRANCH_PATTERN_DEFAULT
 
 
+def _git_config_files(project_path):
+    """Mögliche Git-Konfigurationsdateien eines Projekts (inkl. Worktree)."""
+    project = str(project_path)
+    base = os.path.join(project, ".git")
+    candidates = []
+    if os.path.isdir(base):
+        candidates.append(os.path.join(base, "config"))
+    elif os.path.isfile(base):
+        try:
+            with open(base, encoding="utf-8") as handle:
+                first = handle.readline().strip()
+        except OSError:
+            first = ""
+        if first.lower().startswith("gitdir:"):
+            gitdir = first.split(":", 1)[1].strip()
+            if not os.path.isabs(gitdir):
+                gitdir = os.path.join(project, gitdir)
+            candidates.append(os.path.join(gitdir, "config"))
+            common = ""
+            try:
+                with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as handle:
+                    common = handle.read().strip()
+            except OSError:
+                common = ""
+            if common:
+                if not os.path.isabs(common):
+                    common = os.path.join(gitdir, common)
+                candidates.append(os.path.join(common, "config"))
+    return [path for path in candidates if os.path.isfile(path)]
+
+
+def _origin_url_from_config(text):
+    """Liest ``remote.origin.url`` aus einer Git-Konfigurationsdatei."""
+    in_origin = False
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("["):
+            in_origin = bool(re.match(r'^\[\s*remote\s+"origin"\s*\]$', line, re.I))
+            continue
+        if not in_origin:
+            continue
+        match = re.match(r"^url\s*=\s*(.*)$", line, re.I)
+        if match:
+            value = match.group(1).strip()
+            if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                value = value[1:-1]
+            return value
+    return ""
+
+
+def _origin_url(project_path):
+    """Konfigurierte origin-Adresse ohne ``insteadOf``-Umschreibung."""
+    for path in _git_config_files(project_path):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                url = _origin_url_from_config(handle.read())
+        except OSError:
+            continue
+        if url:
+            return url
+    return ""
+
+
+def _platform_from_origin(origin):
+    """Leitet ``(forge, host, scheme, api)`` aus einer origin-Adresse ab."""
+    default = ("github", "github.com", "https", OFFICIAL_API)
+    raw = str(origin or "").strip()
+    if not raw:
+        return default
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme == "file":
+        return default
+    if parsed.scheme in ("http", "https", "ssh") and parsed.netloc:
+        host = parsed.netloc.rsplit("@", 1)[-1].strip().lower()
+        if not host:
+            return default
+        scheme = "http" if parsed.scheme == "http" else "https"
+    else:
+        scp = re.match(r"^(?:[^@/\s]+@)?([^/:@\s]+):(.+)$", raw)
+        if not scp:
+            return default
+        host = scp.group(1).strip().lower()
+        scheme = "https"
+    if host == "github.com":
+        return ("github", host, scheme, OFFICIAL_API)
+    api = scheme + "://" + host + "/api/v1"
+    return ("forgejo", host, scheme, api)
+
+
+def _resolve_platform(values, origin):
+    """Plattformfelder aus Projektwerten und origin; ``GITHUB_API`` gewinnt."""
+    forge, host, scheme, derived_api = _platform_from_origin(origin)
+    explicit = str(values.get("GITHUB_API", "")).strip()
+    return {
+        "forge": forge,
+        "host": host,
+        "scheme": scheme,
+        "derived_api": derived_api,
+        "api": explicit or derived_api,
+    }
+
+
+def _project_platform(project_path):
+    """Leichtgewichtige Plattformbestimmung eines Projekts (ohne Git-Aufruf)."""
+    project = str(project_path)
+    values = vibe_storage.read_env_file(os.path.join(project, ".vibe", "project.env"))
+    return _resolve_platform(values, _origin_url(project))
+
+
+def _config_forge(config):
+    """``forgejo`` oder ``github`` aus einer Projektkonfiguration."""
+    return (
+        "forgejo"
+        if str((config or {}).get("forge") or "").strip().lower() == "forgejo"
+        else "github"
+    )
+
+
+def _forge_web_url(config, repo, number, kind="pulls"):
+    """Web-Adresse eines Merge-Requests/Issues aus der Forge-Konfiguration."""
+    scheme = str((config or {}).get("scheme") or "https").strip() or "https"
+    host = str((config or {}).get("host") or "github.com").strip() or "github.com"
+    return scheme + "://" + host + "/" + str(repo) + "/" + kind + "/" + str(number)
+
+
+def _allowed_rest_apis(project_path):
+    """API-Basen, an die ein gespeicherter Token gehen darf."""
+    if project_path is None:
+        return {OFFICIAL_API}
+    project = str(project_path)
+    values = vibe_storage.read_env_file(os.path.join(project, ".vibe", "project.env"))
+    platform = _resolve_platform(values, _origin_url(project))
+    enabled = str(values.get("GITHUB_ENABLED", "")).strip().lower() in TRUE_VALUES
+    repo = str(values.get("GITHUB_REPO", "")).strip()
+    if enabled and repo and platform["forge"] == "forgejo":
+        allowed = {platform["derived_api"].rstrip("/")}
+        allowed.add(platform["api"].rstrip("/"))
+        return allowed
+    return {OFFICIAL_API}
+
+
 def token_for_rest(api=None, project_path=None):
     """Token für die REST-Ebene: Umgebung gewinnt; hinterlegte Token gehen
-    ausdrücklich nur an die offizielle GitHub-API (github.com). Der
+    nur an die API des konfigurierten Projekts (GitHub oder Forgejo). Der
     Projekt-Token wird vor dem legacy globalen Token bevorzugt."""
     token = token_from_env()
     if token:
         return token
     api_value = str(api or "").strip().rstrip("/")
-    if not api_value or api_value == OFFICIAL_API:
-        if project_path is not None:
-            token = read_project_token(project_path)
-            if token:
-                return token
-        return read_stored_token()
-    return ""
+    if not api_value:
+        api_value = OFFICIAL_API
+    if api_value.rstrip("/") not in {
+        value.rstrip("/") for value in _allowed_rest_apis(project_path)
+    }:
+        return ""
+    if project_path is not None:
+        token = read_project_token(project_path)
+        if token:
+            return token
+    return read_stored_token()
 
 
 def read_config(env_path):
-    """GitHub-Konfiguration des Projekts; ohne Einträge bleibt GitHub aus."""
+    """GitHub-Konfiguration des Projekts; ohne Einträge bleibt GitHub aus.
+
+    Plattform, Host, Schema und Standard-API werden aus der origin-Adresse
+    abgeleitet (github.com oder ein beliebiger Forgejo-Host); ein explizites
+    ``GITHUB_API`` gewinnt für die API-Basis.
+    """
     values = vibe_storage.read_env_file(env_path)
     project = os.path.dirname(os.path.dirname(str(env_path)))
+    platform = _resolve_platform(values, _origin_url(project))
     enabled = str(values.get("GITHUB_ENABLED", "")).strip().lower() in TRUE_VALUES
     label = str(values.get("GITHUB_LABEL", "")).strip() or DEFAULT_LABEL
-    api = str(values.get("GITHUB_API", "")).strip() or OFFICIAL_API
+    api = platform["api"]
     # AP4: Binärer Schalter — nur exakt "1" aktiviert den Auto-Merge; alles
     # andere (leer, "true", "on", …) bleibt aus (PR-only ist der Standard).
     auto_merge = str(values.get("GITHUB_AUTO_MERGE", "")).strip() == "1"
@@ -581,6 +736,9 @@ def read_config(env_path):
         "repo": repo,
         "label": label,
         "api": api,
+        "forge": platform["forge"],
+        "host": platform["host"],
+        "scheme": platform["scheme"],
         # AP9: Basis-Branch für Merge-Requests (Leerwert = Standard der origin).
         "base": str(values.get("GITHUB_BASE", "")).strip(),
         "auto_merge": auto_merge,
@@ -610,11 +768,12 @@ def _repo_slug(parts):
 
 
 def parse_remote_url(url):
-    """Prüft eine Git-Remote-Adresse; liefert owner/name für GitHub-Hosts.
+    """Prüft eine Git-Remote-Adresse; liefert owner/name für unterstützte Hosts.
 
-    github.com-Adressen müssen ein erkennbares owner/name tragen; Datei-,
-    SSH- und andere Host-Adressen sind als Git-Remote zulässig (Repository
-    bleibt dort unbekannt, GitHub-Funktionen brauchen owner/name).
+    github.com-Adressen müssen ein erkennbares owner/name tragen. Andere
+    http(s)-, ssh- und scp-Hosts (Codeberg, selbst gehostete Forges) liefern
+    ein ``owner/name`` best effort, solange kein ``./..``-Segment vorkommt;
+    ``file://``- und nicht einordenbare Adressen liefern ``None``.
     """
     raw = str(url or "").strip()
     if not raw:
@@ -636,13 +795,13 @@ def parse_remote_url(url):
             raise ValueError("Remote-Adresse ohne Host")
         if host == "github.com":
             return _require_github_slug(parts)
-        return None
+        return _repo_slug(list(parts))
     if scp:
         host = scp.group("host").strip().lower()
         parts = [p for p in scp.group("path").split("/") if p]
         if host == "github.com":
             return _require_github_slug(parts)
-        return None
+        return _repo_slug(list(parts))
     raise ValueError(
         "Remote-Adresse erwartet: https://github.com/owner/name.git, "
         "git@github.com:owner/name.git oder file:///pfad"
@@ -656,7 +815,33 @@ def _require_github_slug(parts):
     return slug
 
 
-def git(project_path, *args, timeout=TIMEOUT_GIT, token=None):
+def _credential_scope_key(project_path):
+    """URL-gescopte Credential-Konfiguration für das Projekt.
+
+    Ein eingerichtetes Forgejo-Projekt erhält ausschließlich den Schlüssel
+    seines eigenen Hosts; GitHub, unkonfigurierte Projekte und Datei-Remotes
+    behalten den bisherigen github.com-Schlüssel."""
+    project = str(project_path)
+    values = vibe_storage.read_env_file(os.path.join(project, ".vibe", "project.env"))
+    enabled = str(values.get("GITHUB_ENABLED", "")).strip().lower() in TRUE_VALUES
+    repo = str(values.get("GITHUB_REPO", "")).strip()
+    if not (enabled and repo):
+        return CREDENTIAL_CONFIG_KEY
+    forge, host, scheme, _ = _platform_from_origin(_origin_url(project))
+    if forge == "forgejo" and host:
+        return "credential." + scheme + "://" + host + ".helper"
+    return CREDENTIAL_CONFIG_KEY
+
+
+def _url_credential_key(url):
+    """Credential-Schlüssel für eine einzelne Clone-Adresse."""
+    forge, host, scheme, _ = _platform_from_origin(url)
+    if forge == "forgejo" and host:
+        return "credential." + scheme + "://" + host + ".helper"
+    return CREDENTIAL_CONFIG_KEY
+
+
+def git(project_path, *args, timeout=TIMEOUT_GIT, token=None, credential_key=None):
     """Führt Git mit Argumentlisten aus (ohne Shell, mit Zeitlimit).
 
     Ohne Terminal-Prompt: Eine nicht erreichbare oder nach Zugangsdaten
@@ -667,8 +852,10 @@ def git(project_path, *args, timeout=TIMEOUT_GIT, token=None):
     wird ohne Übersteuerung stets die promptfreie Voreinstellung.
 
     Mit verfügbarem GitHub-Token (B7, Umgebung oder je Projekt hinterlegt)
-    erhält der Lauf eine URL-gültige Credential-Konfiguration für
-    https://github.com. Die Konfiguration (ohne Geheimnis, nur ein
+    erhält der Lauf eine URL-gültige Credential-Konfiguration; sie gilt
+    standardmäßig für https://github.com, bei konfigurierten Forgejo-Projekten
+    sowie ausdrücklich übergebenen Clone-Tokens für den jeweiligen URL-Host.
+    Die Konfiguration (ohne Geheimnis, nur ein
     Verweis auf die Umgebungsvariable) liegt als ``-c``-Argument in argv —
     vor dem festen ``core.fsmonitor=false``, damit fachliche Auswertungen
     den Unterbefehl hinter dem festen Präfix lesen können; der Tokeninhalt
@@ -682,10 +869,12 @@ def git(project_path, *args, timeout=TIMEOUT_GIT, token=None):
         token = getattr(_CREDENTIAL_PASSDOWN, "credential", None)
     if token is None:
         token = credential_for_git(project_path)
+    if credential_key is None:
+        credential_key = _credential_scope_key(project_path) if token else CREDENTIAL_CONFIG_KEY
     argv = [
         "git",
         "--no-pager",
-        *_credential_args(token),
+        *_credential_args(token, credential_key),
         "-c",
         "core.fsmonitor=false",
         *[str(a) for a in args],
@@ -716,15 +905,18 @@ def git(project_path, *args, timeout=TIMEOUT_GIT, token=None):
         return 126, f"Programm nicht ausführbar: git: {error}"
 
 
-def _credential_args(token):
+def _credential_args(token, credential_key=None):
     """URL-gültige Credential-Konfiguration als -c-Argumente (ohne Geheimnis).
 
     Der Helper selbst enthält nur einen Verweis auf die Umgebungsvariable;
     der Tokeninhalt kommt über ``_apply_credential_env`` in die
-    Prozessumgebung und damit nie in argv."""
+    Prozessumgebung und damit nie in argv. Mit ``credential_key`` wird die
+    Konfiguration auf genau den Host des Projekts bzw. der Clone-Adresse
+    begrenzt (Standard bleibt github.com)."""
     if not token:
         return []
-    return ["-c", CREDENTIAL_CONFIG_KEY + "=" + CREDENTIAL_HELPER_VALUE]
+    key = credential_key or CREDENTIAL_CONFIG_KEY
+    return ["-c", key + "=" + CREDENTIAL_HELPER_VALUE]
 
 
 def _apply_credential_env(env, token):
@@ -933,6 +1125,9 @@ def status(project_path, *, remote=True, token=None):
         "repo": config["repo"],
         "label": config["label"],
         "api": config["api"],
+        "forge": config["forge"],
+        "host": config["host"],
+        "scheme": config["scheme"],
         "base": config["base"],
         "auto_merge": config["auto_merge"],
         "issues_enabled": config["issues_enabled"],
@@ -1146,10 +1341,11 @@ def connection(project_path):
     """Verbindungsprüfung für die Oberfläche (AP9): Fern- und REST-Zustand.
 
     Die Fernseite wird mit ls-remote gelesen (kein Merge, kurzes Zeitlimit).
-    Die REST-Prüfung läuft nur, wenn irgendein Token verfügbar ist; der
-    gespeicherte Token geht dabei nur an die offizielle API, gegenüber
-    anderen API-Basen wird ohne Anmeldung geprüft und das ehrlich gemeldet.
-    Diese Funktion wirft niemals; alle Befunde stehen im Ergebnis."""
+    Die REST-Prüfung läuft nur, wenn irgendein Token verfügbar ist; ein
+    gespeicherter Token geht nur an die für das Projekt zulässige API
+    (offizielle GitHub-API oder die abgeleitete/konfigurierte Forgejo-API),
+    gegenüber anderen API-Basen wird ohne Anmeldung geprüft und das ehrlich
+    gemeldet. Diese Funktion wirft niemals; alle Befunde stehen im Ergebnis."""
     project = str(project_path)
     config = read_config(os.path.join(project, ".vibe", "project.env"))
     view = {"remote": None, "api": None, "ok": False, "message": ""}
@@ -1171,9 +1367,8 @@ def connection(project_path):
             )
         )
     if config["enabled"] and config["repo"]:
-        env_token = token_from_env()
         stored = read_project_token(project) or read_stored_token()
-        if not (env_token or stored):
+        if not (token_from_env() or stored):
             view["api"] = None
             parts.append(
                 "GitHub-REST: nicht geprüft (kein Token hinterlegt — "
@@ -1181,17 +1376,22 @@ def connection(project_path):
             )
         else:
             api_value = (config["api"] or OFFICIAL_API).rstrip("/")
-            official = not str(config["api"] or "").strip() or api_value == OFFICIAL_API.rstrip("/")
-            # Gespeicherte Token gehören nur zur offiziellen API; der
-            # Umgebungstoken behält sein bisheriges REST-Verhalten.
-            token = env_token or (stored if official else "")
+            # Gespeicherte Token gehen nur an die für dieses Projekt
+            # zulässige API (GitHub oder konfigurierter Forgejo-Host);
+            # der Umgebungstoken behält sein bisheriges REST-Verhalten.
+            token = token_for_rest(api_value, project)
             note = (
                 ""
                 if (token or not stored)
-                else " (ohne Anmeldung: der gespeicherte Token gilt nur für api.github.com)"
+                else " (ohne Anmeldung: der gespeicherte Token gilt nur für die konfigurierte API)"
             )
             try:
-                _http_json("GET", api_value + "/repos/" + quote(config["repo"]), token=token)
+                _http_for(
+                    config.get("forge"),
+                    "GET",
+                    api_value + "/repos/" + quote(config["repo"]),
+                    token=token,
+                )
                 view["api"] = True
                 parts.append("GitHub-REST: OK" + note)
             except GitHubError as error:
@@ -1493,6 +1693,8 @@ def complete_package(project_path, branch, package_id=None, title=None):
                 branch,
                 config["api"] or None,
                 token_for_rest(config["api"], project),
+                forge=config.get("forge"),
+                platform=config,
             )
             if existing:
                 result["pr_url"] = existing.get("url") or ""
@@ -1552,10 +1754,22 @@ def _first_pr(payload):
     return None
 
 
-def _find_open_pull_request(repo, branch, api, token):
+def _find_open_pull_request(repo, branch, api, token, forge="github", platform=None):
     """Offener Merge-Request zum Branch; ``None`` ohne Treffer oder Fehler."""
     owner = str(repo or "").split("/", 1)[0]
     url = (api or OFFICIAL_API).rstrip("/") + "/repos/" + quote(repo) + "/pulls"
+    if str(forge or "").lower() == "forgejo":
+        try:
+            for pr in _forge_pages(url, token, state="open"):
+                if _pr_head_matches(pr, branch):
+                    number = pr.get("number")
+                    return {
+                        "number": number,
+                        "url": _forge_web_url(platform or {}, repo, number, "pulls"),
+                    }
+        except GitHubError:
+            return None
+        return None
     query = urllib.parse.urlencode({"head": owner + ":" + branch, "state": "open"})
     try:
         payload = _http_json("GET", url + "?" + query, token=token)
@@ -1589,6 +1803,37 @@ def merged_pull_request(project_path, branch):
         owner = config["repo"].split("/", 1)[0]
         token = token_for_rest(api, project)
         base_url = api + "/repos/" + quote(config["repo"]) + "/pulls"
+        if _config_forge(config) == "forgejo":
+            pr = None
+            for item in _forge_pages(base_url, token, state="all"):
+                if _pr_head_matches(item, branch):
+                    pr = item
+                    break
+            if not pr:
+                return result
+            number = pr.get("number")
+            result.update(
+                {
+                    "found": True,
+                    "number": number,
+                    "url": _forge_web_url(config, config["repo"], number, "pulls"),
+                    "state": str(pr.get("state") or ""),
+                    "merged": bool(pr.get("merged") or pr.get("merged_at")),
+                }
+            )
+            try:
+                detail = _http_for("forgejo", "GET", base_url + "/" + str(number), token=token)
+            except GitHubError:
+                detail = None
+            if isinstance(detail, dict):
+                result["state"] = str(detail.get("state") or result["state"])
+                result["merged"] = bool(
+                    detail.get("merged") or detail.get("merged_at") or result["merged"]
+                )
+                result["url"] = _forge_web_url(
+                    config, config["repo"], detail.get("number") or number, "pulls"
+                )
+            return result
         query = urllib.parse.urlencode({"head": owner + ":" + branch, "state": "all"})
         listing = _http_json("GET", base_url + "?" + query, token=token)
         pr = _first_pr(listing)
@@ -1653,6 +1898,53 @@ def merge_pull_request(project_path, branch, package_id=None):  # pylint: disabl
         owner = config["repo"].split("/", 1)[0]
         token = token_for_rest(api, project)
         base_url = api + "/repos/" + quote(config["repo"]) + "/pulls"
+        if _config_forge(config) == "forgejo":
+            pr = None
+            for item in _forge_pages(base_url, token, state="open"):
+                if _pr_head_matches(item, branch):
+                    pr = item
+                    break
+            if not pr or not pr.get("number"):
+                return False, ("Kein offener Merge-Request für " + branch + " gefunden."), result
+            number = pr.get("number")
+            result["number"] = number
+            result["pr_url"] = _forge_web_url(config, config["repo"], number, "pulls")
+            try:
+                merged = _http_for(
+                    "forgejo",
+                    "POST",
+                    base_url + "/" + str(number) + "/merge",
+                    token=token,
+                    payload={"Do": "squash"},
+                )
+            except GitHubError as error:
+                message = str(error)
+                if "GitHub-Fehler 405" in message or "GitHub-Fehler 409" in message:
+                    result["conflict"] = True
+                    return (
+                        False,
+                        ("Konflikt beim automatischen Merge von " + branch + ": " + message),
+                        result,
+                    )
+                raise
+            if not isinstance(merged, dict):
+                return False, "GitHub-Antwort auf den Merge ist ungewöhnlich.", result
+            if merged.get("merged") is False:
+                result["conflict"] = True
+                return (
+                    False,
+                    (
+                        "Merge-Request #" + str(number) + " konnte nicht "
+                        "gemergt werden: " + str(merged.get("message") or "")
+                    ),
+                    result,
+                )
+            result["sha"] = str(merged.get("sha") or "")
+            return (
+                True,
+                ("Merge-Request #" + str(number) + " automatisch gemergt (squash)."),
+                result,
+            )
         query = urllib.parse.urlencode({"head": owner + ":" + branch, "state": "open"})
         listing = _http_json("GET", base_url + "?" + query, token=token)
         pr = _first_pr(listing)
@@ -1836,27 +2128,20 @@ def clone(url, target_dir, timeout=TIMEOUT_GIT, branch=None, token=None):
         raise ValueError("Zielordner fehlt")
     existed = os.path.lexists(target)
     extra = ["--branch", branch_name(branch)] if branch else []
-    if supplied:
-        rc, out = git(
-            os.path.dirname(target) or ".",
-            "clone",
-            "--quiet",
-            *extra,
-            str(url),
-            target,
-            timeout=timeout,
-            token=supplied,
-        )
-    else:
-        rc, out = git(
-            os.path.dirname(target) or ".",
-            "clone",
-            "--quiet",
-            *extra,
-            str(url),
-            target,
-            timeout=timeout,
-        )
+    # Nur ein ausdrücklich übergebener Token darf die Credential-Konfiguration
+    # auf den Clone-Host verengen; der allgemeine Fallback aus
+    # credential_for_git() bleibt beim bisherigen github.com-Schlüssel.
+    rc, out = git(
+        os.path.dirname(target) or ".",
+        "clone",
+        "--quiet",
+        *extra,
+        str(url),
+        target,
+        timeout=timeout,
+        token=supplied or None,
+        credential_key=_url_credential_key(str(url)) if supplied else None,
+    )
     if rc != 0 and not existed:
         shutil.rmtree(target, ignore_errors=True)
     # Fehlermeldungen von git können die Remote-Adresse samt eingebetteter
@@ -1883,16 +2168,18 @@ def check_api(url):
     return raw
 
 
-def _http_json(method, url, *, token="", payload=None, timeout=TIMEOUT_HTTP):
-    """Ein GitHub-REST-Aufruf; Fehler werden ohne Token verständlich gemeldet."""
+def _http_json(method, url, *, token="", payload=None, timeout=TIMEOUT_HTTP, forge="github"):
+    """Ein GitHub-/Forgejo-REST-Aufruf; Fehler ohne Token verständlich gemeldet."""
     check_api(url)
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "vibe"}
+    is_forge = str(forge or "").lower() == "forgejo"
+    accept = "application/json" if is_forge else "application/vnd.github+json"
+    headers = {"Accept": accept, "User-Agent": "vibe"}
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
     if token:
-        headers["Authorization"] = "Bearer " + token
+        headers["Authorization"] = ("token " if is_forge else "Bearer ") + token
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -1920,18 +2207,125 @@ def _http_json(method, url, *, token="", payload=None, timeout=TIMEOUT_HTTP):
         raise GitHubError("GitHub-Antwort ist kein JSON.") from None
 
 
+def _http_for(forge, method, url, *, token="", payload=None):
+    """REST-Aufruf mit plattformgerechten Headern/Auth.
+
+    Für die bisherige GitHub-Route bleibt der Aufruf ohne neues Keyword,
+    damit bestehende Test-Stubs mit enger Signatur unverändert greifen."""
+    if str(forge or "").lower() == "forgejo":
+        return _http_json(method, url, token=token, payload=payload, forge="forgejo")
+    if payload is None:
+        return _http_json(method, url, token=token)
+    return _http_json(method, url, token=token, payload=payload)
+
+
+def _forge_pages(url, token, state=None, limit=50):
+    """Iteriert Forgejo-Listenseiten (``limit``/``page``) bis zur Erschöpfung.
+
+    Maßgeblich ist die tatsächlich beobachtete Seitengröße: Server dürfen
+    kleinere Seiten als ``limit`` liefern (Cap) und trotzdem weitere Seiten
+    führen; erst eine kürzere/leere Seite beendet die Folge. Eine volle Seite
+    ohne neue ``number``/``id``-Schlüssel beendet die Folge ebenfalls, damit
+    ein Server, der ``page`` ignoriert, nicht endlos wiederholt wird."""
+    page = 1
+    page_size = None
+    seen = set()
+    while True:
+        params = {"limit": str(limit), "page": str(page)}
+        if state is not None:
+            params = {"state": state, **params}
+        query = urllib.parse.urlencode(params)
+        results = _http_for("forgejo", "GET", url + "?" + query, token=token)
+        if not isinstance(results, list):
+            raise GitHubError("GitHub-Antwort für eine Liste ist ungewöhnlich.")
+        if not results:
+            break
+        if page_size is None:
+            page_size = len(results)
+        fresh = 0
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            key = item.get("number")
+            if key is None:
+                key = item.get("id")
+            if key is not None:
+                marker = str(key)
+                if marker in seen:
+                    continue
+                seen.add(marker)
+            fresh += 1
+            yield item
+        if len(results) < page_size or not fresh:
+            break
+        page += 1
+
+
+def _pr_head_matches(pr, branch):
+    """True, wenn ein Merge-Request zum angegebenen Branch gehört."""
+    if not isinstance(pr, dict):
+        return False
+    head = pr.get("head") or {}
+    ref = str(head.get("ref") or "")
+    label = str(head.get("label") or "")
+    target = str(branch or "")
+    return bool(target) and (ref == target or label == target or label.endswith(":" + target))
+
+
+def _issue_labels_forgejo(repo, api, token, label=None, state="all"):
+    """Forgejo-Issues sammeln; optional Label-Filter lokal.
+
+    Ein Assignee-Filter gehört nicht hierher: Die Funktion übernimmt weder
+    die gewünschte Person noch filtert sie danach."""
+    url = api + "/repos/" + quote(repo) + "/issues"
+    issues = []
+    wanted = str(label or "").strip()
+    for item in _forge_pages(url, token, state=state):
+        if item.get("pull_request"):
+            continue  # Merge-Requests erscheinen auch in der Issue-Liste
+        names = [
+            str(entry.get("name", ""))
+            for entry in item.get("labels", [])
+            if isinstance(entry, dict)
+        ]
+        if wanted and wanted not in names:
+            continue
+        issues.append(item)
+    return issues
+
+
 def list_issues(repo, label=None, api=None, token=None, project=None):
-    """Offene GitHub-Issues; Label-Filter (Leerwert = alle Issues).
+    """Offene GitHub-/Forgejo-Issues; Label-Filter (Leerwert = alle Issues).
 
     Ohne ausdrücklich übergebenen Token: Umgebungs-Token, sonst der
     verschlüsselte Projekt-Token (AP9), sonst der legacy gespeicherte
-    Token (B7) — gespeicherte Token nur für die offizielle API."""
+    Token (B7) — gespeicherte Token nur für die passende API."""
     repo = str(repo or "").strip()
     if not RE_REPO.match(repo):
         raise GitHubError("Repository in owner/name angeben")
-    api_value = api or OFFICIAL_API
+    platform = _project_platform(project) if project is not None else {"forge": "github"}
+    forge = platform.get("forge") or "github"
+    api_value = api or (platform.get("api") if forge == "forgejo" else OFFICIAL_API)
     token = token if token is not None else token_for_rest(api_value, project)
     api = api_value.rstrip("/")
+    if forge == "forgejo":
+        raw_items = _issue_labels_forgejo(repo, api, token, label=label, state="open")
+        issues = []
+        for item in raw_items:
+            names = [
+                str(entry.get("name", ""))
+                for entry in item.get("labels", [])
+                if isinstance(entry, dict)
+            ]
+            issues.append(
+                {
+                    "number": int(item.get("number") or 0),
+                    "title": str(item.get("title") or "").strip(),
+                    "html_url": str(item.get("html_url") or ""),
+                    "labels": names,
+                }
+            )
+        return [issue for issue in issues if issue["number"]]
     query = {"state": "open", "per_page": "100"}
     if label:
         query["labels"] = str(label)
@@ -2003,6 +2397,10 @@ def create_pull_request(
     title = str(title or "").strip()
     if not title:
         raise GitHubError("Titel für den Merge-Request fehlt")
+    platform = _project_platform(project)
+    forge = platform.get("forge") or "github"
+    if not api:
+        api = platform.get("api") if forge == "forgejo" else OFFICIAL_API
     token = token if token is not None else token_for_rest(api or OFFICIAL_API, project)
     if not token and token_required:
         raise GitHubError(
@@ -2020,8 +2418,12 @@ def create_pull_request(
             raise GitHubError("Basis-Branch (base) unbekannt: angeben oder origin/HEAD setzen")
     url = api + "/repos/" + quote(repo) + "/pulls"
     payload = {"title": title, "head": head, "base": base, "body": str(body or "")}
-    result = _http_json("POST", url, token=token, payload=payload)
-    return {"number": result.get("number"), "url": result.get("html_url") or "", "base": base}
+    result = _http_for(forge, "POST", url, token=token, payload=payload)
+    if forge == "forgejo":
+        web_url = _forge_web_url(platform, repo, result.get("number"), "pulls")
+    else:
+        web_url = result.get("html_url") or ""
+    return {"number": result.get("number"), "url": web_url, "base": base}
 
 
 def _remote_branch_exists(project, branch):

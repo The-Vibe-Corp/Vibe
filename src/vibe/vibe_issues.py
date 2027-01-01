@@ -55,9 +55,88 @@ def _api(config):
     return str(config.get("api") or vibe_github.OFFICIAL_API).rstrip("/")
 
 
+def _forge(config):
+    """Plattform der Konfiguration: ``forgejo`` oder ``github``."""
+    return vibe_github._config_forge(config)
+
+
+def _http(config, method, url, *, token, payload=None):
+    """REST-Aufruf der konfigurierten Plattform (GitHub/Forgejo)."""
+    return vibe_github._http_for(_forge(config), method, url, token=token, payload=payload)
+
+
 def _token(config, project_path):
     """Token für die REST-Ebene; nur über die bestehenden Wege."""
     return vibe_github.token_for_rest(_api(config), project_path)
+
+
+def _forge_assignee_matches(item, assignee):
+    """True, wenn das Forgejo-Issue der gewünschten Person zugewiesen ist.
+
+    Der Vergleich ist wie der GitHub-Assignee-Filter case-insensitiv und
+    ignoriert umgebende Leerzeichen."""
+    wanted = str(assignee or "").strip().casefold()
+    if not wanted:
+        return True
+    for entry in item.get("assignees") or []:
+        if not isinstance(entry, dict):
+            continue
+        for key in ("login", "user_name", "username"):
+            if str(entry.get(key) or "").strip().casefold() == wanted:
+                return True
+    return False
+
+
+def _forge_label_ids(config, project_path, names):
+    """Löst Label-Namen in Forgejo-IDs auf; fehlende Labels werden angelegt."""
+    api = _api(config)
+    repo = _repo(config)
+    token = _token(config, project_path)
+    base = api + "/repos/" + vibe_github.quote(repo) + "/labels"
+    existing = {}
+    seen_ids = set()
+    page = 1
+    page_size = None
+    while True:
+        query = urllib.parse.urlencode({"limit": "50", "page": str(page)})
+        results = _http(config, "GET", base + "?" + query, token=token)
+        if not isinstance(results, list):
+            raise vibe_github.GitHubError("GitHub-Antwort für eine Liste ist ungewöhnlich.")
+        if not results:
+            break
+        if page_size is None:
+            page_size = len(results)
+        fresh = 0
+        for entry in results:
+            if isinstance(entry, dict) and entry.get("id") is not None:
+                marker = str(entry.get("id"))
+                if marker in seen_ids:
+                    continue
+                seen_ids.add(marker)
+                fresh += 1
+                existing[str(entry.get("name") or "")] = entry.get("id")
+        if len(results) < page_size or not fresh:
+            break
+        page += 1
+    ids = []
+    for raw_name in names:
+        name = str(raw_name)
+        if name in existing:
+            ids.append(existing[name])
+            continue
+        created = _http(
+            config,
+            "POST",
+            base,
+            token=token,
+            payload={"name": name, "color": "ededed"},
+        )
+        label_id = created.get("id") if isinstance(created, dict) else None
+        if label_id is None:
+            raise vibe_github.GitHubError("Label-Anlage lieferte keine Kennung.")
+        existing[name] = label_id
+        ids.append(label_id)
+    return ids
 
 
 def _repo(config):
@@ -81,17 +160,21 @@ def list_issues(config, project_path=None, state="all"):
     """
     repo = _repo(config)
     api = _api(config)
+    forge = _forge(config)
     assignee = str(config.get("issues_assignee") or "").strip()
     issues = []
     seen = set()
     page = 1
     page_size = None
     while True:
-        query = {"state": state, "per_page": "100", "page": str(page)}
-        if assignee:
-            query["assignee"] = assignee
+        if forge == "forgejo":
+            query = {"state": state, "limit": "50", "page": str(page)}
+        else:
+            query = {"state": state, "per_page": "100", "page": str(page)}
+            if assignee:
+                query["assignee"] = assignee
         url = api + "/repos/" + vibe_github.quote(repo) + "/issues?" + urllib.parse.urlencode(query)
-        results = vibe_github._http_json("GET", url, token=_token(config, project_path))
+        results = _http(config, "GET", url, token=_token(config, project_path))
         if not isinstance(results, list):
             raise vibe_github.GitHubError("GitHub-Antwort für Issues ist ungewöhnlich.")
         if not results:
@@ -110,6 +193,8 @@ def list_issues(config, project_path=None, state="all"):
             fresh += 1
             if item.get("pull_request"):
                 continue  # Pull-Requests erscheinen auch in der Issue-Liste
+            if forge == "forgejo" and assignee and not _forge_assignee_matches(item, assignee):
+                continue  # Forgejo filtert Assignee nicht serverseitig
             issues.append(item)
         if len(results) < page_size or not fresh:
             break
@@ -120,7 +205,7 @@ def list_issues(config, project_path=None, state="all"):
 def get_issue(config, project_path, number):
     """Einzelnes Issue (für den aktuellen Label-Stand vor einem PATCH)."""
     url = _api(config) + "/repos/" + vibe_github.quote(_repo(config)) + "/issues/" + str(number)
-    return vibe_github._http_json("GET", url, token=_token(config, project_path))
+    return _http(config, "GET", url, token=_token(config, project_path))
 
 
 def create_issue(config, project_path, title, body="", labels=(), assignees=()):
@@ -130,16 +215,40 @@ def create_issue(config, project_path, title, body="", labels=(), assignees=()):
     label_list = [str(label) for label in (labels or ()) if str(label)]
     assignee_list = [str(assignee) for assignee in (assignees or ()) if str(assignee)]
     if label_list:
-        payload["labels"] = label_list
+        if _forge(config) == "forgejo":
+            payload["labels"] = _forge_label_ids(config, project_path, label_list)
+        else:
+            payload["labels"] = label_list
     if assignee_list:
         payload["assignees"] = assignee_list
-    return vibe_github._http_json("POST", url, token=_token(config, project_path), payload=payload)
+    return _http(
+        config,
+        "POST",
+        url,
+        token=_token(config, project_path),
+        payload=payload,
+    )
 
 
 def update_issue(config, project_path, number, payload):
     """PATCH auf ein Issue (z. B. Labels ändern)."""
     url = _api(config) + "/repos/" + vibe_github.quote(_repo(config)) + "/issues/" + str(number)
-    return vibe_github._http_json("PATCH", url, token=_token(config, project_path), payload=payload)
+    request_payload = payload
+    if _forge(config) == "forgejo" and isinstance(payload, dict) and "labels" in payload:
+        labels = payload.get("labels") or []
+        if all(isinstance(entry, int) and not isinstance(entry, bool) for entry in labels):
+            mapped = list(labels)
+        else:
+            mapped = _forge_label_ids(config, project_path, [str(entry) for entry in labels])
+        request_payload = dict(payload)
+        request_payload["labels"] = mapped
+    return _http(
+        config,
+        "PATCH",
+        url,
+        token=_token(config, project_path),
+        payload=request_payload,
+    )
 
 
 def close_issue(config, project_path, number):
