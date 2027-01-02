@@ -21,6 +21,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.unit.fixture_support import cleanup_temporary
+
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
 PKG = SRC / "vibe"
@@ -183,17 +185,9 @@ class Ap19SessionsApiFixture(unittest.TestCase):
                 cls.proc.wait()
         cls.server_log.close()
         # Der Web-Server kann nach dem Warten noch kurz in HOME schreiben
-        # (asynchroner Shutdown). Ein einzelnes cleanup() scheitert dann mit
-        # "Directory not empty"; deshalb kurz wiederholen, bevor aufgegeben wird.
-        deadline = time.time() + 5
-        while True:
-            try:
-                cls.tmp.cleanup()
-                break
-            except OSError:
-                if time.time() >= deadline:
-                    raise
-                time.sleep(0.1)
+        # (asynchroner Shutdown); cleanup_temporary wiederholt nur diese
+        # vorübergehende ENOTEMPTY-Race.
+        cleanup_temporary(cls.tmp)
 
     # ---------- Testzustand ----------
 

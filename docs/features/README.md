@@ -178,6 +178,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-518.md](GH-518.md) — `ToastLanguageTest` uses the complete path helper and a real `proj` directory; `test_ui_language_consistency` green (57 tests), baseline entry retired
 - [GH-530.md](GH-530.md) — host-neutral guides, module names, and manual acceptance; no host-specific assumptions
 - [GH-549.md](GH-549.md) — new test baseline for the current environment: all stale failure entries removed, baseline contract test allows an empty failure list
+- [GH-573.md](GH-573.md) — shared test-support helpers (`cleanup_temporary`, `requires_linux_namespaces`, `VIBE_TEST_TIMEOUT`) and a smaller chat test module
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched

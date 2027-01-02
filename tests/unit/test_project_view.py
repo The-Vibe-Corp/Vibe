@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.fixture_support import cleanup_temporary
 from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
@@ -181,7 +182,7 @@ class AP15Case(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.ws = self.base / "ws"
         self.ws.mkdir()
@@ -854,7 +855,7 @@ class B8Case(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.ws = self.base / "ws"
         self.ws.mkdir()
@@ -1136,18 +1137,8 @@ class ApiProjectBlockingTest(unittest.TestCase):
             cls.proc.stdout.close()
         cls.hanging.close()
         # Nachzügler im OpenCode-Cache können nach dem Serverende noch kurz
-        # Dateien anlegen; das temporäre Verzeichnis wird deshalb begrenzt
-        # wiederholt aufgeräumt, statt an einer vorübergehenden ENOTEMPTY-Race
-        # zu scheitern.
-        deadline = time.time() + 3
-        while True:
-            try:
-                cls.tmp.cleanup()
-                break
-            except OSError:
-                if time.time() >= deadline:
-                    raise
-                time.sleep(0.05)
+        # Dateien anlegen; cleanup_temporary wiederholt nur diese ENOTEMPTY-Race.
+        cleanup_temporary(cls.tmp)
 
     def get(self, path):
         req = urllib.request.Request(
@@ -1475,7 +1466,7 @@ class ProjectWithoutReachableOrigin(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         self.project.mkdir()

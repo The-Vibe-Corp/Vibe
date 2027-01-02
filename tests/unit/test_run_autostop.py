@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -106,7 +107,7 @@ class RunnerSessionEndTest(unittest.TestCase):
         self.tmux("kill-server")
         # V-026: Die Laufsitzung liegt auf einem eigenen Server.
         self.tmux("-L", self.session, "kill-server")
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def env(self):
         env = os.environ.copy()

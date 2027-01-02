@@ -27,6 +27,8 @@ RUNS_PY = PKG / "vibe_runs.py"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
 
+from tests.unit.fixture_support import cleanup_temporary  # noqa: E402
+
 PROJECT_ENV = (
     "TYPE=generic\n"
     "AGENT=test-agent\n"
@@ -104,7 +106,7 @@ class SessionsCliFixture(unittest.TestCase):
         tmux.chmod(0o755)
         cls.tmux_log = cls.root / "tmux.log"
         (cls.root / "tmp").mkdir(exist_ok=True)
-        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.addClassCleanup(cleanup_temporary, cls.tmp)
         cls._old_env = os.environ.copy()
 
     @classmethod

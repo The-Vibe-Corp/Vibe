@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
@@ -61,7 +62,7 @@ class RunnerGateTestCase(unittest.TestCase):
         self.fakebin = support.install_fake_tools(self.root)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_project(self, env_text=None, feedback=None):
         env_text = env_text or (

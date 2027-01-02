@@ -22,6 +22,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
@@ -168,7 +169,7 @@ class OpencodeApiTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.home = cls.root / "home"
         (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
@@ -260,7 +261,7 @@ class OpencodeApiTest(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         # Jeder Fall beginnt ohne opencode, ohne Fortschritt und ohne Tresor.

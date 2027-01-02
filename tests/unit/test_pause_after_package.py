@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 from tests.unit.package_support import load_cli_surface
 
@@ -77,7 +78,7 @@ class PauseModelTest(unittest.TestCase):
         self.flag = self.root / "_logs" / "proj.pause-after"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_without_request_no_pause_is_active(self):
         self.assertFalse(self.cli.pause_after_active("proj"))
@@ -198,7 +199,7 @@ class PauseApiFixture(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         flag = self.root / "_logs" / "proj.pause-after"
@@ -329,7 +330,7 @@ class RunnerPauseTest(unittest.TestCase):
         self.flag = self.root / "_logs" / "proj.pause-after"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_runner(self, pause_during_first_package=False, max_packages=5):
         env = os.environ.copy()

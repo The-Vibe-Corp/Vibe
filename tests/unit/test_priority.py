@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -158,7 +159,7 @@ class SelectionOrderTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.module = load_packages()
 
@@ -407,7 +408,7 @@ class RunnerCommandTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = make_project(self.root, records=OPEN_TICKETS)
         self.state = self.root / "state.json"
@@ -459,7 +460,7 @@ class PriorityCommandLineTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.workspace = self.root = Path(self.tmp.name)
         self.project = make_project(self.workspace, records=OPEN_TICKETS)
         self.env_path = self.project / ".vibe" / "project.env"
@@ -734,7 +735,7 @@ class F29PriorityApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         """Jeder Test startet mit der Grundkonfiguration ohne Priorisierung."""

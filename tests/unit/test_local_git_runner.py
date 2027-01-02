@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 # GH-150: Der Läufer liegt als Python-Modul vor; der Wrapper ist nur Einstieg.
@@ -192,7 +193,7 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
     def setUp(self):
         self.module = load_runner_module()
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.worktree = self.root / "worktree"
         self.worktree.mkdir()
@@ -447,7 +448,7 @@ class RunnerModuleFixture(unittest.TestCase):
     def setUp(self):
         self.module = load_runner_module()
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = support.init_repo(self.root / "proj")
         (self.project / "README.md").write_text("start\n", encoding="utf-8")

@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
@@ -166,7 +167,7 @@ class TestAP23Keys(unittest.TestCase):
         self.addCleanup(self._store_patch.stop)
 
     def tearDown(self):
-        self._tmp.cleanup()
+        cleanup_temporary(self._tmp)
 
     @staticmethod
     def _text(value):
@@ -412,7 +413,7 @@ class TestS2ServerSync(unittest.TestCase):
     SECRET = b"ghp_s2_placeholder_secret_000001"
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.state = self.root / "state"
         self.state.mkdir()
@@ -433,7 +434,7 @@ class TestS2ServerSync(unittest.TestCase):
             self.state, "n", self.PROVIDER, self.SECRET, environ=self.environ
         )
         vibe_keys.select_entry(self.state, "n", environ=self.environ)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def server(self, answers):
         """Attrappe mit protokollierten Aufrufen und fester Antwortfolge."""
@@ -632,7 +633,7 @@ class TestVaultKeyBootstrap(unittest.TestCase):
         self.state = Path(self._tmp.name)
 
     def tearDown(self):
-        self._tmp.cleanup()
+        cleanup_temporary(self._tmp)
 
     def _write_file_key(self, key):
         path = self.state / vibe_keys.FILE_KEY_NAME
@@ -800,8 +801,8 @@ class TestGH419OpenCodeStoreSync(unittest.TestCase):
     SECRET = b"ghp_dummy_store_secret_419_000001"
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.state = self.root / "state"
         self.state.mkdir()

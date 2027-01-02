@@ -24,28 +24,6 @@ an accepted signature only for the named environment.
   guide save and the `SPEC.md` read; remove this entry once the suite is
   stable.
 
-## Load-dependent unit flakes in the parallel full run
-
-- **Observation:** `tests.unit.test_pause_after_package` still fails
-  intermittently only under the parallel `full` load, not in focused runs
-  (`OSError`,
-  `sha256:ecf2a3481b626b9600d869237afa2fe2dcc4c4a3acfb8eaf1e73e6e3817dcc2f`,
-  `[Errno 39] Directory not empty` while removing a `TemporaryDirectory`).
-  The former GH-305 pagination flake
-  (`SubagentLivenessProjectionTest.test_child_on_second_session_page_is_found`)
-  is resolved: the synthetic child now starts after the run start, so the
-  run filter cannot drop it at a second boundary (GH-340).
-- **Impact:** The `full` gate for the package worktree can still report exit 7
-  when no changed module fails. The remaining signature is not in
-  `tests/verify-baseline.json`.
-- **Evidence:** `test_pause_after_package`: 16 of 16 twice in isolation and in
-  four concurrent copies; observed in GH-341, and the ENOTEMPTY class was
-  observed there for `test_ticket_feedback_processing`. The pagination case
-  passed 22 fresh processes and a complete `full` run after the GH-340 fix.
-  See `docs/features/GH-341.md` and `docs/features/GH-340.md`.
-- **Next step:** Make the remaining case deterministic or isolate its
-  temporary directory; do not add a baseline entry for a flaky unit test.
-
 ## Pre-existing failure in `tests.unit.test_settings`
 
 - **Observation:** `PrepareRuntimeOwnerTest.test_dead_owner_is_taken_over`
@@ -53,18 +31,22 @@ an accepted signature only for the named environment.
   '10c2987796037d26'`) on both the worktree and the unchanged scratch
   baseline. Under the parallel `full` load,
   `test_live_owner_blocks_binding_and_preserves_instance_and_token`
-  additionally fails while removing a `TemporaryDirectory`
-  (`OSError`, `sha256:3fffc226676274afa5eb34ac5d1d6835cc9da4a16e7cd0ba13ee9e91485c1b08`,
-  `[Errno 39] Directory not empty`).
-- **Impact:** `tests.unit.test_settings` is not green in `full`; the module
-  is not in `tests/verify-baseline.json` for `head_of_vibe`, so `full` exits 7
-  with this module as a new signature even when no changed module fails.
+  previously also failed while removing a `TemporaryDirectory`
+  (`OSError`, `[Errno 39] Directory not empty`); the fixture cleanup now uses
+  the shared `cleanup_temporary` retry helper (GH-573).
+- **Impact:** In focused runs from a shell that inherits the caller's
+  `VIBE_WEB_INSTANCE` the module can fail the dead-owner assertion; the
+  configured `full` gate strips inherited instance variables and was green in
+  the GH-573 run (`4997` tests, 128/128 modules). If the module fails in a
+  `full` run, it is not in `tests/verify-baseline.json` for `head_of_vibe` and
+  would exit 7 with this module as a new signature.
 - **Evidence:** Observed in GH-491 on the worktree (`files 4728, 9 modules
   failed`) and reproduced identically in
   `python3 -m unittest tests.unit.test_settings` in the untouched baseline
-  copy; the ENOTEMPTY class is already documented above.
-- **Next step:** Make the dead-owner handover and temporary-directory cleanup
-  deterministic; do not add a baseline entry for a flaky unit test.
+  copy. The shared cleanup helper addresses the transient `ENOTEMPTY` class;
+  the dead-owner assertion remains separate.
+- **Next step:** Make the dead-owner handover deterministic; do not add a
+  baseline entry for a flaky unit test.
 
 ## Pre-existing failure in `tests.unit.test_lifecycle`
 

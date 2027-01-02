@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 STORAGE_SOURCE = REPO / "src" / "vibe" / "vibe_storage.py"
@@ -172,7 +173,7 @@ class StorageErrorCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.dir = Path(self.tmp.name)
         self.target = self.dir / "config.json"
         self.backups = self.dir / "backups"

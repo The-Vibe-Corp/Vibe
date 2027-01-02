@@ -326,12 +326,19 @@ def prepare_environment(base):
     # Zustand), kein Instanzpfad: ``bin/vibe_sandbox.py`` setzt ihn per
     # ``--setenv`` für jeden in der Sandbox gestarteten Prozess. Er bleibt
     # erhalten, damit der dokumentierte Skip für verschachtelte bwrap-Läufe
-    # greift (``tests/unit/env_support.py::skip_if_sandbox_nested``, siehe
+    # greift (``tests/unit/env_support.py::requires_linux_namespaces``, siehe
     # ``docs/known-issues.md``): Ein verschachteltes bubblewrap kann keinen
-    # weiteren Benutzernamensraum anlegen. Alle übrigen ``VIBE_*``-Variablen
-    # beschreiben die Instanz des Aufrufers und werden weiterhin entfernt; der
-    # Marker wird nicht als Pfad für HOME, VIBE oder XDG_* verwendet.
+    # weiteren Benutzernamensraum anlegen.
+    # ``VIBE_TEST_TIMEOUT`` ist ebenfalls keine Instanzvariable, sondern eine
+    # reine Testkonfiguration (lastabhängige Wartefrist in Sekunden, siehe
+    # ``tests/unit/fixture_support.py::load_timeout``). Ein geerbter Rohwert
+    # wird unverändert weitergereicht; die Tests interpretieren ihn selbst und
+    # fallen bei ungültigen Werten auf ihre Standardfrist zurück. Alle übrigen
+    # ``VIBE_*``-Variablen beschreiben die Instanz des Aufrufers und werden
+    # weiterhin entfernt; weder Marker noch Testfrist werden als Pfad für HOME,
+    # VIBE oder XDG_* verwendet.
     inherited_sandbox_marker = environment.get("VIBE_SANDBOX_ACTIVE")
+    inherited_test_timeout = environment.get("VIBE_TEST_TIMEOUT")
     for key in list(environment):
         if key.startswith("VIBE_") or key == "PYTHONPATH" or key.startswith("XDG_"):
             environment.pop(key, None)
@@ -364,9 +371,12 @@ def prepare_environment(base):
         }
     )
     # Nur der geerbte Zustand wird zurückgegeben, nicht ein erfundener Wert:
-    # Ohne Marker in der Aufruferumgebung bleibt die Prüfung markerlos.
+    # Ohne Marker in der Aufruferumgebung bleibt die Prüfung markerlos; ohne
+    # ``VIBE_TEST_TIMEOUT`` bleibt die Standardfrist der Tests aktiv.
     if inherited_sandbox_marker is not None:
         environment["VIBE_SANDBOX_ACTIVE"] = inherited_sandbox_marker
+    if inherited_test_timeout is not None:
+        environment["VIBE_TEST_TIMEOUT"] = inherited_test_timeout
     # Chromium ist eine installierte Entwicklungsabhängigkeit und wird nur
     # gelesen. Ohne diesen Pfad würde Playwright ihn im temporären HOME suchen.
     if Path(playwright_browsers).is_dir():

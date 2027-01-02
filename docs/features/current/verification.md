@@ -1,6 +1,6 @@
 # Verification and checks
 
-Status: current as of 2026-12-29 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2027-01-02 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Project verification runs in an isolated temporary environment. Checks are
@@ -37,6 +37,52 @@ replace the configured gate commands.
   (`if [ -f ~/.bashrc ]; then source ~/.bashrc; fi;`), so a fresh `HOME`
   without `.bashrc` produces no `bash: ... No such file or directory` line in
   the check log.
+
+## Test suite support helpers
+
+Shared test support lives in non-test helper modules under `tests/unit/`:
+
+- **Temporary-directory cleanup:** `fixture_support.cleanup_temporary(tmp,
+  timeout=None)` is the single implementation used by all explicit
+  `TemporaryDirectory` fixture teardowns and `addCleanup`/`addClassCleanup`
+  registrations in the unit test suite (`tests/unit/`), and the unit fixtures
+  no longer use `ignore_cleanup_errors=True` to suppress cleanup errors. It
+  retries only transient `ENOTEMPTY` errors until the timeout and re-raises
+  persistent `ENOTEMPTY` or any other `OSError` unchanged
+  (`test_output_view_api` keeps its strict semantics). No local retry copy
+  remains in the unit tests; browser fixtures under `tests/browser/` are an
+  explicit unit-only scope boundary of GH-573 and keep their existing
+  cleanup. `fixture_support.modes_supported` is likewise shared between the
+  chat and private-server fixtures.
+- **Load-dependent timeout:** `fixture_support.TEST_LOAD_TIMEOUT` is the one
+  budget for wait deadlines that need headroom under the parallel `full` run
+  (default `180.0` s). It is read once from the environment variable
+  `VIBE_TEST_TIMEOUT`; empty, invalid, non-finite or non-positive values fall
+  back to the default. `cleanup_temporary` uses it as its default retry
+  deadline and `test_gates` uses it for question/exit waits. The verify engine
+  forwards an inherited `VIBE_TEST_TIMEOUT` raw value unchanged into the
+  isolated check/test environment (like the sandbox marker) while all other
+  inherited `VIBE_*` instance variables remain stripped; without an inherited
+  value it does not invent one.
+- **Linux namespace guard:** `env_support.requires_linux_namespaces` is the one
+  decorator for tests that need real bubblewrap PID namespaces. It checks
+  POSIX/Linux with `/proc`, the nested-sandbox marker
+  `VIBE_SANDBOX_ACTIVE`, a real system `bwrap`, and a
+  `bwrap --unshare-pid --die-with-parent` probe. `system_bwrap()` resolves the
+  real executable independently of fixture `PATH` or `VIBE_BWRAP` stand-ins.
+  The guard is evaluated at decoration/import time and uses real unittest
+  `__unittest_skip__`/`__unittest_skip_why__` attributes, so skipped fixtures
+  do not run `setUp` (for example when `bwrap` is missing). Successful probes
+  are cached per resolved `bwrap` path for the process lifetime and
+  invalidated by `cache_clear()` or process end; failed or timed-out probes
+  are not cached and are retried on the next evaluation so a transient load
+  stall cannot disable later guarded tests.
+- **Visible skip reasons:** when the namespace guard skips a test, it prints a
+  deterministic line `SKIP <module.Class.method>: <reason>` to the module
+  output in addition to the unittest skip result, so the reason is visible in
+  the normal module log collected by `scripts/run-tests-parallel.py` without
+  `-v`. Runtime skips use `env_support.skip_with_reason` with the same format.
+  Skip results are therefore explicit in the protocol rather than a bare `s`.
 
 ## Baseline and exit codes
 

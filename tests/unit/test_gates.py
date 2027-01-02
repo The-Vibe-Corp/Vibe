@@ -31,6 +31,7 @@ sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
 import tty_support  # noqa: E402
+from tests.unit.fixture_support import TEST_LOAD_TIMEOUT, cleanup_temporary  # noqa: E402
 
 GATE_KEYS = ("repair_rounds", "assist_rounds", "retries", "packages", "override")
 DEFAULTS = {
@@ -183,7 +184,7 @@ class GatesModuleTest(unittest.TestCase):
             os.environ.pop("VIBE_MAX_PACKAGES", None)
         else:
             os.environ["VIBE_MAX_PACKAGES"] = self._old_env
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def effective(self, project=None):
         args = [str(self.state)]
@@ -320,7 +321,7 @@ class GatesViewTest(unittest.TestCase):
             os.environ.pop("VIBE_MAX_PACKAGES", None)
         else:
             os.environ["VIBE_MAX_PACKAGES"] = self._old_env
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def view(self, **kwargs):
         kwargs.setdefault("state", str(self.state))
@@ -425,7 +426,7 @@ class GatesCliTest(unittest.TestCase):
         self.project = self.root / "proj"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project_env(self, text="TYPE=generic\n"):
         (self.project / ".vibe").mkdir(parents=True, exist_ok=True)
@@ -714,7 +715,7 @@ class RunnerFixture(unittest.TestCase):
             self.proc.wait()
         for handle in self.handles:
             handle.close()
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     # -- Umgebung -----------------------------------------------------------
     def write_gates(self, **gates):
@@ -857,7 +858,7 @@ class RunnerFixture(unittest.TestCase):
             if not (folder / (record["id"] + ".answer.json")).exists()
         ]
 
-    def wait_for_question(self, seen=(), timeout=120):
+    def wait_for_question(self, seen=(), timeout=TEST_LOAD_TIMEOUT):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             for record in self.open_questions():
@@ -897,7 +898,7 @@ class RunnerFixture(unittest.TestCase):
         temporary.write_text(payload, encoding="utf-8")
         os.replace(temporary, target)
 
-    def wait_exit(self, timeout=180):
+    def wait_exit(self, timeout=TEST_LOAD_TIMEOUT):
         try:
             return self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -907,7 +908,7 @@ class RunnerFixture(unittest.TestCase):
                 "Läufer lief nach %s s weiter.\n%s" % (timeout, self.output())
             )
 
-    def wait_exit_refusing_questions(self, seen=(), timeout=180):
+    def wait_exit_refusing_questions(self, seen=(), timeout=TEST_LOAD_TIMEOUT):
         """Wartet auf das Ende; jede neue Rückfrage ist ein Testfehler."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -1018,7 +1019,7 @@ class RunnerGateWiringTest(RunnerFixture):
         self.assertEqual(first.get("options"), PREFLIGHT_OPTIONS, first)
         self.answer(first, 2)
 
-        rc = self.wait_exit_refusing_questions({first["id"]}, timeout=120)
+        rc = self.wait_exit_refusing_questions({first["id"]}, timeout=TEST_LOAD_TIMEOUT)
 
         self.assertEqual(rc, 2, self.output())
         preflight_calls = [
@@ -1144,7 +1145,7 @@ class BarrierDecisionTest(RunnerFixture):
         options = record.get("options") or []
         self.answer(record, options.index("Paket überspringen und Lauf "
                                           "fortsetzen"))
-        rc = self.wait_exit(timeout=180)
+        rc = self.wait_exit(timeout=TEST_LOAD_TIMEOUT)
 
         output = self.output() + "\n" + self.log(project)
         self.assertEqual(rc, 0, output)
@@ -1178,7 +1179,7 @@ class BarrierDecisionTest(RunnerFixture):
         )
         record = self.wait_for_question()
         self.answer(record, record["options"].index("Lauf abbrechen"))
-        rc = self.wait_exit(timeout=180)
+        rc = self.wait_exit(timeout=TEST_LOAD_TIMEOUT)
 
         output = self.output() + "\n" + self.log(project)
         self.assertEqual(rc, 1, output)
@@ -1198,7 +1199,7 @@ class BarrierDecisionTest(RunnerFixture):
         )
         record = self.wait_for_question()
         self.answer(record, record["options"].index("Agent behebt die Befunde"))
-        rc = self.wait_exit(timeout=180)
+        rc = self.wait_exit(timeout=TEST_LOAD_TIMEOUT)
 
         output = self.output() + "\n" + self.log(project)
         self.assertEqual(rc, 0, output)
@@ -1222,7 +1223,7 @@ class BarrierDecisionTest(RunnerFixture):
         second = self.wait_for_question({first["id"]})
         self.assertNotEqual(first["id"], second["id"])
         self.answer(second, second["options"].index("Lauf abbrechen"))
-        rc = self.wait_exit(timeout=180)
+        rc = self.wait_exit(timeout=TEST_LOAD_TIMEOUT)
 
         output = self.output() + "\n" + self.log(project)
         self.assertEqual(rc, 1, output)
@@ -1245,7 +1246,7 @@ class BarrierDecisionTest(RunnerFixture):
             FAKE_MODE_SEQUENCE="no-artifacts,no-artifacts,no-artifacts,complete",
             VIBE_MAX_PACKAGES="2",
         )
-        rc = self.wait_exit_refusing_questions(timeout=180)
+        rc = self.wait_exit_refusing_questions(timeout=TEST_LOAD_TIMEOUT)
 
         output = self.output() + "\n" + self.log(project)
         self.assertEqual(rc, 0, output)

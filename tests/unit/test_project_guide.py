@@ -32,6 +32,7 @@ from unittest import mock
 
 from tests.unit import env_support
 from tests.unit import runner_support as support
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -65,7 +66,7 @@ class ProjectGuideModelTest(unittest.TestCase):
         self.project = make_project(self.root)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def spec(self):
         return (self.project / "SPEC.md").read_text(encoding="utf-8")
@@ -366,7 +367,7 @@ class ProjectGuideCommitTest(unittest.TestCase):
         support.commit_all(self.project, "Ausgangsstand")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def answers(self):
         return {
@@ -660,7 +661,7 @@ class ProjectGuideAgentTest(unittest.TestCase):
         self.set_global_vibe_agent("vibe-agent")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def set_global_vibe_agent(self, name):
         """Setzt den globalen Vibe-Agenten unabhängig von der Importform."""
@@ -940,7 +941,7 @@ class ProjectGuideAgentTest(unittest.TestCase):
         self.assertEqual(command[0], "opencode")
         self.assertNotIn("bwrap", command)
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_agent_command_is_wrapped_when_the_sandbox_is_on(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.write_sandbox_env()
@@ -954,7 +955,7 @@ class ProjectGuideAgentTest(unittest.TestCase):
         self.assertIn("opencode", command[marker + 1:])
         self.assertEqual(command[marker - 3:marker], ["--bind", str(folder), str(folder)])
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_sandboxed_command_can_write_the_draft_but_not_the_configuration(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.write_sandbox_env()
@@ -1138,7 +1139,7 @@ class ProjectGuideLanguageTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
 
     def _answers(self, lang):
@@ -1439,7 +1440,7 @@ class GuideApiFixture(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         # Kein Fall erbt einen vermerkten Projektleitfaden aus einem

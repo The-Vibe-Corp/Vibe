@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 GITHUB_SOURCE = REPO / "src" / "vibe" / "vibe_github.py"
@@ -91,7 +92,7 @@ class GithubErrorCase(unittest.TestCase):
     def setUp(self):
         self.gh = load_github_module()
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.state = self.base / "state"
         self.state.mkdir()

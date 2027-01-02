@@ -35,6 +35,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -420,21 +421,9 @@ def exercise_proxy_chat_job(test, sid):
             test.assertNotIn(secret, audit_text)
 
 
-def _system_bwrap():
-    """Real bubblewrap, resolved before any fixture prepends its fake toolbin to PATH."""
-    for candidate in (
-        shutil.which("bwrap", path=os.defpath),
-        "/usr/bin/bwrap",
-        "/bin/bwrap",
-    ):
-        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return None
-
-
-# Imported once at collection time: the fixtures below shadow PATH with a fake
-# bwrap, so a later shutil.which("bwrap") would resolve that no-op stub instead.
-REAL_BWRAP = _system_bwrap()
+# Resolved once at collection time before any fixture prepends its fake toolbin
+# to PATH; the shared guard uses the same system bwrap lookup.
+REAL_BWRAP = env_support.system_bwrap()
 
 
 def assistant_module():
@@ -598,7 +587,7 @@ class AssistantFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         self.workspace = self.root / "VibeCode"
@@ -1621,13 +1610,6 @@ class ChatSpawnForkSafetyTest(AssistantFixture):
 # 3. Real bubblewrap end-to-end
 # ---------------------------------------------------------------------------
 
-skip_bwrap = unittest.skipUnless(
-    REAL_BWRAP,
-    "bubblewrap (bwrap) ist nicht verfügbar; die echte Sandbox-Grenze ist nicht prüfbar",
-)
-
-
-@skip_bwrap
 class AssistantBwrapTest(AssistantFixture):
     """Real bwrap runs against a throwaway Vibe layout and a local listener only."""
 
@@ -1672,7 +1654,7 @@ class AssistantBwrapTest(AssistantFixture):
             argv, env=self.environ, capture_output=True, text=True, timeout=60
         )
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_home_lists_only_allowed_entries_and_secrets_are_unreadable(self):
         script = (
             'echo ENTRIES=$(ls -A "$HOME" | sort | tr "\\n" " "); '
@@ -1695,7 +1677,7 @@ class AssistantBwrapTest(AssistantFixture):
         self.assertNotIn("PRIVATER-SSH-KEY", result.stdout)
         self.assertNotIn("GEHEIM-AUSSERHALB", result.stdout)
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_vibe_list_and_vibe_status_work_for_every_fixture_project(self):
         loop = " ".join(
             'if vibe status "%s" >/dev/null 2>&1; then echo STATUS_%s_OK; '
@@ -1711,7 +1693,7 @@ class AssistantBwrapTest(AssistantFixture):
                 self.assertIn("STATUS_" + name + "_OK", result.stdout, result.stdout)
                 self.assertNotIn("STATUS_" + name + "_FAIL", result.stdout)
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_writes_outside_the_allowlist_fail_but_ticket_and_scratch_succeed(self):
         project = self.workspace / "beta"
         ticket = self.workspace / "alpha" / ".vibe" / "tickets.json"
@@ -1745,7 +1727,7 @@ class AssistantBwrapTest(AssistantFixture):
         self.assertEqual("beta\n", (project / "README.md").read_text(encoding="utf-8"))
         self.assertIn('"ok"', ticket.read_text(encoding="utf-8"))
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_isolated_mode_denies_a_local_listener_that_shared_mode_reaches(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
@@ -1773,7 +1755,6 @@ class AssistantBwrapTest(AssistantFixture):
         self.assertIn("NET_OK", shared.stdout, shared.stdout)
 
 
-@skip_bwrap
 class AssistantChatProxyBwrapTest(AssistantFixture):
     """Real bubblewrap chat job that reaches the provider only via the proxy."""
 
@@ -1821,7 +1802,7 @@ class AssistantChatProxyBwrapTest(AssistantFixture):
         )
         self.sid = self.session["id"]
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_chat_job_reaches_provider_through_proxy_in_real_sandbox(self):
         exercise_proxy_chat_job(self, self.sid)
 

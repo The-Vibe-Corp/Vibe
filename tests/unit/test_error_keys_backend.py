@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -73,7 +74,7 @@ class RunRegistryErrorClassTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.runtime = Path(self.tmp.name) / "runtime"
         self.registry = vibe_runs.RunRegistry(str(self.runtime))
 
@@ -180,7 +181,7 @@ class RunRegistryModelTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.runtime = Path(self.tmp.name) / "runtime"
         self.registry = vibe_runs.RunRegistry(str(self.runtime))
 
@@ -508,7 +509,7 @@ class RunnerErrorClassTest(unittest.TestCase):
     def setUp(self):
         self.module = load_runner()
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.log = self.root / "run.log"
         self.config = support.runner_config(

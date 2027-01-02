@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -76,7 +77,7 @@ class HarnessFixture(unittest.TestCase):
         self.fakebin.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
 
 class HarnessSelectionTest(HarnessFixture):
@@ -539,7 +540,7 @@ class HarnessInstallTest(unittest.TestCase):
         self.environ = {"PATH": str(self.empty_path)}
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_06_missing_npm_reports_exit_127_and_stays_missing(self):
         calls = []
@@ -962,7 +963,7 @@ class HarnessArgvFixture(unittest.TestCase):
             "---\ndescription: Coder\nmode: primary\n---\nDu bist der Coder.\n",
             encoding="utf-8",
         )
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
 
 class PiRunArgvEventsTest(HarnessArgvFixture):
@@ -1504,7 +1505,7 @@ class PiStreamFormTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.state_path = str(Path(self.tmp.name) / "lauf.log.state.json")
 
     def stream(self, payload, state_path=None):
@@ -1772,7 +1773,7 @@ class PiSubagentApiFixture(unittest.TestCase):
                     cls.proc.wait()
         finally:
             cls.server_log.close()
-            cls.tmp.cleanup()
+            cleanup_temporary(cls.tmp)
 
     def setUp(self):
         register = self.log_dir / "runs.json"
@@ -2089,7 +2090,7 @@ class PiRunnerFixture(unittest.TestCase):
         self.fakebin_chmod(self.fakebin / "pi")
         support.init_repo(self.project)
         support.commit_all(self.project)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def fakebin_chmod(self, path):
         mode = path.stat().st_mode | 0o111
@@ -2575,7 +2576,7 @@ class ApiFixture(unittest.TestCase):
             capture_output=True,
             timeout=20,
         )
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
     def setUp(self):

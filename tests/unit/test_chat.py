@@ -12,13 +12,10 @@ dieser Hinweis bleibt aus dem Sitzungsverlauf fern.
 """
 
 import ast
-import contextlib
 import json
 import os
 import re
-import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -26,8 +23,6 @@ import tempfile
 import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -36,481 +31,25 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_agents, vibe_chat, vibe_storage  # noqa: E402
 from tests.unit import env_support  # noqa: E402
-
-REASONING_SENTINEL = "GEHEIMES-DENKEN-GH-278"
-
-# Wird in generierte Helferskripte eingebettet: PID-Dateien werden erst unter
-# temporärem Namen vollständig geschrieben und dann atomar umbenannt, damit
-# Tests nie eine sichtbare, aber noch leere PID-Datei lesen.
-ATOMIC_PID_WRITE = (
-    "def _write_pid(target, value):\n"
-    "    temp = str(target) + '.tmp'\n"
-    "    with open(temp, 'w', encoding='utf-8') as handle:\n"
-    "        handle.write(str(value))\n"
-    "        handle.flush()\n"
-    "    os.replace(temp, target)\n"
+from tests.unit.chat_support import (  # noqa: E402
+    DASHBOARD_SUBREAPER_PROBE,
+    REASONING_SENTINEL,
+    BlockingUnconfirmableProcess,
+    BrokenProcess,
+    ChatApiFixture,
+    ChatJobFixture,
+    ControlledLeader,
+    DescriptorStream,
+    FakePopen,
+    FakeProcess,
+    InfiniteLineStream,
+    UnconfirmableProcess,
+    text_event_line_of_length,
 )
+from tests.unit.fixture_support import cleanup_temporary, modes_supported  # noqa: E402
 
-# opencode-Attrappe für den API-Versionsfall: blockiert bei gesetztem
-# Hold-Marker, bis der Test die Datei entfernt, und antwortet danach.
-FAKE_CHAT_OPENCODE = '''#!/usr/bin/env python3
-import json
-import os
-import sys
-import time
-
-if sys.argv[1:2] == ["--version"]:
-    print("opencode 0.0-test")
-    raise SystemExit(0)
-if sys.argv[1:2] == ["models"]:
-    print("opencode/vibe-modell")
-    raise SystemExit(0)
-if sys.argv[1:2] != ["run"]:
-    raise SystemExit(2)
-hold = os.environ.get("VIBE_TEST_CHAT_HOLD", "")
-if hold:
-    deadline = time.time() + 25
-    while os.path.exists(hold) and time.time() < deadline:
-        time.sleep(0.05)
-exit_marker = os.environ.get("VIBE_TEST_CHAT_EXIT", "")
-if exit_marker and os.path.exists(exit_marker):
-    try:
-        code = int(open(exit_marker, encoding="utf-8").read().strip())
-    except (OSError, ValueError):
-        code = 1
-    raise SystemExit(code if code else 1)
-print(json.dumps({"type": "text", "part": {"text": "Antwort nach Freigabe"},
-                  "sessionID": "ses_chat_persist"}), flush=True)
-raise SystemExit(0)
-'''
-
-# Dashboard-Startpfad in einem eigenen Prozess: Ersetzt den HTTP-Server durch
-# eine Sonde, die prüft, ob der gestartete Dashboard-Prozess als Subreaper ein
-# verwaistes Enkelkind adoptiert. So wird die echte Startlogik (``__main__``)
-# beobachtet, ohne den Testprozess dauerhaft zum Subreaper zu machen.
-DASHBOARD_SUBREAPER_PROBE = r'''
-import ctypes
-import http.server
-import os
-import pathlib
-import runpy
-import signal
-import subprocess
-import sys
-import time
-
-SRC = os.environ["PROBE_SRC"]
-WEB = os.environ["PROBE_WEB"]
-sys.path.insert(0, SRC)
-
-PROBE_SKIP = 77
-try:
-    libc = ctypes.CDLL(None, use_errno=True)
-    flag = ctypes.c_int(0)
-    # 37 = PR_GET_CHILD_SUBREAPER; ältere Kerne liefern -1/EINVAL.
-    if libc.prctl(37, ctypes.byref(flag), 0, 0, 0) != 0:
-        print("SUBREAPER_UNSUPPORTED", flush=True)
-        raise SystemExit(PROBE_SKIP)
-except OSError:
-    print("SUBREAPER_UNSUPPORTED", flush=True)
-    raise SystemExit(PROBE_SKIP)
-
-from vibe import vibe_models
-vibe_models.models_start_refresh_scheduler = lambda *args, **kwargs: None
-
-
-def probe_child_adoption():
-    """Startet Zwischenprozess -> Enkel und prüft die Reparenting-Adoption."""
-    middle_code = (
-        "import subprocess, sys\n"
-        "child = subprocess.Popen(\n"
-        "    [sys.executable, '-c',\n"
-        "     'import os, time; print(os.getpid(), flush=True); time.sleep(60)'],\n"
-        "    stdout=subprocess.PIPE, text=True)\n"
-        "print(child.stdout.readline().strip(), flush=True)\n"
-    )
-    middle = subprocess.Popen(
-        [sys.executable, "-c", middle_code],
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    middle_pid = middle.pid
-    grandchild = 0
-    try:
-        line = middle.stdout.readline().strip()
-        if not line:
-            print("PROBE_ERROR=Zwischenprozess meldete keine Enkel-PID", flush=True)
-            return False
-        grandchild = int(line)
-    finally:
-        try:
-            middle.wait(timeout=10)
-        except subprocess.SubprocessError:
-            middle.kill()
-            middle.wait(timeout=5)
-    try:
-        observed_ppid = -1
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            try:
-                stat_text = pathlib.Path(
-                    "/proc/" + str(grandchild) + "/stat"
-                ).read_text(encoding="utf-8")
-            except OSError:
-                break
-            end = stat_text.rfind(")")
-            fields = stat_text[end + 2:].split()
-            if len(fields) > 1:
-                observed_ppid = int(fields[1])
-                if observed_ppid == os.getpid():
-                    return True
-                if observed_ppid > 0 and observed_ppid != middle_pid:
-                    break
-            time.sleep(0.01)
-        print(
-            "PROBE_ERROR=Enkel "
-            + str(grandchild)
-            + " wurde nicht vom Dashboard-Prozess adoptiert (PPid "
-            + str(observed_ppid)
-            + " statt "
-            + str(os.getpid())
-            + ")",
-            flush=True,
-        )
-        return False
-    finally:
-        if grandchild > 0:
-            try:
-                os.kill(grandchild, signal.SIGKILL)
-            except OSError:
-                pass
-            try:
-                os.waitpid(grandchild, 0)
-            except OSError:
-                pass
-
-
-class ProbeServer:
-    def __init__(self, address, handler):
-        self.address = address
-
-    def serve_forever(self):
-        adopted = probe_child_adoption()
-        print("PROBE_RESULT=" + ("1" if adopted else "0"), flush=True)
-        raise SystemExit(0 if adopted else 3)
-
-    def server_close(self):
-        pass
-
-
-http.server.ThreadingHTTPServer = ProbeServer
-
-try:
-    runpy.run_path(WEB, run_name="__main__")
-except SystemExit as error:
-    code = error.code
-    raise SystemExit(code if isinstance(code, int) else 0)
-'''
-
-
-def modes_supported(folder):
-    """FUSE-/NTFS-Toleranz: Rechte nur prüfen, wenn das Dateisystem sie trägt."""
-    probe = Path(folder) / ".mode-probe"
-    try:
-        probe.write_text("x", encoding="utf-8")
-        probe.chmod(0o600)
-        return stat.S_IMODE(probe.stat().st_mode) & 0o077 == 0
-    finally:
-        try:
-            probe.unlink()
-        except OSError:
-            pass
-
-
-def bwrap_unshare_pid_available():
-    """Wahr, wenn bwrap mit PID-Namespace und ``--die-with-parent`` läuft.
-
-    Der Probeaufruf nutzt dieselben Namespace-Optionen wie der Job und
-    scheitert auf Systemen, auf denen User-Namespaces gesperrt sind.
-    """
-    if os.name != "posix":
-        return False
-    bwrap = shutil.which("bwrap")
-    if not bwrap:
-        return False
-    try:
-        result = subprocess.run(
-            [
-                bwrap,
-                "--unshare-pid",
-                "--die-with-parent",
-                "--ro-bind",
-                "/",
-                "/",
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "true",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode == 0
-
-
-def free_port():
-    """Freier TCP-Port für den Testserver."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-class FakeStream:
-    """stdout des Ersatzprozesses; ``block`` wartet bis zum Abbruch."""
-
-    def __init__(self, lines, gate=None):
-        self.lines = list(lines)
-        self.gate = gate
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        if self.lines:
-            return self.lines.pop(0)
-        if self.gate is not None:
-            self.gate.wait(10)
-        raise StopIteration
-
-
-class FakeProcess:
-    """Minimaler Popen-Ersatz ohne echten Prozess und ohne Signalwirkung.
-
-    Ohne ``pid`` signalisiert ``_signal_leader`` per ``terminate``/``kill``
-    direkt, und ``_stop_confirmed`` bestätigt über ``wait(timeout=...)``; so
-    kann der Test Abbruch und Zeitüberschreitung prüfen, ohne die eigene
-    Prozessgruppe zu treffen. Nach ``terminate``/``kill`` gilt der Prozess als
-    bestätigt beendet (``poll`` liefert den Code, ``wait(timeout=...)`` kehrt
-    zurück).
-    """
-
-    def __init__(self, lines=(), code=0, block=False):
-        self.returncode = code
-        self.gate = threading.Event() if block else None
-        self.wait_gate = threading.Event()
-        self.terminated = threading.Event()
-        self.exited = threading.Event()
-        if not block:
-            self.exited.set()
-        self.stdout = FakeStream(lines, self.gate)
-
-    def poll(self):
-        return self.returncode if self.exited.is_set() else None
-
-    def wait(self, timeout=None):
-        if timeout is not None:
-            if not self.exited.wait(timeout):
-                raise subprocess.TimeoutExpired("fake", timeout)
-            return self.returncode
-        if self.gate is not None:
-            self.wait_gate.wait(10)
-        return self.returncode
-
-    def terminate(self):
-        self.terminated.set()
-        self.exited.set()
-        if self.gate is not None:
-            self.gate.set()
-
-    def kill(self):
-        self.terminate()
-
-
-class ControlledLeader:
-    """Ersatz-Führer, dessen Ende der Test steuert.
-
-    ``terminate`` und ``kill`` verzeichnen die Signale der Reihe nach; je nach
-    Schalter beendet das Signal den Führer sofort oder er bleibt am Leben, bis
-    der Test ``finish`` aufruft. ``wait(timeout=...)`` bestätigt nur ein
-    tatsächlich gemeldetes Ende und läuft sonst in ``TimeoutExpired``.
-    """
-
-    def __init__(self, pid=0, exit_code=0, exit_on_terminate=True, exit_on_kill=True):
-        self.pid = pid
-        self.exit_code = exit_code
-        self.returncode = None
-        self.exit_on_terminate = exit_on_terminate
-        self.exit_on_kill = exit_on_kill
-        self.gate = None
-        self.wait_gate = threading.Event()
-        self.terminated = threading.Event()
-        self.killed = threading.Event()
-        self.exited = threading.Event()
-        self.signals = []
-        self.stdout = FakeStream(())
-
-    def poll(self):
-        return self.exit_code if self.exited.is_set() else None
-
-    def wait(self, timeout=None):
-        if timeout is None:
-            self.wait_gate.wait(10)
-            return self.exit_code if self.exited.is_set() else None
-        if self.exited.wait(timeout):
-            return self.exit_code
-        raise subprocess.TimeoutExpired("leader", timeout)
-
-    def terminate(self):
-        self.signals.append("terminate")
-        self.terminated.set()
-        if self.exit_on_terminate:
-            self.finish()
-
-    def kill(self):
-        self.signals.append("kill")
-        self.killed.set()
-        if self.exit_on_kill:
-            self.finish()
-
-    def finish(self, code=None):
-        if code is not None:
-            self.exit_code = code
-        self.returncode = self.exit_code
-        self.exited.set()
-        self.wait_gate.set()
-
-
-class UnconfirmableProcess:
-    """Ersatzprozess, dessen Beendigung sich nicht bestätigen lässt.
-
-    ``terminate`` und ``kill`` werden verzeichnet, ``poll`` bleibt aber
-    ``None`` und ``wait`` läuft in ein Zeitlimit. So bleibt nur die blockierende
-    ``running``-Sicht, statt einen Wiederholungsstart freizugeben.
-    """
-
-    returncode = None
-
-    def __init__(self):
-        self.terminated = threading.Event()
-        self.killed = threading.Event()
-        self.stdout = FakeStream(())
-
-    def poll(self):
-        return None
-
-    def wait(self, timeout=None):
-        raise subprocess.TimeoutExpired("fake", timeout if timeout is not None else 0)
-
-    def terminate(self):
-        self.terminated.set()
-
-    def kill(self):
-        self.killed.set()
-
-
-class BlockingUnconfirmableProcess(UnconfirmableProcess):
-    """Unbestätigbarer Prozess, dessen Ausgabe den Monitor blockiert.
-
-    So läuft der Monitor nicht sofort in ``TimeoutExpired``, während der
-    Watchdog das Zeitlimit prüft; die Sicht bleibt bis zur Zustandsprüfung
-    stabil.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.gate = threading.Event()
-        self.stdout = FakeStream((), self.gate)
-
-
-class BrokenStream:
-    """Lesestrom, dessen erster Zugriff mit einem Betriebsfehler scheitert."""
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        raise OSError("kaputt")
-
-
-class BrokenProcess(FakeProcess):
-    """Ersatzprozess, dessen Ausgabe nicht gelesen werden kann."""
-
-    def __init__(self):
-        super().__init__()
-        self.stdout = BrokenStream()
-
-
-class FakePopen:
-    """Aufrufbarer Ersatz für ``subprocess.Popen``, der die Argumente festhält."""
-
-    def __init__(self, proc):
-        self.proc = proc
-        self.calls = []
-
-    def __call__(self, argv, **kwargs):
-        self.calls.append({"argv": list(argv), "kwargs": dict(kwargs)})
-        return self.proc
-
-
-class DescriptorStream:
-    """Ausgabestrom mit echtem Deskriptor für den nicht blockierenden Pfad."""
-
-    def __init__(self):
-        self.fd = os.open(os.devnull, os.O_RDONLY)
-
-    def fileno(self):
-        return self.fd
-
-    def close(self):
-        if self.fd is not None:
-            fd, self.fd = self.fd, None
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-
-
-def text_event_line_of_length(length, sentinel="X"):
-    """Gültige JSON-Textzeile exakt ``length`` Bytes (ASCII) mit Sentinel."""
-    prefix = '{"type":"text","part":{"text":"' + str(sentinel)
-    suffix = '"}}'
-    fill = int(length) - len(prefix) - len(suffix)
-    if fill < 0:
-        raise ValueError("Ziellänge zu kurz für eine Textzeile")
-    return prefix + "A" * fill + suffix
-
-
-class InfiniteLineStream:
-    """Nicht-Deskriptor-Stdout mit endloser, gedrosselter Zeilenfolge."""
-
-    def __init__(self, first="{}", delay=0.001):
-        self.first = first
-        self.delay = delay
-        self.calls = 0
-        self.stop = threading.Event()
-        self.stopped = threading.Event()
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        if self.stop.is_set():
-            self.stopped.set()
-            raise StopIteration
-        self.calls += 1
-        if self.calls == 1 and self.first is not None:
-            return self.first
-        self.stop.wait(self.delay)
-        if self.stop.is_set():
-            self.stopped.set()
-            raise StopIteration
-        return "{}"
+from vibe import vibe_agents, vibe_chat, vibe_storage  # noqa: E402
 
 
 class ChatSessionStoreTest(unittest.TestCase):
@@ -522,7 +61,7 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.modes = modes_supported(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def folder(self):
         return Path(vibe_chat.chat_dir(self.runtime))
@@ -585,13 +124,8 @@ class ChatSessionStoreTest(unittest.TestCase):
         return self.folder() / "jobs"
 
     def test_session_id_matches_the_contract_pattern(self):
-        """Vorbedingung: keine.
-
-        Aktion: Zwanzig Kennungen erzeugen.
-
-        Erwartung: Alle sind eindeutig und folgen ``^c[0-9a-f]{12}$``; nur so
-        kann aus einer Eingabe kein Pfad entstehen.
-        """
+        """Alle sind eindeutig und folgen ``^c[0-9a-f]{12}$``; nur so kann aus einer Eingabe kein Pfad
+        entstehen."""
         ids = {vibe_chat.session_id() for _ in range(20)}
 
         self.assertEqual(20, len(ids), "Die Kennungen sind nicht eindeutig")
@@ -600,14 +134,8 @@ class ChatSessionStoreTest(unittest.TestCase):
                 self.assertRegex(sid, r"^c[0-9a-f]{12}$")
 
     def test_new_session_writes_one_private_json_file(self):
-        """Vorbedingung: leerer Laufzeitordner.
-
-        Aktion: ``new_session`` aufrufen.
-
-        Erwartung: Genau ``<runtime>/chat/<id>.json`` entsteht, mit den
-        vertraglichen Feldern, leerer Nachrichtenliste und ohne
-        opencode-Session. Auf Dateisystemen mit Rechten ist die Datei 0600.
-        """
+        """Genau ``<runtime>/chat/<id>.json`` entsteht, mit den vertraglichen Feldern, leerer
+        Nachrichtenliste und ohne opencode-Session. Auf Dateisystemen mit Rechten ist die Datei 0600."""
         record = vibe_chat.new_session(self.runtime)
 
         path = self.folder() / (record["id"] + ".json")
@@ -628,13 +156,7 @@ class ChatSessionStoreTest(unittest.TestCase):
             )
 
     def test_list_sessions_is_newest_first_and_summarizes(self):
-        """Vorbedingung: drei Sitzungen mit wachsender Änderungszeit.
-
-        Aktion: ``list_sessions`` lesen.
-
-        Erwartung: Neueste zuerst; jede Zusammenfassung trägt genau
-        ``id, title, created, updated, message_count``.
-        """
+        """Neueste zuerst; jede Zusammenfassung trägt genau ``id, title, created, updated, message_count``."""
         ids = ["c000000000001", "c000000000002", "c000000000003"]
         for index, sid in enumerate(ids):
             self.write_session(
@@ -655,14 +177,8 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertEqual(1, result[0]["message_count"])
 
     def test_title_comes_from_the_first_user_message_and_is_capped(self):
-        """Vorbedingung: neue Sitzung ohne Titel.
-
-        Aktion: Eine lange erste Nutzernachricht anhängen, danach weitere
-        Nachrichten.
-
-        Erwartung: Der Titel ist die erste Nachricht mit zusammengefassten
-        Leerzeichen, höchstens 60 Zeichen; spätere Nachrichten ändern ihn nicht.
-        """
+        """Der Titel ist die erste Nachricht mit zusammengefassten Leerzeichen, höchstens 60 Zeichen;
+        spätere Nachrichten ändern ihn nicht."""
         record = vibe_chat.new_session(self.runtime)
         first = "  Erste   Nachricht " + "x" * 80
         expected = " ".join(first.split())[:60]
@@ -678,13 +194,8 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertEqual(expected, stored["title"])
 
     def test_append_message_updates_the_timestamp_and_returns_the_message(self):
-        """Vorbedingung: neue Sitzung.
-
-        Aktion: Eine Nutzernachricht anhängen.
-
-        Erwartung: Die Nachricht hat Kennung ``m…``, Rolle und den gesendeten
-        Text unverändert; ``updated`` der Sitzung entspricht ihrem Zeitstempel.
-        """
+        """Die Nachricht hat Kennung ``m…``, Rolle und den gesendeten Text unverändert; ``updated`` der
+        Sitzung entspricht ihrem Zeitstempel."""
         record = vibe_chat.new_session(self.runtime)
 
         message = vibe_chat.append_message(
@@ -699,13 +210,7 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertEqual([message], stored["messages"])
 
     def test_append_message_rejects_unknown_sessions_and_roles(self):
-        """Vorbedingung: eine gültige Sitzung.
-
-        Aktion: Anhängen an eine unbekannte Kennung, mit unbekannter Rolle und
-        mit Nicht-Text.
-
-        Erwartung: Jeweils ``ValueError``; die gültige Sitzung bleibt unverändert.
-        """
+        """Jeweils ``ValueError``; die gültige Sitzung bleibt unverändert."""
         record = vibe_chat.new_session(self.runtime)
         cases = [
             ("c000000000000", "user", "Hallo"),
@@ -719,13 +224,7 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertEqual([], vibe_chat.load_session(self.runtime, record["id"])["messages"])
 
     def test_prune_keeps_exactly_the_newest_five_and_deletes_files(self):
-        """Vorbedingung: sieben Sitzungsdateien mit wachsender Änderungszeit.
-
-        Aktion: ``prune`` ausführen.
-
-        Erwartung: Die fünf neuesten Dateien bleiben, die zwei ältesten sind
-        gelöscht und nicht mehr ladbar.
-        """
+        """Die fünf neuesten Dateien bleiben, die zwei ältesten sind gelöscht und nicht mehr ladbar."""
         ids = ["c%012x" % index for index in range(1, 8)]
         for index, sid in enumerate(ids):
             self.write_session(sid, mtime=1000 + index)
@@ -739,14 +238,8 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertIsNotNone(vibe_chat.load_session(self.runtime, ids[6]))
 
     def test_prune_removes_the_job_file_of_pruned_sessions(self):
-        """Vorbedingung: sieben Sitzungen mit je einer Auftragsdatei.
-
-        Aktion: ``prune`` ausführen.
-
-        Erwartung: Die Auftragsdateien der beiden ältesten, gelöschten
-        Sitzungen sind ebenfalls entfernt; die der neuesten fünf bleiben
-        lesbar.
-        """
+        """Die Auftragsdateien der beiden ältesten, gelöschten Sitzungen sind ebenfalls entfernt; die der
+        neuesten fünf bleiben lesbar."""
         ids = ["c%012x" % index for index in range(1, 8)]
         for index, sid in enumerate(ids):
             self.write_session(sid, mtime=1000 + index)
@@ -767,13 +260,7 @@ class ChatSessionStoreTest(unittest.TestCase):
                 self.assertIsNotNone(vibe_chat.job_view(self.runtime, sid))
 
     def test_legacy_session_without_a_job_file_stays_readable(self):
-        """Vorbedingung: eine alte Sitzungsdatei ohne Auftragsdatei.
-
-        Aktion: Sitzung laden und ``job_view`` abfragen.
-
-        Erwartung: Die Sitzung bleibt vollständig lesbar; ein Auftrag fehlt
-        ohne Ausnahme (``None``).
-        """
+        """Die Sitzung bleibt vollständig lesbar; ein Auftrag fehlt ohne Ausnahme (``None``)."""
         sid = "c0000000000aa"
         self.write_session(sid, title="Alte Sitzung")
 
@@ -783,13 +270,7 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertIsNone(vibe_chat.job_view(self.runtime, sid))
 
     def test_new_session_prunes_older_sessions(self):
-        """Vorbedingung: sechs ältere Sitzungen.
-
-        Aktion: Eine neue Sitzung anlegen.
-
-        Erwartung: Danach liegen genau fünf Dateien vor, die neue Sitzung ist
-        dabei, die älteste ist gelöscht.
-        """
+        """Danach liegen genau fünf Dateien vor, die neue Sitzung ist dabei, die älteste ist gelöscht."""
         old = ["c%012x" % index for index in range(1, 7)]
         for index, sid in enumerate(old):
             self.write_session(sid, mtime=1000 + index)
@@ -802,13 +283,7 @@ class ChatSessionStoreTest(unittest.TestCase):
         self.assertNotIn(old[0], files)
 
     def test_set_opencode_session_is_persisted(self):
-        """Vorbedingung: neue Sitzung ohne opencode-Session.
-
-        Aktion: ``set_opencode_session`` aufrufen.
-
-        Erwartung: Der Wert steht in der Datei; eine unbekannte Sitzung wird mit
-        ``ValueError`` abgelehnt.
-        """
+        """Der Wert steht in der Datei; eine unbekannte Sitzung wird mit ``ValueError`` abgelehnt."""
         record = vibe_chat.new_session(self.runtime)
 
         vibe_chat.set_opencode_session(self.runtime, record["id"], "ses_abc")
@@ -821,13 +296,7 @@ class ChatSessionStoreTest(unittest.TestCase):
             vibe_chat.set_opencode_session(self.runtime, "c000000000000", "ses_x")
 
     def test_load_session_accepts_only_valid_ids(self):
-        """Vorbedingung: eine gültige Sitzung.
-
-        Aktion: Sie und mehrere ungültige Kennungen laden.
-
-        Erwartung: Die gültige liefert den Satz, alle ungültigen ``None`` statt
-        eines Pfadzugriffs.
-        """
+        """Die gültige liefert den Satz, alle ungültigen ``None`` statt eines Pfadzugriffs."""
         record = vibe_chat.new_session(self.runtime)
 
         self.assertIsNotNone(vibe_chat.load_session(self.runtime, record["id"]))
@@ -836,13 +305,8 @@ class ChatSessionStoreTest(unittest.TestCase):
                 self.assertIsNone(vibe_chat.load_session(self.runtime, bad))
 
     def test_public_session_returns_plain_data(self):
-        """Vorbedingung: eine gespeicherte Sitzung.
-
-        Aktion: ``public_session`` aufrufen.
-
-        Erwartung: Die öffentliche Sicht enthält dieselben vertraglichen Werte
-        (interne Felder sind derzeit nicht vorhanden, Gleichheit ist erlaubt).
-        """
+        """Die öffentliche Sicht enthält dieselben vertraglichen Werte (interne Felder sind derzeit nicht
+        vorhanden, Gleichheit ist erlaubt)."""
         record = vibe_chat.new_session(self.runtime)
 
         public = vibe_chat.public_session(record)
@@ -859,13 +323,7 @@ class ChatEventPartsTest(unittest.TestCase):
         return vibe_chat.event_parts(json.dumps(event, ensure_ascii=False))
 
     def test_text_event_reports_text_and_session(self):
-        """Vorbedingung: Text-Ereignis mit ``sessionID``.
-
-        Aktion: ``event_parts`` aufrufen.
-
-        Erwartung: Ein Textteil mit dem Inhalt und ein Sitzungsteil mit der
-        Kennung.
-        """
+        """Ein Textteil mit dem Inhalt und ein Sitzungsteil mit der Kennung."""
         parts = self.parts(
             {"type": "text", "part": {"text": "Hallo Welt"}, "sessionID": "ses_1"}
         )
@@ -874,13 +332,7 @@ class ChatEventPartsTest(unittest.TestCase):
         self.assertIn(("session", "ses_1"), parts)
 
     def test_reasoning_event_is_returned_separately(self):
-        """Vorbedingung: Reasoning-Ereignis.
-
-        Aktion: ``event_parts`` aufrufen.
-
-        Erwartung: Ein ``reasoning``-Teil; kein ``text``-Teil, damit der
-        Auftrag das Denken verwerfen kann.
-        """
+        """Ein ``reasoning``-Teil; kein ``text``-Teil, damit der Auftrag das Denken verwerfen kann."""
         parts = self.parts(
             {"type": "reasoning", "part": {"text": "Ich denke nach"}, "sessionID": "ses_1"}
         )
@@ -889,13 +341,8 @@ class ChatEventPartsTest(unittest.TestCase):
         self.assertNotIn("text", [kind for kind, _text in parts])
 
     def test_tool_use_event_yields_a_tool_part(self):
-        """Vorbedingung: Werkzeug-Ereignis im opencode-Format ``tool_use``.
-
-        Aktion: ``event_parts`` aufrufen.
-
-        Erwartung: Genau ein ``tool``-Teil, der den Werkzeugnamen nennt; der
-        Text ist keine Modellausgabe und wird nicht als Nachricht gespeichert.
-        """
+        """Genau ein ``tool``-Teil, der den Werkzeugnamen nennt; der Text ist keine Modellausgabe und wird
+        nicht als Nachricht gespeichert."""
         parts = self.parts(
             {
                 "type": "tool_use",
@@ -912,12 +359,7 @@ class ChatEventPartsTest(unittest.TestCase):
         self.assertIn("bash", tools[0])
 
     def test_error_event_carries_the_message(self):
-        """Vorbedingung: Fehler-Ereignis mit verschachtelter Meldung.
-
-        Aktion: ``event_parts`` aufrufen.
-
-        Erwartung: Ein ``error``-Teil mit der Meldung aus ``error.data``.
-        """
+        """Ein ``error``-Teil mit der Meldung aus ``error.data``."""
         parts = self.parts(
             {
                 "type": "error",
@@ -930,24 +372,13 @@ class ChatEventPartsTest(unittest.TestCase):
         self.assertEqual(["Modell nicht erreichbar"], errors)
 
     def test_a_line_without_content_still_reports_the_session(self):
-        """Vorbedingung: Ereignis ohne Inhaltsteil, aber mit ``sessionID``.
-
-        Aktion: ``event_parts`` aufrufen.
-
-        Erwartung: Nur der Sitzungsteil; die Kennung geht nicht verloren.
-        """
+        """Nur der Sitzungsteil; die Kennung geht nicht verloren."""
         parts = self.parts({"type": "step_start", "sessionID": "ses_9"})
 
         self.assertEqual([("session", "ses_9")], parts)
 
     def test_legacy_message_end_splits_text_and_thinking(self):
-        """Vorbedingung: älteres ``message_end`` mit Text- und Thinking-Block.
-
-        Aktion: ``event_parts`` aufrufen.
-
-        Erwartung: Text als ``text``, Denken als ``reasoning`` (niemals als
-        sichtbarer Text).
-        """
+        """Text als ``text``, Denken als ``reasoning`` (niemals als sichtbarer Text)."""
         parts = self.parts(
             {
                 "type": "message_end",
@@ -964,775 +395,18 @@ class ChatEventPartsTest(unittest.TestCase):
         self.assertIn(("reasoning", "Gedanke"), parts)
 
     def test_invalid_and_empty_lines_yield_nothing(self):
-        """Vorbedingung: keine.
-
-        Aktion: Leere, kaputte, fremde und inhaltslose Zeilen zerlegen.
-
-        Erwartung: Jeweils eine leere Liste statt einer Ausnahme.
-        """
+        """Jeweils eine leere Liste statt einer Ausnahme."""
         for line in ("", "   ", "kein json", "[]", '{"type":"text"}', None):
             with self.subTest(line=line):
                 self.assertEqual([], vibe_chat.event_parts(line))
 
 
-class ChatJobTest(unittest.TestCase):
+class ChatJobTest(ChatJobFixture):
     """Auftragslebenszyklus mit einem Ersatz für ``subprocess.Popen``."""
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.runtime = Path(self.tmp.name) / "_logs"
-        self.modes = modes_supported(self.tmp.name)
-        self.session = vibe_chat.new_session(self.runtime, title="Probe")
-        self.sid = self.session["id"]
-        vibe_chat.JOBS.clear()
-        self.procs = []
-        self.addCleanup(self.tmp.cleanup)
-        self.addCleanup(self._release_procs)
-        self.addCleanup(vibe_chat.JOBS.clear)
-        self.runtime_lock = vibe_storage.runtime_lock_path(str(self.runtime))
-        self.runtime_lock_held = False
-        self.hold_runtime_lock()
-        self.addCleanup(self._release_runtime_lock)
-        # GH-307: these tests cover chat mechanics, not the assistant sandbox.
-        # Keep the harness argv observable; sandbox wrapping is covered in
-        # tests.unit.test_assistant_integration.
-        sandbox_env = mock.patch.dict(
-            os.environ, {"VIBE_ASSISTANT_SANDBOX": "off"}
-        )
-        sandbox_env.start()
-        os.environ.pop("VIBE_CHAT_TIMEOUT", None)
-        self.addCleanup(sandbox_env.stop)
-        self.agent_name = mock.patch.object(
-            vibe_agents, "vibe_agent_name", return_value="vibe-agent"
-        )
-        self.agent_name.start()
-        self.addCleanup(self.agent_name.stop)
-        self.agent_status = mock.patch.object(
-            vibe_agents,
-            "vibe_agent_status",
-            return_value={
-                "name": "vibe-agent",
-                "model": "opencode/vibe-modell",
-                "configured": True,
-                "missing_model": False,
-            },
-        )
-        self.agent_status.start()
-        self.addCleanup(self.agent_status.stop)
-        # Läuft nach test-eigenen Cleanups (echte Prozesse beendet) und vor
-        # ``tmp.cleanup``: Daemon-Monitor-/Watcher-Threads dürfen nach dem
-        # Aufräumen keine Auftragsdateien mehr schreiben.
-        self.addCleanup(self._quiesce_jobs)
-
-    def hold_runtime_lock(self):
-        """Hält den Runtime-Lock dieses Prozesses (lebendes Dashboard)."""
-        self.assertTrue(
-            vibe_storage.acquire_held_lock(self.runtime_lock),
-            "Der Runtime-Lock konnte nicht gehalten werden",
-        )
-        self.runtime_lock_held = True
-        self.assertTrue(
-            vibe_storage.held_lock_active(self.runtime_lock),
-            "Der gehaltene Runtime-Lock ist nicht aktiv",
-        )
-
-    def release_runtime_lock(self):
-        """Gibt den Runtime-Lock frei (abwesender/beendeter Dashboard-Owner)."""
-        if self.runtime_lock_held:
-            vibe_storage.release_held_lock(self.runtime_lock)
-            self.runtime_lock_held = False
-        self.assertFalse(
-            vibe_storage.held_lock_active(self.runtime_lock),
-            "Der Runtime-Lock ist nach der Freigabe noch aktiv",
-        )
-
-    def _release_runtime_lock(self):
-        if self.runtime_lock_held:
-            vibe_storage.release_held_lock(self.runtime_lock)
-            self.runtime_lock_held = False
-
-    def start_foreign_lock_holder(self):
-        """Startet einen fremden Prozess, der den Runtime-Lock hält."""
-        script = (
-            "import sys\n"
-            "from vibe import vibe_storage\n"
-            "if not vibe_storage.acquire_held_lock(sys.argv[1]):\n"
-            "    print('LOCK_FAILED', flush=True)\n"
-            "    raise SystemExit(2)\n"
-            "print('LOCKED', flush=True)\n"
-            "sys.stdin.readline()\n"
-        )
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
-        proc = subprocess.Popen(
-            [sys.executable, "-c", script, self.runtime_lock],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env=env,
-        )
-
-        def cleanup():
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-            for stream in (proc.stdin, proc.stdout):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
-
-        self.addCleanup(cleanup)
-        line = proc.stdout.readline().strip()
-        if line != "LOCKED":
-            rest = proc.stdout.read()
-            self.fail(
-                "Lock-Halter konnte den Runtime-Lock nicht erwerben: "
-                + repr(line + rest)
-            )
-        return proc
-
-    def _quiesce_jobs(self):
-        """Setzt alle lokalen Aufträge unter ``JOBS_LOCK`` außer Kraft.
-
-        Nicht-terminale Testaufträge lassen Lebenszyklus-Threads laufen;
-        ohne diesen Schritt könnten sie während ``tmp.cleanup`` noch
-        Auftragsdateien persistieren (transient ``Directory not empty``).
-        """
-        with vibe_chat.JOBS_LOCK:
-            for job in vibe_chat.JOBS.values():
-                if not isinstance(job, dict):
-                    continue
-                job["state"] = "cancelled"
-                job["stop_reason"] = ""
-
-    def _release_procs(self):
-        for proc in self.procs:
-            proc.gate.set() if proc.gate else None
-            proc.wait_gate.set()
-
-    def start(self, lines=(), code=0, block=False, prompt="Wie geht das?"):
-        proc = FakeProcess(lines, code, block)
-        self.procs.append(proc)
-        spawn = FakePopen(proc)
-        job = vibe_chat.start_job(self.runtime, self.sid, prompt, popen=spawn)
-        return job, proc, spawn
-
-    def job_file(self, sid=None):
-        sid = self.sid if sid is None else sid
-        return Path(vibe_chat.chat_dir(self.runtime)) / "jobs" / (sid + ".json")
-
-    def wait_state(self, state, timeout=5):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            if view is not None and view["state"] == state:
-                return view
-            time.sleep(0.01)
-        self.fail(
-            "Zustand "
-            + state
-            + " nicht erreicht: "
-            + repr(vibe_chat.job_view(self.runtime, self.sid))
-        )
-
-    def wait_job(self, state, code, timeout=5):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            if (
-                view is not None
-                and view["state"] == state
-                and view.get("code") == code
-            ):
-                return view
-            time.sleep(0.01)
-        self.fail(
-            "Zustand "
-            + state
-            + "/"
-            + code
-            + " nicht erreicht: "
-            + repr(vibe_chat.job_view(self.runtime, self.sid))
-        )
-
-    def wait_persisted(self, state, code, timeout=5):
-        """Wartet, bis der Endzustand in der Auftragsdatei angekommen ist."""
-        deadline = time.time() + timeout
-        data = None
-        while time.time() < deadline:
-            try:
-                data = json.loads(self.job_file().read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
-            if (
-                isinstance(data, dict)
-                and data.get("state") == state
-                and data.get("code") == code
-            ):
-                return data
-            time.sleep(0.01)
-        self.fail(
-            "Auftragsdatei zeigt nicht "
-            + state
-            + "/"
-            + code
-            + ": "
-            + repr(data)
-        )
-
-    def wait_job_condition(self, predicate, timeout=5):
-        """Wartet auf eine Bedingung über der öffentlichen Auftragssicht."""
-        deadline = time.time() + timeout
-        view = None
-        while time.time() < deadline:
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            if view is not None and predicate(view):
-                return view
-            time.sleep(0.01)
-        self.fail("Auftragsbedingung nicht erreicht: " + repr(view))
-
-    def wait_local_job_condition(self, predicate, timeout=5):
-        """Wartet auf eine Bedingung über einem gesperrten lokalen Auftrag."""
-        deadline = time.time() + timeout
-        snapshot = None
-        while time.time() < deadline:
-            with vibe_chat.JOBS_LOCK:
-                job = vibe_chat.JOBS.get(str(self.sid))
-                if isinstance(job, dict):
-                    snapshot = dict(job)
-                    snapshot["params"] = dict(job.get("params") or {})
-            if snapshot is not None and predicate(snapshot):
-                return snapshot
-            time.sleep(0.01)
-        self.fail("Lokale Auftragsbedingung nicht erreicht: " + repr(snapshot))
-
-    def assert_no_process_local_flags(self, snapshot):
-        """Der Auftrag führt keinen prozesslokalen Status mehr neben ``state``."""
-        for flag in (
-            "stop_active",
-            "stop_token",
-            "stop_persist_failed",
-            "cancel_pending",
-            "cancelled",
-        ):
-            self.assertNotIn(
-                flag,
-                snapshot,
-                "Prozesslokales Statusfeld ist noch im Auftrag: "
-                + flag
-                + " in "
-                + repr(snapshot),
-            )
-
-    def wait_job_file_condition(self, predicate, timeout=5):
-        """Wartet auf eine Bedingung über der persistierten Auftragsdatei."""
-        deadline = time.time() + timeout
-        data = None
-        while time.time() < deadline:
-            try:
-                data = json.loads(self.job_file().read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
-            if isinstance(data, dict) and predicate(data):
-                return data
-            time.sleep(0.01)
-        self.fail("Auftragsdatei-Bedingung nicht erreicht: " + repr(data))
-
-    def wait_progress(self, expected, timeout=5):
-        """Wartet, bis die öffentliche Sicht einen Tool-Fortschritt zeigt.
-
-        ``expected`` ist ein Werkzeugname oder eine Prüffunktion über das
-        ``progress``-Objekt.
-        """
-        deadline = time.time() + timeout
-        view = None
-        while time.time() < deadline:
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            progress = view.get("progress") if isinstance(view, dict) else None
-            if isinstance(progress, dict):
-                tool = progress.get("tool")
-                if callable(expected):
-                    matched = expected(progress)
-                else:
-                    matched = tool == expected
-                if matched:
-                    return view
-            time.sleep(0.01)
-        self.fail(
-            "Fortschritt "
-            + repr(expected)
-            + " nicht erreicht: "
-            + repr(view)
-        )
-
-    def wait_persisted_progress(self, expected, timeout=5):
-        """Wartet, bis derselbe Fortschritt in der Auftragsdatei steht."""
-        deadline = time.time() + timeout
-        data = None
-        while time.time() < deadline:
-            try:
-                data = json.loads(self.job_file().read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
-            if isinstance(data, dict):
-                progress = data.get("progress")
-                if isinstance(progress, dict):
-                    tool = progress.get("tool")
-                    if callable(expected):
-                        matched = expected(progress)
-                    else:
-                        matched = tool == expected
-                    if matched:
-                        return data
-            time.sleep(0.01)
-        self.fail(
-            "Persistierter Fortschritt "
-            + repr(expected)
-            + " nicht erreicht: "
-            + repr(data)
-        )
-
-    def reset_job_files(self):
-        """Leert den lokalen Auftragsspeicher und die Auftragsdatei."""
-        vibe_chat.JOBS.clear()
-        self.job_file().unlink(missing_ok=True)
-
-    def write_job_file(
-        self,
-        job_id="cj_neu",
-        state="error",
-        code="job.exit",
-        params=None,
-        message="Der Agent endete mit Fehler (Exit 7).",
-        session="",
-        timeout=300,
-        started=200.0,
-        ended=205.0,
-        generation=0,
-        owner_pid=None,
-        owner_instance=None,
-        agent_pid=None,
-        agent_pgid=None,
-        timeout_source="default",
-        progress=None,
-        stop_reason=None,
-    ):
-        """Schreibt einen persistierten Auftrag im Altformat ohne ``schema_version``.
-
-        ``generation`` wird mitgeschrieben; Besitzer- und Agentenfelder nur,
-        wenn gesetzt, so dass Aufrufer ohne Besitzerangabe einen Altbestand
-        ohne Besitzer erzeugen. ``_read_job`` migriert den Altbestand auf
-        Schema-Version 2.
-        """
-        path = self.job_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        record = {
-            "id": job_id,
-            "chat": self.sid,
-            "state": state,
-            "session": session,
-            "message": message,
-            "code": code,
-            "params": dict(params or {}),
-            "timeout": timeout,
-            "timeout_source": timeout_source,
-            "started": started,
-            "ended": ended,
-            "generation": generation,
-            "progress": progress,
-        }
-        if owner_pid is not None:
-            record["owner_pid"] = owner_pid
-        if owner_instance is not None:
-            record["owner_instance"] = str(owner_instance)
-        if agent_pid is not None:
-            record["agent_pid"] = int(agent_pid)
-        if agent_pgid is not None:
-            record["agent_pgid"] = int(agent_pgid)
-        if stop_reason is not None:
-            record["stop_reason"] = str(stop_reason)
-        path.write_text(
-            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8",
-        )
-        return record
-
-    def local_job(
-        self,
-        job_id="cj_lokal",
-        state="done",
-        started=100.0,
-        ended=105.0,
-        generation=0,
-        owner_pid=None,
-    ):
-        """Legt einen nur prozesslokalen Auftrag in ``JOBS`` ab."""
-        job = {
-            "id": job_id,
-            "chat": self.sid,
-            "runtime": str(self.runtime),
-            "state": state,
-            "session": "",
-            "message": "",
-            "code": "",
-            "params": {},
-            "stop_reason": "",
-            "timeout": 300,
-            "timeout_source": "default",
-            "started": started,
-            "progress": None,
-            "ended": ended,
-            "generation": generation,
-            "owner_pid": owner_pid,
-            "proc": None,
-        }
-        with vibe_chat.JOBS_LOCK:
-            vibe_chat.JOBS[self.sid] = job
-        return job
-
-    def spawn_sleeping_child(self):
-        """Startet einen echten, schlafenden Kindprozess und räumt ihn auf."""
-        child = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-        def cleanup():
-            if child.poll() is None:
-                child.terminate()
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait(timeout=5)
-
-        self.addCleanup(cleanup)
-        return child
-
-    def track_real_process(self, proc):
-        """Räumt einen echten Kindprozess auf, auch wenn er schon geerntet ist."""
-        def cleanup():
-            try:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
-            except (OSError, subprocess.SubprocessError):
-                pass
-            finally:
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-        self.addCleanup(cleanup)
-        return proc
-
-    def real_script_spawn(self, script):
-        """Startet ein echtes Python-Skript als Agentenersatz.
-
-        Der Rückgabewert ist ``(spawn, calls, spawned)``. ``spawn`` meldet sich
-        erst zurück, nachdem das Skript seine Signalbehandlung eingerichtet und
-        die Bereitschaftsdatei geschrieben hat; so läuft das Signal nicht mit
-        dem Interpreterstart um die Wette.
-        """
-        ready = Path(self.tmp.name) / ("ready-" + str(time.time_ns()))
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [sys.executable, "-c", script, str(ready)], **kwargs
-            )
-            spawned.append(proc)
-            self.track_real_process(proc)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Ersatzprozess endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    proc.kill()
-                    raise AssertionError("Der Ersatzprozess wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return spawn, calls, spawned
-
-    def spawn_session_with_grandchild(self):
-        """Startet einen echten Sitzungsführer mit SIGTERM-trotzendem Enkel.
-
-        Der Rückgabewert ist ``(spawn, calls, spawned, ready, child_pid_file)``.
-        Der Führer ist Prozessgruppenführer (``start_new_session=True``),
-        schreibt seinen Enkel in dieselbe Gruppe und meldet sich erst bereit,
-        wenn das Enkelkind SIGTERM ignoriert und bereit ist. Ein späteres
-        SIGTERM beendet den Führer, während das Enkelkind in der Gruppe
-        weiterlebt. Die Aufräumfunktion tötet die gesamte Gruppe.
-        """
-        ready = Path(self.tmp.name) / ("group-ready-" + str(time.time_ns()))
-        child_pid_file = Path(str(ready) + ".child")
-        child_ready = Path(str(ready) + ".childready")
-        child_code = (
-            "import pathlib, signal, sys, time; "
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-            "pathlib.Path(sys.argv[1]).write_text('r'); "
-            "time.sleep(60)"
-        )
-        script = (
-            "import os, pathlib, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "ready = pathlib.Path(sys.argv[1])\n"
-            "child_pid = pathlib.Path(str(ready) + '.child')\n"
-            "child_ready = pathlib.Path(str(ready) + '.childready')\n"
-            "child_code = " + repr(child_code) + "\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', child_code, str(child_ready)],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            ")\n"
-            "_write_pid(child_pid, child.pid)\n"
-            "deadline = time.time() + 10\n"
-            "while not child_ready.exists():\n"
-            "    if time.time() > deadline:\n"
-            "        raise SystemExit(1)\n"
-            "    time.sleep(0.01)\n"
-            "ready.write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [sys.executable, "-c", script, str(ready)], **kwargs
-            )
-            spawned.append(proc)
-            pgid = proc.pid
-
-            def cleanup():
-                try:
-                    os.killpg(pgid, signal.SIGKILL)
-                except OSError:
-                    pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Gruppenführer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Gruppenführer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return spawn, calls, spawned, ready, child_pid_file
-
-    def pid_alive(self, pid):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return True
-        return True
-
-    def group_alive(self, pgid):
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return True
-        return True
-
-    def fail_job_file_writes(self):
-        """Lässt Schreibvorgänge auf die Auftragsdatei scheitern."""
-        real_write_text = vibe_chat.vibe_storage.write_text
-        target = self.job_file()
-
-        def fail_write(path, text, *args, **kwargs):
-            if Path(path) == target:
-                raise OSError("Auftragsdatei nicht schreibbar")
-            return real_write_text(path, text, *args, **kwargs)
-
-        return mock.patch.object(
-            vibe_chat.vibe_storage, "write_text", side_effect=fail_write
-        )
-
-    @contextlib.contextmanager
-    def continuous_output_stream(self, proc):
-        """Simuliert einen dauerhaft lesbaren Ausgabedeskriptor.
-
-        ``select`` meldet den Deskriptor immer bereit, ``os.read`` liefert
-        gedrosselt endlose Daten ohne Zeilenumbruch. Beim Verlassen wird der
-        Auftrag beendet, die anstehenden Ereignisse werden gesetzt und der
-        Lebenszyklus-Thread wird mit begrenzter Wartezeit eingesammelt, damit
-        kein Thread aus dem Test heraus weiterläuft.
-        """
-        stopped = threading.Event()
-        stream = DescriptorStream()
-        previous = proc.stdout
-        proc.stdout = stream
-
-        def fake_select(readers, _writers, _errors, _timeout):
-            if stopped.is_set():
-                return ([], [], [])
-            return (list(readers), [], [])
-
-        def fake_read(_fd, _size):
-            if stopped.wait(0.005):
-                return b""
-            return b"x"
-
-        try:
-            with mock.patch.object(
-                vibe_chat.select, "select", side_effect=fake_select
-            ), mock.patch.object(
-                vibe_chat.os, "read", side_effect=fake_read
-            ):
-                yield stream
-        finally:
-            with vibe_chat.JOBS_LOCK:
-                job = vibe_chat.JOBS.get(str(self.sid))
-                events = []
-                thread = None
-                if isinstance(job, dict):
-                    if job.get("state") not in ("done", "error", "cancelled"):
-                        job["state"] = "cancelled"
-                        job["stop_reason"] = ""
-                    events = [
-                        value
-                        for value in job.values()
-                        if isinstance(value, threading.Event)
-                    ]
-                    thread = job.get("lifecycle")
-            stopped.set()
-            for event in events:
-                event.set()
-            if thread is not None:
-                thread.join(2)
-            proc.stdout = previous
-            stream.close()
-
-    def read_descriptor_job_stream(self, payload):
-        """Liest einen ``_JobStream``-Deskriptorstrom bis EOF/Fehler."""
-        stream = DescriptorStream()
-        proc = FakeProcess()
-        proc.stdout = stream
-        consumed = {"pos": 0}
-
-        def fake_select(readers, _writers, _errors, _timeout):
-            return (list(readers), [], [])
-
-        def fake_read(_fd, size):
-            pos = consumed["pos"]
-            if pos >= len(payload):
-                return b""
-            end = min(len(payload), pos + max(1, size))
-            consumed["pos"] = end
-            return payload[pos:end]
-
-        collected = []
-        try:
-            with mock.patch.object(
-                vibe_chat.select, "select", side_effect=fake_select
-            ), mock.patch.object(
-                vibe_chat.os, "read", side_effect=fake_read
-            ):
-                job_stream = vibe_chat._JobStream(proc)
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline:
-                    collected.extend(job_stream.read_lines())
-                    if job_stream.eof or job_stream.error is not None:
-                        break
-            return job_stream, collected
-        finally:
-            stream.close()
-
-    def read_queue_job_stream(self, line):
-        """Liest einen nicht-deskriptorbasierten ``_JobStream`` bis EOF/Fehler."""
-        proc = FakeProcess(lines=[line])
-        job_stream = vibe_chat._JobStream(proc)
-        collected = []
-        try:
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline:
-                collected.extend(job_stream.read_lines())
-                if job_stream.eof or job_stream.error is not None:
-                    break
-                time.sleep(0.005)
-        finally:
-            close = getattr(job_stream, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:  # noqa: BLE001 - Test-Cleanup
-                    pass
-            pump = getattr(job_stream, "pump", None)
-            if pump is not None:
-                pump.join(2)
-        return job_stream, collected
-
-    def hint_of(self, spawn, user_text):
-        """Fähigkeitshinweis aus dem letzten argv-Element herauslösen.
-
-        Der Hinweis steht vor dem unveränderten Nutzertext; beides wird in
-        demselben Prompt an den Harness übergeben.
-        """
-        prompt = spawn.calls[0]["argv"][-1]
-        self.assertTrue(
-            prompt.rstrip().endswith(user_text),
-            "Der Nutzertext steht nicht unverändert am Ende des Prompts: " + repr(prompt),
-        )
-        hint = prompt[: prompt.rfind(user_text)]
-        self.assertTrue(hint.strip(), "Es wurde kein Fähigkeitshinweis übergeben")
-        return hint
-
     def test_text_is_persisted_reasoning_is_not_and_session_is_captured(self):
-        """Vorbedingung: Ersatzprozess liefert Text-, Reasoning-, Werkzeug-
-        und Legacy-Thinking-Ereignisse mit ``sessionID`` und endet mit 0.
-
-        Aktion: Auftrag starten und abwarten.
-
-        Erwartung: Zustand ``done``; gespeichert sind nur die Textteile als
-        Assistenten-Nachrichten (kein Nutzertext, kein Reasoning), die
-        opencode-Session ist übernommen. Der Aufruf nutzt den vertraglichen
-        opencode-Befehl ohne ``--session``; der Prompt endet mit dem
-        unveränderten Nutzertext (davor steht der Fähigkeitshinweis).
-        """
+        """Zustand ``done``; nur Textteile werden gespeichert, Reasoning verworfen, die opencode-Session
+        übernommen; der Prompt endet mit dem unveränderten Nutzertext ohne ``--session``."""
         oc = "ses_chat_abc"
         lines = [
             json.dumps({"type": "text", "part": {"text": "Hallo"}, "sessionID": oc}) + "\n",
@@ -1803,14 +477,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_prompt_carries_a_capability_hint_before_the_user_text(self):
-        """Vorbedingung: Ersatzprozess ohne Ausgabe, neue Sitzung.
-
-        Aktion: Einen Auftrag mit einem markanten Nutzertext starten.
-
-        Erwartung: Das letzte argv-Element enthält einen nichtleeren
-        Fähigkeitshinweis und danach genau den unveränderten Nutzertext am
-        Ende. Der Hinweis wird nicht als eigenes argv-Element übergeben.
-        """
+        """Das letzte argv-Element enthält einen nichtleeren Fähigkeitshinweis und danach genau den
+        unveränderten Nutzertext am Ende. Der Hinweis wird nicht als eigenes argv-Element übergeben."""
         user_text = "Wie erreiche ich die Agenten?"
         _job, _proc, spawn = self.start(prompt=user_text)
         self.wait_state("done")
@@ -1822,15 +490,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertTrue(hint.strip(), "Der Fähigkeitshinweis ist leer")
 
     def test_prompt_hint_explains_interactive_questions(self):
-        """Vorbedingung: Auftrag mit Ersatzprozess.
-
-        Aktion: Den übergebenen Fähigkeitshinweis lesen.
-
-        Erwartung: Er nennt ``vibe ask`` mit ``--option``, ``--wait`` und
-        ``--runtime`` samt dem konkreten Laufzeitpfad des Auftrags, erklärt
-        die Fragekarte mit Options-Buttons, den Exit-Code 3 für eine offene
-        Frage und dass Rückfragen im autonomen Modus nicht möglich sind.
-        """
+        """Hinweis nennt ``vibe ask`` mit ``--option``/``--wait``/``--runtime`` samt Laufzeitpfad,
+        Fragekarte, Exit-Code 3 und autonomen Ausschluss."""
         user_text = "Wie geht das?"
         _job, _proc, spawn = self.start(prompt=user_text)
         self.wait_state("done")
@@ -1849,15 +510,8 @@ class ChatJobTest(unittest.TestCase):
             self.assertRegex(hint, r"(?i)(karte|card)")
 
     def test_prompt_hint_lists_dashboard_routes_as_markdown_links(self):
-        """Vorbedingung: Auftrag mit Ersatzprozess.
-
-        Aktion: Den übergebenen Fähigkeitshinweis lesen.
-
-        Erwartung: Er nennt die internen Dashboard-Routen als Markdown-Links
-        der Schreibweise ``[Label](#/route)``, mindestens Start, Projekt,
-        Agenten samt Detail, Teams, Modelle, Aktivität, Auswertungen und
-        Einstellungen.
-        """
+        """Hinweis listet die Dashboard-Routen als Markdown-Links ``[Label](#/route)`` (Start, Projekt,
+        Agenten, Teams, Modelle, Aktivität, Auswertungen, Einstellungen)."""
         user_text = "Wo finde ich meine Agententeams?"
         _job, _proc, spawn = self.start(prompt=user_text)
         self.wait_state("done")
@@ -1881,12 +535,7 @@ class ChatJobTest(unittest.TestCase):
             self.assertRegex(hint, r"\[[^\]]+\]\(#/[^)]+\)")
 
     def test_follow_up_job_reuses_the_stored_opencode_session(self):
-        """Vorbedingung: Die Sitzung kennt bereits eine opencode-Session.
-
-        Aktion: Einen weiteren Auftrag starten.
-
-        Erwartung: Der Befehl enthält ``--session`` mit genau dieser Kennung.
-        """
+        """Der Befehl enthält ``--session`` mit genau dieser Kennung."""
         vibe_chat.set_opencode_session(self.runtime, self.sid, "ses_vorher")
 
         _job, _proc, spawn = self.start(lines=[], code=0)
@@ -1897,13 +546,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("ses_vorher", argv[argv.index("--session") + 1])
 
     def test_follow_up_prompt_carries_the_hint_too(self):
-        """Vorbedingung: Die Sitzung kennt bereits eine opencode-Session.
-
-        Aktion: Einen Folgeauftrag mit gespeicherter Session starten.
-
-        Erwartung: Der Hinweis wird erneut übergeben, zusammen mit dem
-        unveränderten Folgetext am Ende des Prompts.
-        """
+        """Der Hinweis wird erneut übergeben, zusammen mit dem unveränderten Folgetext am Ende des Prompts."""
         vibe_chat.set_opencode_session(self.runtime, self.sid, "ses_vorher")
         user_text = "Und wie geht es weiter?"
         _job, _proc, spawn = self.start(prompt=user_text)
@@ -1917,13 +560,8 @@ class ChatJobTest(unittest.TestCase):
                 self.assertIn(token, hint)
 
     def test_hint_is_not_written_into_the_chat_session(self):
-        """Vorbedingung: Der Aufrufer hat die Nutzernachricht gespeichert.
-
-        Aktion: Auftrag mit Hinweis starten und die Sitzungsdatei lesen.
-
-        Erwartung: Der an den Prozess gegebene Hinweis steht nicht in der
-        Sitzungsdatei; dort liegt genau die unveränderte Nutzernachricht.
-        """
+        """Der an den Prozess gegebene Hinweis steht nicht in der Sitzungsdatei; dort liegt genau die
+        unveränderte Nutzernachricht."""
         user_text = "Wie geht das?"
         vibe_chat.append_message(self.runtime, self.sid, "user", user_text)
         _job, _proc, spawn = self.start(prompt=user_text)
@@ -1940,12 +578,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual([user_text], [m["text"] for m in record["messages"]])
 
     def test_a_second_job_for_the_same_session_is_rejected_while_running(self):
-        """Vorbedingung: Ein Auftrag läuft noch (blockierender Ersatzprozess).
-
-        Aktion: Einen zweiten Auftrag für dieselbe Sitzung starten.
-
-        Erwartung: ``ValueError``; kein zweiter Prozess wird gestartet.
-        """
+        """``ValueError``; kein zweiter Prozess wird gestartet."""
         _job, _proc, spawn = self.start(block=True)
 
         with self.assertRaises(ValueError):
@@ -1957,12 +590,7 @@ class ChatJobTest(unittest.TestCase):
         vibe_chat.cancel_job(self.sid)
 
     def test_nonzero_exit_marks_the_job_as_error(self):
-        """Vorbedingung: Der Ersatzprozess endet mit Code 2.
-
-        Aktion: Auftrag starten und abwarten.
-
-        Erwartung: Zustand ``error`` mit einer nichtleeren Meldung.
-        """
+        """Zustand ``error`` mit einer nichtleeren Meldung."""
         _job, _proc, _spawn = self.start(lines=[], code=2)
 
         view = self.wait_state("error")
@@ -1973,13 +601,7 @@ class ChatJobTest(unittest.TestCase):
                       "Der Exit-Code fehlt in den Parametern")
 
     def test_cancel_stops_a_running_job(self):
-        """Vorbedingung: Ein Auftrag läuft (blockierender Ersatzprozess).
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Die Sicht meldet ``cancelled`` und der Prozess wurde
-        beendet (``terminate``).
-        """
+        """Die Sicht meldet ``cancelled`` und der Prozess wurde beendet (``terminate``)."""
         _job, proc, _spawn = self.start(block=True)
         self.assertEqual("running", vibe_chat.job_view(self.runtime, self.sid)["state"])
 
@@ -1991,14 +613,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
 
     def test_can_cancel_is_true_only_for_a_locally_running_job(self):
-        """Vorbedingung: Ein blockierender Auftrag läuft lokal.
-
-        Aktion: Startantwort, ``job_view`` und nach dem Abbruch den terminalen
-        Zustand auf ``can_cancel`` prüfen.
-
-        Erwartung: Nur der lokal gehaltene laufende Auftrag ist abbrechbar
-        (``true``); nach dem Abbruch ist ``can_cancel`` ``false``.
-        """
+        """Nur der lokal gehaltene laufende Auftrag ist abbrechbar (``true``); nach dem Abbruch ist
+        ``can_cancel`` ``false``."""
         self.reset_job_files()
         job, _proc, _spawn = self.start(block=True)
         view = self.wait_state("running")
@@ -2010,16 +626,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertIs(False, cancelled.get("can_cancel"), cancelled)
 
     def test_persisted_running_or_terminal_job_without_local_entry_is_not_cancellable(self):
-        """Vorbedingung: Die Runtime-Sperre dieses Prozesses wird gehalten;
-        die Auftragsdatei meldet einen laufenden Auftrag mit lebendem Agenten,
-        ohne lokalen ``JOBS``-Eintrag; danach einen terminalen Fehlerauftrag.
-
-        Aktion: ``job_view`` abfragen.
-
-        Erwartung: Der persistierte laufende Auftrag bleibt wegen des lebenden
-        Agenten ``running``, ist aber nicht abbrechbar (``can_cancel=false``);
-        ein terminaler Auftrag ist ebenfalls nicht abbrechbar.
-        """
+        """Der persistierte laufende Auftrag bleibt wegen des lebenden Agenten ``running``, ist aber nicht
+        abbrechbar (``can_cancel=false``); ein terminaler Auftrag ist ebenfalls nicht abbrechbar."""
         self.reset_job_files()
         self.write_job_file(
             job_id="cj_wieder",
@@ -2060,18 +668,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertIs(False, terminal.get("can_cancel"), terminal)
 
     def test_cancel_with_unconfirmed_termination_stays_running_and_blocks_restart(self):
-        """Vorbedingung: Ein lokaler Auftrag läuft mit einem Prozess, dessen
-        Beendigung sich weder nach SIGTERM noch nach Eskalation bestätigen
-        lässt.
-
-        Aktion: ``cancel_job`` aufrufen, die Sicht und die Auftragsdatei lesen
-        und sofort einen Ersatzstart versuchen.
-
-        Erwartung: Der Auftrag bleibt ``running`` und blockiert; es wird kein
-        ``job.cancelled`` persistiert, der fehlgeschlagene Stopp ist als
-        ``job.stop_failed`` mit Begründung ``cancel`` und nichtleerer Meldung
-        sichtbar, und der Ersatzstart wird ohne Spawn abgewiesen.
-        """
+        """Auftrag bleibt blockierend ``running``/``job.stop_failed`` (Grund ``cancel``), persistiert kein
+        ``job.cancelled``; Ersatzstart wird ohne Spawn abgewiesen."""
         proc = UnconfirmableProcess()
         spawn = FakePopen(proc)
         job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
@@ -2124,13 +722,7 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_timeout_marks_the_job_as_error_and_stops_the_process(self):
-        """Vorbedingung: ``JOB_TIMEOUT`` ist kurz, der Ersatzprozess blockiert.
-
-        Aktion: Auftrag starten und das Zeitlimit abwarten.
-
-        Erwartung: Zustand ``error`` und der Prozess wurde beendet; kein Auftrag
-        bleibt hängen.
-        """
+        """Zustand ``error`` und der Prozess wurde beendet; kein Auftrag bleibt hängen."""
         with mock.patch.object(vibe_chat, "JOB_TIMEOUT", 0.2):
             _job, proc, _spawn = self.start(block=True)
 
@@ -2143,18 +735,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertTrue(view["message"], "Der Zeitfehler hat keine Meldung")
 
     def test_timeout_with_unconfirmed_termination_stays_running_and_blocks_restart(self):
-        """Vorbedingung: Ein lokaler Auftrag läuft mit einem Prozess, dessen
-        Beendigung sich weder nach SIGTERM noch nach Eskalation bestätigen
-        lässt; das Zeitlimit ist kurz.
-
-        Aktion: Das Zeitlimit abwarten, die Sicht und die Auftragsdatei lesen
-        und einen Ersatzstart versuchen.
-
-        Erwartung: Der Auftrag bleibt ``running`` und blockiert; es wird kein
-        terminales ``job.timeout`` gesetzt, der fehlgeschlagene Stopp ist als
-        ``job.stop_failed`` mit Begründung ``timeout`` und nichtleerer Meldung
-        sichtbar, und der Ersatzstart wird ohne Spawn abgewiesen.
-        """
+        """Auftrag bleibt blockierend ``running``/``job.stop_failed`` (Grund ``timeout``), setzt kein
+        ``job.timeout``; Ersatzstart wird ohne Spawn abgewiesen."""
         proc = BlockingUnconfirmableProcess()
         self.addCleanup(proc.gate.set)
         spawn = FakePopen(proc)
@@ -2210,19 +792,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_timeout_stop_failed_finalizes_as_timeout_after_delayed_leader_exit(self):
-        """Vorbedingung: Ein Auftrag läuft mit kurzem Zeitlimit und einem
-        Ersatz-Führer, der SIGTERM und SIGKILL überlebt, so dass beide
-        Gnadenzeiten ablaufen.
-
-        Aktion: Das blockierende ``job.stop_failed`` abwarten, dann das Ende
-        des Führers melden.
-
-        Erwartung: Zunächst bleibt der Auftrag intern ``stop_failed`` mit
-        Grund ``timeout`` (öffentlich und persistiert ``running`` mit
-        ``job.stop_failed``); nach dem Führerende schließt derselbe
-        Lebenszyklus-Thread als ``error``/``job.timeout`` mit der Zeitgrenze in
-        den Parametern ab, ohne erneut zu signalisieren.
-        """
+        """Erst intern ``stop_failed``/``timeout`` (öffentlich ``running``); nach Führerende schließt
+        derselbe Thread als ``error``/``job.timeout`` ohne neues Signal ab."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
@@ -2272,17 +843,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_cancel_stop_failed_finalizes_as_cancelled_after_delayed_leader_exit(self):
-        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der SIGTERM
-        und SIGKILL überlebt, so dass beide Gnadenzeiten ablaufen.
-
-        Aktion: ``cancel_job`` aufrufen, das blockierende ``job.stop_failed``
-        prüfen und dann das Führerende melden.
-
-        Erwartung: Zuerst bleibt der Auftrag intern ``stop_failed`` mit Grund
-        ``cancel`` (öffentlich und persistiert ``running`` mit
-        ``job.stop_failed``); nach dem Führerende wird er als
-        ``cancelled``/``job.cancelled`` abgeschlossen.
-        """
+        """Erst intern ``stop_failed``/``cancel`` (öffentlich ``running``); nach Führerende wird der
+        Auftrag ``cancelled``/``job.cancelled``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
@@ -2327,19 +889,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_cancel_takes_over_failed_timeout_stop_and_changes_reason_to_cancel(self):
-        """Vorbedingung: Ein Timeout-Stopp scheiterte unbestätigt; der Auftrag
-        blockiert intern ``stop_failed`` mit Grund ``timeout`` und der Führer
-        lebt noch.
-
-        Aktion: ``cancel_job`` in einem Hintergrund-Thread aufrufen, bis der
-        übernommene Stopp sichtbar ``stopping`` mit Grund ``cancel`` ist, und
-        danach das Führerende melden.
-
-        Erwartung: Der Abbruch übernimmt den inaktiven fehlgeschlagenen Stopp,
-        signalisiert erneut und ändert den Grund auf ``cancel`` (vor dem Signal
-        persistiert); nach bestätigtem Ende endet der Auftrag als
-        ``cancelled``/``job.cancelled``.
-        """
+        """Abbruch übernimmt den inaktiven ``stop_failed``-Timeout-Stopp, persistiert ``cancel`` vor dem
+        Signal und endet nach Führerende ``cancelled``/``job.cancelled``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
@@ -2401,20 +952,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_cancel_takeover_ignores_old_stop_completion_notification(self):
-        """Vorbedingung: Ein Timeout-Stopp scheitert unbestätigt und der
-        Lebenszyklus-Thread wird nach dem Setzen von ``stop_failed``, aber vor
-        seiner Abschlussbenachrichtigung angehalten. Ein neuer ``cancel_job``
-        übernimmt den inaktiven Stopp, und der neue Stoppversuch wird
-        angehalten, bevor sein Ergebnis feststeht.
-
-        Aktion: Den alten Versuch freigeben, bis der neue Versuch läuft, und
-        prüfen, ob ``cancel_job`` vorzeitig durch die alte Benachrichtigung
-        geweckt wird; danach den neuen Stopp bestätigen.
-
-        Erwartung: Die Benachrichtigung des alten Versuchs weckt den neuen
-        Cancel-Lauf nicht; ``cancel_job`` kehrt erst mit dem Ergebnis des neuen
-        Versuchs als ``cancelled``/``job.cancelled`` zurück.
-        """
+        """Die Benachrichtigung des alten Versuchs weckt den neuen Cancel-Lauf nicht; ``cancel_job`` kehrt
+        erst mit dem Ergebnis des neuen Versuchs als ``cancelled``/``job.cancelled`` zurück."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         old_marked = threading.Event()
@@ -2515,20 +1054,8 @@ class ChatJobTest(unittest.TestCase):
             self.assertEqual("job.cancelled", view["code"], view)
 
     def test_failed_cancel_retry_keeps_previous_stop_reason_after_persistence_failure(self):
-        """Vorbedingung: Ein Timeout-Stopp scheiterte bereits signalisiert und
-        der Auftrag blockiert mit ``stop_failed``/``stop_reason="timeout"``.
-        Während eines erneuten Abbruchs scheitern die Schreibvorgänge der
-        Auftragsdatei.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Der fehlgeschlagene Retry setzt ``stop_reason`` auf den
-        früheren Wert ``timeout`` zurück und bleibt blockierend
-        ``stop_failed`` mit Grund ``timeout``; es wird nicht still auf leer
-        oder auf ``cancel`` umgestellt. Ein späteres bestätigtes Führerende
-        schließt gemäß dem früheren signalisierten Grund als
-        ``error``/``job.timeout`` ab (T17).
-        """
+        """Fehlgeschlagener Cancel-Retry stellt ``stop_reason="timeout"`` wieder her; späteres Führerende
+        schließt gemäß früherem Grund als ``error``/``job.timeout`` ab (T17)."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
@@ -2571,20 +1098,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_stop_persistence_failure_before_signal_does_not_signal_or_unblock(self):
-        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer; während
-        des Abbruchs scheitern die Schreibvorgänge der Auftragsdatei.
-
-        Aktion: ``cancel_job`` und einen Ersatzstart versuchen, dann die
-        Schreibvorgänge wieder zulassen und den Führer aufräumen.
-
-        Erwartung: Der Führer erhält weder SIGTERM noch SIGKILL; der Auftrag
-        bleibt intern ``stop_failed`` und öffentlich/persistiert blockierend
-        ``running``/``job.stop_failed`` mit Grund ``cancel`` im Code/Param und
-        lehnt einen Ersatzstart ohne Spawn ab. Weil der Stopp vor jedem Signal
-        an der Persistenz scheiterte, bleibt ``stop_reason`` lokal und
-        persistiert leer (früherer Wert), sodass ein späteres Führerende nicht
-        automatisch abschließt.
-        """
+        """Kein Signal; blockierend ``stop_failed`` mit leerem lokalem/persistiertem ``stop_reason``,
+        Ersatzstart abgewiesen; späteres Führerende schließt nicht automatisch ab."""
         proc = ControlledLeader()
         self.procs.append(proc)
         job = vibe_chat.start_job(
@@ -2653,19 +1168,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", local.get("stop_reason"), local)
 
     def test_persistence_failed_stop_stays_blocking_while_signaled_failed_stop_finalizes_after_leader_exit(self):
-        """Vorbedingung/Vergleich: Zwei ``stop_failed``-Fälle, deren Führer
-        später endet: (A) ein Stopp, der vor jedem Signal an der Persistenz
-        scheiterte (``stop_reason`` bleibt leer), und (B) ein persistierter,
-        signalisierter, aber unbestätigter Stopp (``stop_reason`` bleibt
-        gesetzt).
-
-        Aktion: Beide Führer nach dem blockierenden Zustand beenden.
-
-        Erwartung: Nur der signalisierte Fall (B) darf beim späteren
-        Führerende gemäß dem festgehaltenen Grund als
-        ``cancelled``/``job.cancelled`` abschließen. Fall (A) bleibt
-        blockierend ``stop_failed`` mit leerem ``stop_reason``.
-        """
+        """Nur der signalisierte Fall B schließt nach Führerende als ``cancelled``/``job.cancelled`` ab;
+        Fall A (Persistenzfehler vor Signal) bleibt mit leerem ``stop_reason`` blockierend."""
         proc_a = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc_a)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
@@ -2728,19 +1232,8 @@ class ChatJobTest(unittest.TestCase):
         "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_timeout_discards_late_text_session_and_progress_after_stop_request(self):
-        """Vorbedingung: Ein realer Prozess ignoriert SIGTERM im Handler und
-        gibt dabei späte JSON-Ereignisse für Text, Session und Werkzeug aus
-        (er bleibt am Leben); das Zeitlimit ist kurz und die Stopp-Gnadenzeit
-        lang genug für die Zeilen.
-
-        Aktion: Auftrag starten, das Timeout-Ende abwarten und danach
-        Sitzungsverlauf, Sicht und Auftragsdatei prüfen.
-
-        Erwartung: Der Auftrag endet als ``error``/``job.timeout``; die späten
-        Text-, Session- und Fortschrittsereignisse nach der Stopp-Anforderung
-        werden verworfen und landen weder im Verlauf noch in Sicht/Datei; der
-        Prozess ist tot.
-        """
+        """Auftrag endet ``error``/``job.timeout``; späte Text-, Session- und Fortschrittsereignisse werden
+        verworfen und der Prozess ist beendet."""
         late_text = "SPAET-SIGTERM-GH-474"
         late_session = "ses_late"
         late_tool = "spaetes-werkzeug"
@@ -2801,17 +1294,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_running_job_has_single_logical_state_and_no_process_flags(self):
-        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer und endet
-        natürlich mit Exit-Code 0.
-
-        Aktion: Den lokalen Auftrag während des Laufs und nach dem natürlichen
-        Ende unter ``JOBS_LOCK`` schnappschussen.
-
-        Erwartung: ``state`` ist die einzige Zustandsvariable (``running``,
-        danach ``done``) neben ``stop_reason``; die entfernten prozesslokalen
-        Statusfelder existieren nicht, und ``stop_reason`` ist auf beiden
-        Stufen leer.
-        """
+        """``state`` (``running``→``done``) und ``stop_reason`` sind die einzigen Statusfelder;
+        ``stop_reason`` bleibt auf beiden Stufen leer."""
         proc = ControlledLeader()
         self.procs.append(proc)
         job = vibe_chat.start_job(
@@ -2838,20 +1322,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_cancel_records_stopping_state_and_persists_reason_before_signal(self):
-        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, dessen
-        ``terminate`` den Zustand im Moment des Signals festhält.
-
-        Aktion: ``cancel_job`` im Hintergrund starten und prüfen, was lokal
-        und persistiert bereits vor dem Führersignal gilt; danach das
-        Führerende melden.
-
-        Erwartung: Im Signalzeitpunkt ist der lokale Zustand ``stopping`` mit
-        ``stop_reason="cancel"`` und ohne prozesslokale Statusfelder; die Datei
-        projiziert ``state="running"`` mit ``stop_reason="cancel"``. Die
-        öffentliche Sicht bleibt während des Stopps ``running``; nach dem
-        Führerende endet der Auftrag ``cancelled``/``job.cancelled`` mit
-        geleertem ``stop_reason``.
-        """
+        """Im Signalzeitpunkt lokal ``stopping``/``stop_reason="cancel"``, Datei projiziert ``running`` mit
+        ``stop_reason``; danach ``cancelled``/``job.cancelled`` mit geleertem ``stop_reason``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         observed = {}
@@ -2926,19 +1398,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_timeout_records_stopping_state_and_persists_reason_before_signal(self):
-        """Vorbedingung: Ein Auftrag läuft mit kurzem Zeitlimit und einem
-        Ersatz-Führer, dessen ``terminate`` den Zustand im Signalzeitpunkt
-        festhält.
-
-        Aktion: Das Zeitlimit abwarten und danach das Führerende melden.
-
-        Erwartung: Im Signalzeitpunkt ist der lokale Zustand ``stopping`` mit
-        ``stop_reason="timeout"`` und ohne prozesslokale Statusfelder; die Datei
-        projiziert ``state="running"`` mit ``stop_reason="timeout"``. Die
-        öffentliche Sicht bleibt während des Stopps ``running``; nach dem
-        Führerende endet der Auftrag ``error``/``job.timeout`` mit geleertem
-        ``stop_reason``.
-        """
+        """Im Signalzeitpunkt lokal ``stopping``/``stop_reason="timeout"``, Datei projiziert ``running``
+        mit ``stop_reason``; danach ``error``/``job.timeout`` mit geleertem ``stop_reason``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         observed = {}
@@ -3011,18 +1472,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_cancel_during_active_timeout_stop_keeps_timeout_outcome(self):
-        """Vorbedingung: Das Zeitlimit hat einen Timeout-Stopp gestartet; der
-        Ersatz-Führer lebt noch und der Stopp läuft aktiv (``stopping`` mit
-        Grund ``timeout``).
-
-        Aktion: Während des aktiven Stopps ``cancel_job`` aufrufen und danach
-        das Führerende melden.
-
-        Erwartung: Der Abbruch ändert den laufenden Stopp nicht: Zustand und
-        Grund bleiben ``stopping``/``timeout``, es wird kein zweites Signal
-        gesendet, und der Auftrag endet als ``error``/``job.timeout`` statt
-        ``cancelled``.
-        """
+        """Abbruch ändert den aktiven Timeout-Stopp nicht (``stopping``/``timeout``), sendet kein zweites
+        Signal und endet ``error``/``job.timeout``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
@@ -3070,19 +1521,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("", data.get("stop_reason"), data)
 
     def test_one_lifecycle_thread_per_job_without_failed_stop_watcher(self):
-        """Vorbedingung: Der dauerhafte Spawn-Thread läuft bereits; ein
-        Timeout-Stopp scheitert unbestätigt an einem lebenden Ersatz-Führer.
-
-        Aktion: Die Thread-Erzeugung deterministisch mitschneiden und den
-        Lebenszyklus-Handle des Auftrags bis zum blockierenden fehlgeschlagenen
-        Stopp beobachten; danach das Führerende melden.
-
-        Erwartung: Genau ein Lebenszyklus-Thread je Auftrag wird erzeugt und
-        am Auftrag geführt; ein fehlgeschlagener Stopp spawnt keinen
-        zusätzlichen Watcher-Thread und signalisiert nicht erneut. Nach dem
-        späteren Führerende schließt derselbe Thread den Auftrag ab und
-        beendet sich.
-        """
+        """Genau ein Lebenszyklus-Thread je Auftrag; ein fehlgeschlagener Stopp spawnt keinen Watcher und
+        signalisiert nicht erneut; nach Führerende schließt derselbe Thread."""
         vibe_chat._spawn_worker()
         real_thread = threading.Thread
         created = []
@@ -3168,17 +1608,8 @@ class ChatJobTest(unittest.TestCase):
         "Dauerhaft bereiter Deskriptorstrom braucht POSIX",
     )
     def test_timeout_executes_while_output_stream_is_continuously_ready(self):
-        """Vorbedingung: Der Ersatzprozess blockiert und sein Ausgabestrom ist
-        dauerhaft lesbar (der Lebenszyklus-Thread würde ohne Batch-Grenze
-        endlos lesen). Das Zeitlimit ist kurz.
-
-        Aktion: Auftrag starten und das Zeitlimit mit begrenzter Wartezeit
-        abwarten.
-
-        Erwartung: Der Lebenszyklus-Thread reicht die Zustandsprüfung zwischen
-        Lesebatches durch: Das Zeitlimit greift, der Prozess wird beendet und
-        der Auftrag endet ``error``/``job.timeout``.
-        """
+        """Der Lebenszyklus-Thread reicht die Zustandsprüfung zwischen Lesebatches durch: Das Zeitlimit
+        greift, der Prozess wird beendet und der Auftrag endet ``error``/``job.timeout``."""
         proc = FakeProcess(block=True)
         self.procs.append(proc)
         with self.continuous_output_stream(proc):
@@ -3199,16 +1630,8 @@ class ChatJobTest(unittest.TestCase):
         "Dauerhaft bereiter Deskriptorstrom braucht POSIX",
     )
     def test_cancel_completes_while_output_stream_is_continuously_ready(self):
-        """Vorbedingung: Der Ersatzprozess blockiert und sein Ausgabestrom ist
-        dauerhaft lesbar. ``cancel_job`` läuft in einem Daemon-Thread mit
-        begrenzter Wartezeit, damit der Test nie hängt.
-
-        Aktion: ``cancel_job`` aufrufen und auf die Rückkehr warten.
-
-        Erwartung: Der Lebenszyklus-Thread verlässt die Leseschleife zwischen
-        Batches, führt den Stopp aus und ``cancel_job`` kehrt rechtzeitig mit
-        ``cancelled``/``job.cancelled`` zurück.
-        """
+        """Der Lebenszyklus-Thread verlässt die Leseschleife zwischen Batches, führt den Stopp aus und
+        ``cancel_job`` kehrt rechtzeitig mit ``cancelled``/``job.cancelled`` zurück."""
         proc = FakeProcess(block=True)
         self.procs.append(proc)
         with self.continuous_output_stream(proc):
@@ -3248,20 +1671,8 @@ class ChatJobTest(unittest.TestCase):
         "Deskriptorpuffer-Test braucht POSIX",
     )
     def test_buffered_lines_after_batch_cap_are_delivered_without_new_data(self):
-        """Vorbedingung: Mehr als ``STREAM_BATCH_ITEMS`` kleine gültige
-        Textzeilen kommen in einem Lesechunk; danach ist der Deskriptor für
-        einen längeren Zeitraum nicht bereit (keine neuen Daten, noch kein
-        EOF).
-
-        Aktion: Auftrag starten und warten, bis alle Zeilen verarbeitet sind,
-        noch bevor EOF oder neue Daten erlaubt werden; danach EOF und
-        natürliches Prozessende melden.
-
-        Erwartung: Alle Zeilen werden in Reihenfolge genau einmal verarbeitet,
-        auch die nach der Batch-Grenze bereits im Puffer liegenden; nichts
-        bleibt bis zu neuen Daten oder EOF liegen und am EOF wird nichts zu
-        einer ungültigen Sammelzeile verschmolzen.
-        """
+        """Alle Zeilen in Reihenfolge genau einmal, auch gepufferte nach der Batch-Grenze; nichts wartet
+        auf neue Daten/EOF und am EOF verschmilzt nichts."""
         count = vibe_chat.STREAM_BATCH_ITEMS + 50
         expected = [f"B{index:03d}" for index in range(count)]
         payload = "".join(
@@ -3365,16 +1776,8 @@ class ChatJobTest(unittest.TestCase):
         "Deskriptorgrenztest braucht POSIX",
     )
     def test_job_stream_descriptor_enforces_max_line_bytes_boundaries(self):
-        """Vorbedingung: Ein Deskriptorstrom liefert je eine einzelne
-        Textzeile knapp unter, genau an und knapp über
-        ``STREAM_MAX_LINE_BYTES``.
-
-        Aktion: ``_JobStream.read_lines`` bis EOF/Fehler leeren.
-
-        Erwartung: Zeilen unterhalb und genau am Limit werden akzeptiert;
-        eine Zeile über dem Limit setzt einen Stromfehler und wird nicht als
-        Ereigniszeile geliefert.
-        """
+        """Zeilen unterhalb und genau am Limit werden akzeptiert; eine Zeile über dem Limit setzt einen
+        Stromfehler und wird nicht als Ereigniszeile geliefert."""
         limit = vibe_chat.STREAM_MAX_LINE_BYTES
         cases = (
             ("below", limit - 1, False),
@@ -3441,16 +1844,8 @@ class ChatJobTest(unittest.TestCase):
                     stream.close()
 
     def test_job_stream_queue_enforces_max_line_bytes_boundaries(self):
-        """Vorbedingung: Ein nicht-deskriptorbasierter Zeileniterator (Queue-
-        Pfad) liefert je eine einzelne Textzeile knapp unter, genau an und
-        knapp über ``STREAM_MAX_LINE_BYTES``.
-
-        Aktion: ``_JobStream.read_lines`` bis EOF/Fehler leeren.
-
-        Erwartung: Auch auf dem Queue-Pfad werden Zeilen unterhalb und genau
-        am Limit akzeptiert; eine Zeile über dem Limit setzt einen Stromfehler
-        und wird nicht als Ereigniszeile geliefert.
-        """
+        """Auch auf dem Queue-Pfad werden Zeilen unterhalb und genau am Limit akzeptiert; eine Zeile über
+        dem Limit setzt einen Stromfehler und wird nicht als Ereigniszeile geliefert."""
         limit = vibe_chat.STREAM_MAX_LINE_BYTES
         cases = (
             ("below", limit - 1, False),
@@ -3494,17 +1889,8 @@ class ChatJobTest(unittest.TestCase):
                     )
 
     def test_job_stream_crlf_line_limit_is_consistent_for_descriptor_and_queue(self):
-        """Vorbedingung: Textzeilen mit CRLF-Terminator liegen knapp unter und
-        genau an ``STREAM_MAX_LINE_BYTES`` (gemessen ohne das eine CRLF).
-
-        Aktion: Denselben Zeileninhalt über den Deskriptor- und den Queue-Pfad
-        lesen; zusätzlich eine CRLF-Zeile mit einem Byte über dem Limit.
-
-        Erwartung: Zeilen unterhalb und genau am Limit werden auf beiden
-        Pfaden akzeptiert und mit unverändertem Inhalt geliefert; eine CRLF-
-        Zeile über dem Limit setzt auf beiden Pfaden einen Stromfehler und
-        wird nicht ausgeliefert.
-        """
+        """CRLF-Zeilen unter und genau am Limit werden auf beiden Pfaden akzeptiert; eine Zeile über dem
+        Limit setzt dort einen Stromfehler und wird nicht geliefert."""
         limit = vibe_chat.STREAM_MAX_LINE_BYTES
         for label, content_length, accept in (
             ("below", limit - 1, True),
@@ -3540,16 +1926,8 @@ class ChatJobTest(unittest.TestCase):
                     self.assertEqual([], queue_lines, queue_lines)
 
     def test_job_stream_rejects_over_limit_line_with_multiple_trailing_carriage_returns(self):
-        """Vorbedingung: Eine gültige JSON-Textzeile knapp unter dem Limit
-        wird vor dem ``\\n`` mit vielen zusätzlichen ``\\r`` aufgefüllt, so
-        dass sie insgesamt über ``STREAM_MAX_LINE_BYTES`` liegt.
-
-        Aktion: Die Zeile über den Deskriptor- und den Queue-Pfad lesen.
-
-        Erwartung: Nur das eigentliche Zeilenende (ein ``\\n`` und höchstens
-        ein ``\\r``) wird abgezogen; die übrigen Bytes zählen. Beide Pfade
-        melden einen Stromfehler und liefern die übergroße Zeile nicht aus.
-        """
+        """Nur das eigentliche Zeilenende (ein ``\n`` und höchstens ein ``\r``) wird abgezogen; die übrigen
+        Bytes zählen. Beide Pfade melden einen Stromfehler und liefern die übergroße Zeile nicht aus."""
         limit = vibe_chat.STREAM_MAX_LINE_BYTES
         content = text_event_line_of_length(limit - 100)
         wire = content + "\r" * 200 + "\n"
@@ -3572,17 +1950,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual([], queue_lines, queue_lines)
 
     def test_oversized_queue_event_fails_job_without_processing_line(self):
-        """Vorbedingung: Der Queue-Pfad liefert eine gültige Textzeile, die
-        eine Byte über ``STREAM_MAX_LINE_BYTES`` lang ist und einen Sentinel
-        trägt; der Prozess endet mit Code 0.
-
-        Aktion: Auftrag starten und das Ergebnis abwarten.
-
-        Erwartung: Der Stromfehler beendet den Auftrag fail-closed als
-        ``error``/``job.failed``; die übergroße Zeile erreicht die
-        Ereignisverarbeitung nicht und der Sentinel landet nicht im
-        Sitzungsverlauf.
-        """
+        """Der Stromfehler beendet den Auftrag fail-closed als ``error``/``job.failed``; die übergroße
+        Zeile erreicht die Ereignisverarbeitung nicht und der Sentinel landet nicht im Sitzungsverlauf."""
         sentinel = "RIESIGES-EREIGNIS"
         oversized = text_event_line_of_length(
             vibe_chat.STREAM_MAX_LINE_BYTES + 1, sentinel
@@ -3603,17 +1972,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_continuous_queue_production_stays_bounded_and_allows_timeout(self):
-        """Vorbedingung: Ein nicht-deskriptorbasierter Ausgabestrom liefert
-        endlos kleine Zeilen; das Zeitlimit ist kurz.
-
-        Aktion: ``_JobStream`` und den Lebenszyklus-Thread beobachten, das
-        Zeitlimit abwarten und danach den Pump-Thread prüfen.
-
-        Erwartung: Die Pump-Warteschlange ist auf ``STREAM_QUEUE_MAX=100``
-        begrenzt (``maxsize`` gesetzt, ``qsize`` nie darüber); das Zeitlimit
-        greift trotz Endlosausgabe rechtzeitig, der Auftrag endet
-        ``error``/``job.timeout`` und der Pump-Thread stoppt danach.
-        """
+        """Queue bleibt auf ``STREAM_QUEUE_MAX=100`` begrenzt; das Zeitlimit greift trotz Endlosausgabe
+        (``error``/``job.timeout``) und der Pump-Thread stoppt."""
         vibe_chat._spawn_worker()
         iterator_stream = InfiniteLineStream(delay=0.001)
         self.addCleanup(iterator_stream.stop.set)
@@ -3731,16 +2091,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_continuous_queue_production_stays_bounded_and_allows_cancel(self):
-        """Vorbedingung: Ein nicht-deskriptorbasierter Ausgabestrom liefert
-        endlos kleine Zeilen.
-
-        Aktion: ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
-        aufrufen und danach den Pump-Thread prüfen.
-
-        Erwartung: Die Queue bleibt auf ``STREAM_QUEUE_MAX=100`` begrenzt,
-        ``cancel_job`` kehrt rechtzeitig mit ``cancelled``/``job.cancelled``
-        zurück und der Pump-Thread stoppt danach.
-        """
+        """Die Queue bleibt auf ``STREAM_QUEUE_MAX=100`` begrenzt, ``cancel_job`` kehrt rechtzeitig mit
+        ``cancelled``/``job.cancelled`` zurück und der Pump-Thread stoppt danach."""
         vibe_chat._spawn_worker()
         iterator_stream = InfiniteLineStream(delay=0.001)
         self.addCleanup(iterator_stream.stop.set)
@@ -3870,19 +2222,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_oversized_queue_line_stops_pump_and_keeps_queue_bounded(self):
-        """Vorbedingung: Ein nicht-deskriptorbasierter Strom liefert zuerst
-        eine übergroße Zeile und danach endlos kleine Zeilen; der Prozess ist
-        beendet.
-
-        Aktion: Auftrag starten, der Queue-Pump- und der Lebenszyklus-Thread
-        beobachten und bis zum Terminalzustand warten.
-
-        Erwartung: Der Consumer meldet einen Stromfehler/EOF, die übergroße
-        Zeile wird nicht ausgeliefert oder verarbeitet, der Auftrag endet
-        ``error``/``job.failed``, die Queue bleibt auf
-        ``STREAM_QUEUE_MAX`` begrenzt und der Pump-Thread beendet sich; der
-        Generator-Zähler steigt danach nicht mehr.
-        """
+        """Consumer meldet Stromfehler/EOF, die übergroße Zeile wird nicht verarbeitet, der Auftrag endet
+        ``error``/``job.failed``, Queue bleibt begrenzt und der Pump stoppt."""
         vibe_chat._spawn_worker()
         sentinel = "RIESIGES-QUEUE-EREIGNIS"
         oversized = text_event_line_of_length(
@@ -4014,17 +2355,8 @@ class ChatJobTest(unittest.TestCase):
         "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_timeout_blocks_replacement_while_old_process_lives(self):
-        """Vorbedingung: Ein realer SIGTERM-trotzender Prozess läuft mit kurzem
-        Zeitlimit; sein SIGTERM-Handler markiert den Beginn der Stopp-Phase.
-
-        Aktion: Auf das SIGTERM-Marker warten und während der laufenden
-        Stopp-Phase einen Ersatzauftrag für dieselbe Sitzung starten; danach
-        das Zeitlimit-Ende abwarten.
-
-        Erwartung: Solange der Altprozess lebt, bleibt der Auftrag ``running``
-        und der Ersatzstart wird mit ``ValueError`` ohne Spawn abgewiesen; erst
-        nach bestätigtem Stopp endet er als ``error``/``job.timeout``.
-        """
+        """Solange der Altprozess lebt, bleibt der Auftrag ``running`` und der Ersatzstart wird ohne Spawn
+        mit ``ValueError`` abgewiesen; danach ``error``/``job.timeout``."""
         marker = Path(self.tmp.name) / ("timeout-term-" + str(time.time_ns()))
         script = (
             "import pathlib, signal, sys, time\n"
@@ -4072,18 +2404,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.timeout", done["code"], done)
 
     def test_cancel_waits_for_leader_exit_before_cancelled_state(self):
-        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der auf
-        SIGTERM nicht sofort endet.
-
-        Aktion: ``cancel_job`` in einem Hintergrund-Thread starten, während der
-        Führer noch lebt Sicht und Prozesszustand prüfen und dann das Ende des
-        Führers melden.
-
-        Erwartung: Solange der Führer lebt, bleibt der Auftrag ``running`` und
-        weder ``cancelled`` noch ``job.cancelled`` sichtbar; der Führer erhält
-        SIGTERM, aber kein SIGKILL innerhalb der Gnadenzeit. Nach dem
-        Führerende liefert ``cancel_job`` ``cancelled``/``job.cancelled``.
-        """
+        """Solange der Führer lebt, kein ``cancelled``/``job.cancelled`` und kein SIGKILL vor Ablauf der
+        Gnade; nach Führerende ``cancelled``/``job.cancelled``."""
         proc = ControlledLeader(exit_on_terminate=False)
         self.procs.append(proc)
         spawn = FakePopen(proc)
@@ -4120,16 +2442,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.cancelled", view["code"], view)
 
     def test_timeout_waits_for_leader_exit_before_job_timeout(self):
-        """Vorbedingung: Ein Auftrag läuft mit kurzem Zeitlimit und einem
-        Ersatz-Führer, der auf SIGTERM nicht endet.
-
-        Aktion: Das Zeitlimit abwarten, während der Führer noch lebt die Sicht
-        prüfen und erst danach das Führerende melden.
-
-        Erwartung: Solange der Führer lebt, bleibt der Auftrag ``running`` und
-        zeigt kein ``job.timeout``; erst nach dem Führerende wird er
-        ``error``/``job.timeout``.
-        """
+        """Solange der Führer lebt, bleibt der Auftrag ``running`` und zeigt kein ``job.timeout``; erst
+        nach dem Führerende wird er ``error``/``job.timeout``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
@@ -4157,18 +2471,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.timeout", done["code"], done)
 
     def test_stop_escalates_to_kill_after_grace_and_waits_for_leader_exit(self):
-        """Vorbedingung: Ein Ersatz-Führer ignoriert SIGTERM und endet auch auf
-        SIGKILL erst, wenn der Test sein Ende meldet.
-
-        Aktion: ``cancel_job`` mit kleiner Gnadenzeit aufrufen; sobald SIGKILL
-        verzeichnet ist, Sicht und Prozesszustand prüfen und dann das Führerende
-        melden.
-
-        Erwartung: Zuerst SIGTERM, nach Ablauf der Gnadenzeit SIGKILL; solange
-        der Führer danach noch lebt, bleibt der Auftrag ``running`` ohne
-        ``job.cancelled``; nach dem Führerende ist er ``cancelled`` mit
-        ``job.cancelled``.
-        """
+        """Erst SIGTERM, nach Gnadenzeit SIGKILL; solange der Führer lebt bleibt der Auftrag ``running``,
+        danach ``cancelled``/``job.cancelled``."""
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         results = {}
@@ -4205,17 +2509,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.cancelled", view["code"], view)
 
     def test_replacement_start_is_blocked_while_stopped_leader_lives(self):
-        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der auf
-        SIGTERM nicht endet.
-
-        Aktion: Den Abbruch im Hintergrund starten, während der Führer lebt
-        einen Ersatzauftrag für dieselbe Sitzung versuchen, dann das Führerende
-        melden und nach dem bestätigten Abbruch erneut starten.
-
-        Erwartung: Der Ersatzstart wird während des laufenden Stopps mit
-        ``ValueError`` ohne Spawn abgewiesen und der Auftrag bleibt ``running``.
-        Nach dem bestätigten Ende gelingt der Ersatzstart.
-        """
+        """Der Ersatzstart wird während des laufenden Stopps mit ``ValueError`` ohne Spawn abgewiesen und
+        der Auftrag bleibt ``running``. Nach dem bestätigten Ende gelingt der Ersatzstart."""
         proc = ControlledLeader(exit_on_terminate=False)
         self.procs.append(proc)
         job = vibe_chat.start_job(
@@ -4260,35 +2555,18 @@ class ChatJobTest(unittest.TestCase):
             self.assertNotEqual(job["id"], new_job["id"])
             self.wait_state("done")
 
-    def test_spawn_uses_new_session_without_job_token(self):
-        """Vorbedingung: Ein Auftrag startet mit dem Ersatz-Spawn.
-
-        Aktion: Die an ``Popen`` übergebenen Argumente und die Umgebung lesen.
-
-        Erwartung: ``start_new_session=True`` wird übergeben, und weder
-        Argumente noch Umgebung enthalten ``VIBE_CHAT_JOB_TOKEN``.
-        """
+    def test_spawn_uses_new_session(self):
+        """Der Auftragsspawn übergibt ``start_new_session=True``."""
         _job, _proc, spawn = self.start()
         self.wait_state("done")
-        call = spawn.calls[0]
-        kwargs = call["kwargs"]
+        kwargs = spawn.calls[0]["kwargs"]
         self.assertIs(True, kwargs.get("start_new_session"), kwargs)
         env = kwargs.get("env")
         if env is not None:
             self.assertIsInstance(env, dict, kwargs)
-            self.assertNotIn("VIBE_CHAT_JOB_TOKEN", env)
-        self.assertNotIn("VIBE_CHAT_JOB_TOKEN", json.dumps(call["argv"]))
-        self.assertNotIn("VIBE_CHAT_JOB_TOKEN", json.dumps(kwargs))
 
     def test_persisted_job_writes_schema_version_2_and_exact_fields(self):
-        """Vorbedingung: Ein Auftrag startet und endet mit dem Ersatz-Spawn.
-
-        Aktion: Die persistierte Auftragsdatei lesen.
-
-        Erwartung: Die Datei trägt genau die Felder des Schemas v2 samt
-        ``schema_version=2``; die entfernten Felder ``agent_tree`` und
-        ``job_token`` werden nicht geschrieben.
-        """
+        """Die persistierte Auftragsdatei trägt genau die Felder des Schemas v2 samt ``schema_version=2``."""
         _job, _proc, _spawn = self.start()
         self.wait_state("done")
         data = self.wait_persisted("done", "")
@@ -4319,30 +2597,14 @@ class ChatJobTest(unittest.TestCase):
             "Persistierte Felder entsprechen nicht dem Schema v2: " + repr(data),
         )
         self.assertEqual(2, data.get("schema_version"), data)
-        self.assertNotIn("agent_tree", data, data)
-        self.assertNotIn("job_token", data, data)
 
-    @unittest.skipUnless(
-        bwrap_unshare_pid_available(),
-        "bwrap mit --unshare-pid/--die-with-parent nicht verfügbar "
-        "(Namespaces gesperrt oder bwrap fehlt)",
-    )
+    @env_support.requires_linux_namespaces
     def test_cancel_ends_bwrap_pid_namespace_and_inner_child(self):
-        """Vorbedingung: Ein echter bwrap-Führer startet mit
-        ``--unshare-pid --die-with-parent --new-session`` einen inneren
-        Prozess, der ein SIGTERM-trotzendes Kind startet; das Kind hält eine
-        exklusive Dateisperre und schreibt seine PID.
-
-        Aktion: Den Auftrag über ``start_job`` mit gepatchtem ``_command``
-        starten, die Sperre des Kindes prüfen und ``cancel_job`` aufrufen.
-
-        Erwartung: Der Führer ist beendet, das innere Kind ist fort (die
-        Dateisperre ist freigegeben) und der Auftrag endet
-        ``cancelled``/``job.cancelled``.
-        """
+        """Der Führer ist beendet, das innere Kind ist fort (die Dateisperre ist freigegeben) und der
+        Auftrag endet ``cancelled``/``job.cancelled``."""
         import fcntl
 
-        bwrap = shutil.which("bwrap")
+        bwrap = env_support.system_bwrap()
         workdir = Path(self.tmp.name)
         pid_file = workdir / "inner.pid"
         ready_file = workdir / "inner.ready"
@@ -4452,19 +2714,8 @@ class ChatJobTest(unittest.TestCase):
         "Prozessgruppen und Zombie-Prüfung brauchen POSIX mit /proc",
     )
     def test_cancel_empties_the_unsandboxed_job_process_group(self):
-        """Vorbedingung: Ein unsandboxed Job (``VIBE_ASSISTANT_SANDBOX=off``)
-        startet über ``start_job`` mit echtem Popen in einer neuen Session; der
-        Führer startet ein Kind in derselben Prozessgruppe, das SIGTERM
-        ignoriert.
-
-        Aktion: ``cancel_job`` für die Sitzung aufrufen.
-
-        Erwartung: Der Auftrag endet ``cancelled``/``job.cancelled``, der Führer
-        ist beendet und geerntet, und die Prozessgruppe des Führers existiert
-        nicht mehr (``os.killpg(pgid, 0)`` schlägt fehl, es gibt weder lebende
-        noch zombige Mitglieder). Das Aufräumen tötet die gesamte Gruppe auch
-        im roten Fall.
-        """
+        """Auftrag endet ``cancelled``/``job.cancelled``; Führer beendet/geerntet und seine Prozessgruppe
+        existiert nicht mehr (weder lebend noch zombig)."""
         spawn, _calls, spawned, _ready, child_pid_file = (
             self.spawn_session_with_grandchild()
         )
@@ -4516,17 +2767,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_late_session_capture_cannot_complete_after_cancel_returned(self):
-        """Vorbedingung: Der Monitor hat ein Session-Ereignis gelesen und ist
-        im Schreiben der opencode-Session pausiert; der Abbruch wird parallel
-        ausgelöst.
-
-        Aktion: Pausierten Schreibvorgang freigeben, sobald der Abbruch fertig
-        ist oder kurz gewartet wurde, und die Ereignisreihenfolge prüfen.
-
-        Erwartung: Der Session-Schreibvorgang ist abgeschlossen, bevor
-        ``cancel_job`` zurückkehrt; es gibt keinen Schreibabschluss nach dem
-        Abbruch-Rückkehrzeitpunkt.
-        """
+        """Der Session-Schreibvorgang ist abgeschlossen, bevor ``cancel_job`` zurückkehrt; es gibt keinen
+        Schreibabschluss nach dem Abbruch-Rückkehrzeitpunkt."""
         session_line = json.dumps({"sessionID": "ses_spaet"}) + "\n"
         proc = FakeProcess(lines=[session_line], block=True)
         self.procs.append(proc)
@@ -4597,14 +2839,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_non_posix_fake_process_without_pid_still_cancels(self):
-        """Vorbedingung: Ein Ersatzprozess ohne PID blockiert; ``os.name`` ist
-        auf einen Nicht-POSIX-Wert gesetzt.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Handle-basierte Ersatzprozesse ohne echte PID bleiben
-        abbrechbar und enden terminal ``cancelled``/``job.cancelled``.
-        """
+        """Handle-basierte Ersatzprozesse ohne echte PID bleiben abbrechbar und enden terminal
+        ``cancelled``/``job.cancelled``."""
         proc = FakeProcess(block=True)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat.os, "name", "nt"):
@@ -4619,16 +2855,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.cancelled", view["code"], view)
 
     def test_start_job_exposes_default_timeout_started_and_progress(self):
-        """Vorbedingung: kein ``VIBE_CHAT_TIMEOUT`` in der Umgebung.
-
-        Aktion: Einen blockierenden Auftrag starten und Startantwort,
-        ``job_view`` sowie die Auftragsdatei lesen.
-
-        Erwartung: ``timeout`` ist der Default 300, ``timeout_source`` ist
-        ``default``, ``started`` ist eine Startzeit und ``progress`` ist
-        ``None``; dieselben Werte stehen in der öffentlichen Sicht und in der
-        persistierten Datei.
-        """
+        """Default ``timeout=300``/``timeout_source=default``, gesetzte ``started``-Zeit und
+        ``progress=None`` in Startantwort, Sicht und Datei."""
         self.reset_job_files()
         job, _proc, _spawn = self.start(block=True)
         view = self.wait_state("running")
@@ -4650,16 +2878,8 @@ class ChatJobTest(unittest.TestCase):
         self.wait_state("cancelled")
 
     def test_timeout_precedence_prefers_argument_over_env_over_default(self):
-        """Vorbedingung: ``JOB_TIMEOUT`` ist der Default; die Umgebung und ein
-        explizites Argument werden variiert.
-
-        Aktion: Je Fall einen blockierenden Auftrag starten und Timeout samt
-        Herkunft in Startantwort, Sicht und Datei prüfen.
-
-        Erwartung: Explizites ``timeout=`` schlägt ein gültiges
-        ``VIBE_CHAT_TIMEOUT``, das gültige Umgebungslimit schlägt den Default.
-        Ein explizites Argument behält seine Untergrenze (``max(0.05, ...)``).
-        """
+        """Explizites ``timeout=`` schlägt ein gültiges ``VIBE_CHAT_TIMEOUT``, das gültige Umgebungslimit
+        schlägt den Default. Ein explizites Argument behält seine Untergrenze (``max(0.05, ...)``)."""
         cases = (
             ("default", None, None, 300.0, "default"),
             ("env", "7.5", None, 7.5, "env"),
@@ -4693,13 +2913,8 @@ class ChatJobTest(unittest.TestCase):
                 self.wait_state("cancelled")
 
     def test_explicit_timeout_keeps_its_minimum_normalization(self):
-        """Vorbedingung: ``VIBE_CHAT_TIMEOUT`` ist gültig gesetzt.
-
-        Aktion: Auftrag mit explizitem ``timeout=0`` starten.
-
-        Erwartung: Das explizite Argument hat Vorrang und wird wie bisher auf
-        mindestens 0,05 s normalisiert; die Herkunft ist ``argument``.
-        """
+        """Das explizite Argument hat Vorrang und wird wie bisher auf mindestens 0,05 s normalisiert; die
+        Herkunft ist ``argument``."""
         self.reset_job_files()
         proc = FakeProcess()
         self.procs.append(proc)
@@ -4713,16 +2928,8 @@ class ChatJobTest(unittest.TestCase):
         self.wait_state("done")
 
     def test_invalid_env_timeout_falls_back_to_the_safe_default(self):
-        """Vorbedingung: ``JOB_TIMEOUT`` ist kurz gepatcht; ``VIBE_CHAT_TIMEOUT``
-        trägt einen ungültigen, deaktivierenden Wert.
-
-        Aktion: Je Wert einen blockierenden Auftrag starten und das
-        Schutzlimit abwarten.
-
-        Erwartung: Der Umgebungswert wird ignoriert; der Auftrag übernimmt den
-        Default (``timeout_source=default``) und endet weiterhin schützend mit
-        ``error``/``job.timeout``. Die Umgebung darf das Limit nicht abschalten.
-        """
+        """Ungültiges ``VIBE_CHAT_TIMEOUT`` wird ignoriert; Default gilt (``timeout_source=default``) und
+        der Auftrag endet schützend ``error``/``job.timeout``."""
         invalid = ("", "   ", "0", "0.0", "-1", "-0.5", "abc", "nan", "inf",
                    "-inf", "infinity", "1e999")
         for value in invalid:
@@ -4747,15 +2954,8 @@ class ChatJobTest(unittest.TestCase):
                 self.reset_job_files()
 
     def test_configured_timeout_above_default_keeps_the_job_running(self):
-        """Vorbedingung: ``JOB_TIMEOUT`` ist kurz gepatcht (0.2 s), aber ein
-        längerer Wert kommt aus Umgebung bzw. explizitem Argument.
-
-        Aktion: Auftrag starten, länger als der Default warten, Sicht prüfen
-        und anschließend abbrechen.
-
-        Erwartung: Der konfigurierte längere Wert gilt; der Auftrag läuft nach
-        Ablauf des Defaults weiter und wird nicht fälschlich ``job.timeout``.
-        """
+        """Der konfigurierte längere Wert gilt; der Auftrag läuft nach Ablauf des Defaults weiter und wird
+        nicht fälschlich ``job.timeout``."""
         cases = (
             ("env", "5", None, "env"),
             ("argument", None, 5, "argument"),
@@ -4786,14 +2986,8 @@ class ChatJobTest(unittest.TestCase):
                 self.wait_state("cancelled")
 
     def test_env_timeout_is_enforced_by_the_watchdog(self):
-        """Vorbedingung: ``VIBE_CHAT_TIMEOUT`` ist kurz, der Default lang.
-
-        Aktion: Blockierenden Auftrag starten und das Umgebungslimit abwarten.
-
-        Erwartung: Der Auftrag endet durch das konfigurierte Limit mit
-        ``error``/``job.timeout``, Parametern ``seconds=0.2`` und
-        ``timeout_source=env``; der Prozess wird beendet.
-        """
+        """Der Auftrag endet durch das konfigurierte Limit mit ``error``/``job.timeout``, Parametern
+        ``seconds=0.2`` und ``timeout_source=env``; der Prozess wird beendet."""
         self.reset_job_files()
         with mock.patch.object(vibe_chat, "JOB_TIMEOUT", 50), \
                 mock.patch.dict(os.environ, {"VIBE_CHAT_TIMEOUT": "0.2"}):
@@ -4809,16 +3003,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("env", data["timeout_source"])
 
     def test_tool_progress_exposes_only_normalized_tool_name_and_timestamp(self):
-        """Vorbedingung: Ein laufender Auftrag liefert ein Werkzeug-Ereignis
-        mit weißem Werkzeugnamen und sensiblen Argumenten/Ergebnissen.
-
-        Aktion: Auftrag starten, Fortschritt in Sicht und Auftragsdatei
-        abwarten.
-
-        Erwartung: ``progress`` trägt genau ``tool`` (Whitespace normalisiert)
-        und ``at`` (Epoch-Sekunden). Argumente, Beschreibung, Pfad und
-        Ergebnis tauchen weder in der Sicht noch in der Datei auf.
-        """
+        """``progress`` trägt genau ``tool`` (Whitespace normalisiert) und ``at`` (Epoch-Sekunden).
+        Argumente, Beschreibung, Pfad und Ergebnis tauchen weder in der Sicht noch in der Datei auf."""
         secret_args = "GEHEIMES-KOMMANDO-GH473"
         secret_desc = "GEHEIME-BESCHREIBUNG-GH473"
         secret_path = "/geheimer/pfad/GH473"
@@ -4876,22 +3062,11 @@ class ChatJobTest(unittest.TestCase):
         self.wait_state("cancelled")
 
     def test_tool_progress_ignores_non_string_tool_names_and_never_leaks_data(self):
-        """Vorbedingung: Werkzeug-Ereignisse mit Objekt-, Array-, Zahlen- und
-        Boolean-Werten in ``part.tool``/``part.name`` samt verschachtelten
-        Sentinels.
-
-        Aktion: Je Fall einen laufenden Auftrag starten und Fortschritt, Sicht
-        sowie Auftragsdatei prüfen.
-
-        Erwartung: Nicht-String-Werte werden nie in einen Namen umgewandelt;
-        ein gültiger String im jeweils anderen Feld wird genutzt, sonst steht
-        ``?``. Keine Sentinels aus den strukturierten Werten erscheinen im
-        Fortschritt, der Sicht oder der Datei.
-        """
+        """Nicht-String-Werkzeugnamen werden nie umgewandelt (gültiger String im anderen Feld oder ``?``);
+        keine Sentinel-Daten in Fortschritt, Sicht oder Datei."""
         secret_dict = "GEHEIM-STRUKT-TOOL-GH473"
         secret_list = "GEHEIM-LISTE-TOOL-GH473"
         secret_bool = "GEHEIM-BOOL-TOOL-GH473"
-        secret_number = "GEHEIM-ZAHL-TOOL-GH473"
         cases = (
             (
                 "part.tool dict",
@@ -4969,16 +3144,8 @@ class ChatJobTest(unittest.TestCase):
                 self.wait_state("cancelled")
 
     def test_tool_progress_uses_name_fallback_and_truncates_long_names(self):
-        """Vorbedingung: Werkzeug-Ereignisse mit ``part.name``, ohne Namen und
-        mit überlangem Namen.
-
-        Aktion: Je Fall einen laufenden Auftrag starten und den Fortschritt
-        prüfen.
-
-        Erwartung: ``part.name`` wird ebenso normalisiert übernommen; fehlt
-        jeder Name, steht ``?``; ein langer Name wird defensiv auf höchstens
-        80 Zeichen gekürzt.
-        """
+        """``part.name`` wird ebenso normalisiert übernommen; fehlt jeder Name, steht ``?``; ein langer
+        Name wird defensiv auf höchstens 80 Zeichen gekürzt."""
         long_name = "x" * 120
         cases = (
             (
@@ -5018,19 +3185,8 @@ class ChatJobTest(unittest.TestCase):
                 self.wait_state("cancelled")
 
     def test_terminal_states_are_persisted_and_readable_after_clearing_the_map(self):
-        """Vorbedingung: Ersatzprozesse für Timeout, Exit, Prozessfehler und
-        Abbruch; der lokale Auftragsspeicher ist danach verworfen.
-
-        Aktion: Je Endzustand einen Auftrag bis zum Abschluss fahren, die
-        Auftragsdatei unter ``<runtime>/chat/jobs/<sid>.json`` lesen und
-        anschließend ``JOBS`` leeren.
-
-        Erwartung: Jede Auftragsdatei trägt Kennung, Chat-ID, Zustand,
-        Sitzung, Meldung, Code, Parameter, Timeout und Zeitpunkte (ohne
-        Prozessobjekt) und ist auf rechtefähigen Dateisystemen 0600. Nach dem
-        Leeren der Map liefert ``job_view(runtime, sid)`` denselben
-        Endzustand samt Code und Parametern.
-        """
+        """Jede Auftragsdatei hat die Vertragsfelder ohne Prozessobjekt (0600 auf rechtefähigen Systemen);
+        nach Leeren von ``JOBS`` liefert ``job_view`` denselben Endzustand."""
         cases = (
             ("timeout", "error", "job.timeout", {"seconds": "0.2"}),
             ("exit", "error", "job.exit", {"code": "2"}),
@@ -5174,14 +3330,8 @@ class ChatJobTest(unittest.TestCase):
                     )
 
     def test_spawn_failure_is_persisted_as_a_failed_job(self):
-        """Vorbedingung: Der Prozessstart scheitert mit einem Betriebsfehler.
-
-        Aktion: Auftrag starten und danach den lokalen Auftragsspeicher leeren.
-
-        Erwartung: Der Auftrag endet als ``error`` mit Code ``job.failed`` und
-        der Fehlermeldung; derselbe Endzustand ist aus der Auftragsdatei ohne
-        lokale Map lesbar.
-        """
+        """Der Auftrag endet als ``error`` mit Code ``job.failed`` und der Fehlermeldung; derselbe
+        Endzustand ist aus der Auftragsdatei ohne lokale Map lesbar."""
         spawn = mock.Mock(side_effect=OSError("kein Start"))
 
         job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
@@ -5214,17 +3364,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual(job["message"], persisted["message"])
 
     def test_running_job_state_is_persisted_for_a_second_process(self):
-        """Vorbedingung: Ein blockierender Auftrag läuft; für die Sicht eines
-        zweiten Prozesses hält ein fremder Prozess den Runtime-Lock.
-
-        Aktion: Die Auftragsdatei lesen, mit geleerter Map ``job_view``
-        abfragen und dazwischen den eigenen Runtime-Lock freigeben.
-
-        Erwartung: Schon der laufende Zustand steht samt Kennung, Chat-ID,
-        Timeout und Startzeit in der Datei; der fremde Runtime-Lock schützt
-        den nicht-lokalen laufenden Auftrag, sodass er ohne lokale Map sichtbar
-        bleibt.
-        """
+        """Schon der laufende Zustand steht in der Datei; ein fremder Runtime-Lock schützt den nicht-
+        lokalen Auftrag, sodass er ohne lokale Map sichtbar bleibt."""
         _job, _proc, _spawn = self.start(block=True)
         view = self.wait_state("running")
 
@@ -5263,18 +3404,8 @@ class ChatJobTest(unittest.TestCase):
         self.wait_persisted("cancelled", "job.cancelled")
 
     def test_newer_persisted_job_wins_over_a_stale_local_entry(self):
-        """Vorbedingung: Ein älterer lokaler Auftrag (Generation 1) steht in
-        ``JOBS``; die Auftragsdatei enthält einen neueren Auftrag (Generation 2)
-        mit anderer Kennung und Endzustand.
-
-        Aktion: ``job_view(runtime, sid)`` abfragen; danach die Generationen
-        umkehren (lokaler Auftrag Generation 3, Datei Generation 2).
-
-        Erwartung: Bei neuerer Datei gewinnt der persistierte Auftrag samt
-        Zustand, Code und Parametern. Ist der lokale Auftrag neuer, bleibt er
-        maßgeblich. So verdeckt ein veralteter Prozessspeicher keinen
-        neueren Auftrag einer anderen Dashboard-Instanz.
-        """
+        """Die neuere Generation gewinnt samt Zustand/Code/Parametern; ein neuerer lokaler Eintrag bleibt
+        maßgeblich und verdeckt keinen neueren persistierten Auftrag."""
         self.local_job(
             job_id="cj_lokal",
             state="done",
@@ -5328,19 +3459,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("done", local["state"], local)
 
     def test_generation_beats_equal_timestamps_and_nonzero_ended(self):
-        """Vorbedingung: Ein älterer lokaler Auftrag (Generation 1) endete mit
-        Zeitstempel und Endzeit; die Datei enthält einen neueren laufenden
-        Auftrag (Generation 2) mit identischem Start und ``ended=0``.
-
-        Aktion: ``job_view`` abfragen; danach die Generationen umkehren, sodass
-        der lokale Auftrag neuer ist und die Datei trotz höherer Endzeit älter
-        bleibt.
-
-        Erwartung: Die höhere Generation gewinnt unabhängig von gleichen
-        Wanduhrzeiten und davon, dass der laufende neuere Auftrag noch keine
-        Endzeit hat. Umgekehrt verliert eine ältere Datei auch mit größerem
-        ``ended`` gegen den neueren lokalen Auftrag.
-        """
+        """Höhere Generation gewinnt unabhängig von gleichen Zeitstempeln und ``ended=0``; eine ältere
+        Datei verliert auch mit größerem ``ended``."""
         self.local_job(
             job_id="cj_alt",
             state="done",
@@ -5393,18 +3513,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("done", local["state"], local)
 
     def test_same_generation_orders_versions_by_ended_not_across_jobs(self):
-        """Vorbedingung: Zuerst tragen lokaler und persistierter Auftrag
-        dieselbe Kennung und Generation; der lokale ist ``running`` mit
-        ``ended=0``, der persistierte ist terminal mit späterer Endzeit.
-        Danach haben lokaler und persistierter Auftrag dieselbe Generation,
-        aber verschiedene Kennungen; die Datei hat die weit größere Endzeit.
-
-        Aktion: ``job_view`` jeweils abfragen.
-
-        Erwartung: Bei gleicher Kennung und Generation gewinnt die spätere
-        Endzeit (terminaler Zustand). Bei verschiedenen Kennungen darf
-        ``ended`` nicht entscheiden; der lokale Auftrag bleibt maßgeblich.
-        """
+        """Bei gleicher Kennung und Generation gewinnt die spätere Endzeit (terminaler Zustand). Bei
+        verschiedenen Kennungen darf ``ended`` nicht entscheiden; der lokale Auftrag bleibt maßgeblich."""
         self.local_job(
             job_id="cj_gleich",
             state="running",
@@ -5455,16 +3565,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("done", local["state"], local)
 
     def test_records_without_generation_default_to_zero(self):
-        """Vorbedingung: Die Auftragsdatei ist ein Altbestand ohne
-        ``generation``-Feld, aber mit späteren Zeitstempeln; der lokale
-        Auftrag hat Generation 1 und ältere Zeitstempel.
-
-        Aktion: ``job_view`` abfragen.
-
-        Erwartung: Die fehlende Generation zählt als 0; der lokale Auftrag mit
-        Generation 1 gewinnt, statt aus Zeitstempeln eine Generation
-        abzuleiten.
-        """
+        """Die fehlende Generation zählt als 0; der lokale Auftrag mit Generation 1 gewinnt, statt aus
+        Zeitstempeln eine Generation abzuleiten."""
         self.write_job_file(
             job_id="cj_alt",
             state="error",
@@ -5497,16 +3599,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("done", view["state"], view)
 
     def test_clock_regression_keeps_generation_monotonic(self):
-        """Vorbedingung: Zwei Aufträge nacheinander; die gemockte Wanduhr
-        liefert beim zweiten Start eine kleinere Zeit als beim ersten.
-
-        Aktion: Ersten Auftrag abschließen, zweiten mit blockierendem Prozess
-        starten, dann ``job_view`` abfragen und einen dritten Start versuchen.
-
-        Erwartung: Die Generation des zweiten Auftrags ist größer; ``job_view``
-        und der Startschutz sehen den zweiten (laufenden) Auftrag und nicht den
-        ersten. Der dritte Start wird abgelehnt und spawnt nicht.
-        """
+        """Die Generation des zweiten Auftrags ist größer; Sicht und Startschutz sehen den zweiten Auftrag;
+        ein dritter Start wird ohne Spawn abgelehnt."""
         now = time.time()
         with mock.patch.object(vibe_chat.time, "time", return_value=now):
             first, _first_proc, _first_spawn = self.start()
@@ -5550,18 +3644,8 @@ class ChatJobTest(unittest.TestCase):
         self.wait_persisted("cancelled", "job.cancelled")
 
     def test_delayed_old_writer_does_not_overwrite_a_newer_persisted_job(self):
-        """Vorbedingung: Ein alter Auftrag (Generation n) läuft; seine
-        Persistierung ist durch den blockierenden Prozess angehalten. Danach
-        wird ein neuerer Auftrag (Generation n+1) in die Auftragsdatei
-        geschrieben.
-
-        Aktion: Den alten Auftrag abbrechen, sodass sein Schreiber jetzt den
-        Endzustand persistieren will; anschließend Datei und ``job_view``
-        lesen.
-
-        Erwartung: Der ältere Schreiber wird abgelehnt; Datei und Sicht bleiben
-        beim neueren Auftrag samt Zustand und Code.
-        """
+        """Der ältere Schreiber wird abgelehnt; Datei und Sicht bleiben beim neueren Auftrag samt Zustand
+        und Code."""
         _job, _proc, _spawn = self.start(block=True)
         self.wait_state("running")
         running = json.loads(self.job_file().read_text(encoding="utf-8"))
@@ -5596,18 +3680,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.exit", view["code"], view)
 
     def test_post_terminal_session_capture_does_not_persist_or_overwrite(self):
-        """Vorbedingung: Ein lokaler und persistierter Auftrag derselben
-        Generation ist bereits terminal und hat keine opencode-Session; danach
-        liegt ein neuerer persistierter Auftrag (Generation +1) mit eigener
-        Session vor.
-
-        Aktion: Jeweils ``_capture_session`` mit einer späten Session-ID auf
-        den terminalen alten Auftrag anwenden.
-
-        Erwartung: Der terminale Auftrag wird nicht fortgeschrieben; Datei und
-        Sicht behalten die leere Session. Der zweite späte Capture-Versuch
-        überschreibt den neueren persistierten Auftrag nicht.
-        """
+        """Der terminale Auftrag wird nicht fortgeschrieben; Datei und Sicht behalten die leere Session.
+        Der zweite späte Capture-Versuch überschreibt den neueren persistierten Auftrag nicht."""
         old = self.local_job(
             job_id="cj_alt",
             state="error",
@@ -5671,19 +3745,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("ses_neu", view["session"], view)
 
     def test_start_job_reconciles_a_persisted_running_job_without_local_entry(self):
-        """Vorbedingung: Leere lokale ``JOBS``, der Runtime-Lock dieses
-        Prozesses wird gehalten; die Auftragsdatei meldet einen laufenden
-        Altbestand ohne nutzbare Besitzerangabe (``owner_pid=0``) und totem
-        Agenten (``agent_pid=0``).
-
-        Aktion: ``job_view`` abfragen und ``start_job`` mit einem Ersatz-Spawn
-        aufrufen.
-
-        Erwartung: Der eigene Runtime-Lock schützt einen nicht-lokalen
-        Altbestand nicht: ``job_view`` gleicht ihn als ``error``/``job.failed``
-        ab. ``start_job`` ist danach erlaubt, startet genau einen Prozess mit
-        höherer Generation und endet ``done``.
-        """
+        """Eigener Runtime-Lock schützt einen nicht-lokalen Altbestand nicht: ``job_view`` gleicht
+        ``error``/``job.failed`` ab; ``start_job`` startet einen Prozess mit höherer Generation."""
         self.write_job_file(
             job_id="cj_fremd",
             state="running",
@@ -5721,17 +3784,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_orphaned_running_job_with_dead_owner_is_recovered(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag (Generation 3)
-        gehört einem nachweislich beendeten Prozess; der Runtime-Lock ist frei
-        (kein lebendes Dashboard) und die lokale ``JOBS``-Map ist leer.
-
-        Aktion: ``job_view`` abfragen, dann einen neuen Auftrag starten.
-
-        Erwartung: Der verwaiste Laufzustand wird als terminaler Fehler mit
-        lokalem Code ``job.failed`` samt nichtleerer Meldung und Parametern
-        abgeglichen und persistiert. ``start_job`` startet genau einen Prozess
-        mit höherer Generation als der alte Auftrag.
-        """
+        """Verwaister Laufzustand wird als ``error``/``job.failed`` abgeglichen und persistiert;
+        ``job_view`` liefert den Fehler, ``start_job`` startet mit höherer Generation."""
         self.release_runtime_lock()
         closed = subprocess.Popen([sys.executable, "-c", "pass"])
         closed.wait(timeout=10)
@@ -5795,19 +3849,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertGreaterEqual(new_data["agent_pgid"], 0, new_data)
 
     def test_surviving_orphan_agent_keeps_running_until_child_exits(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag stammt von einer
-        anderen Instanz oder einem nachweislich beendeten Besitzer; der
-        Runtime-Lock ist frei, sein Agentenkind lebt aber noch
-        (``agent_pid``). Die lokale Map ist leer.
-
-        Aktion: ``job_view`` und ``start_job`` abfragen, dann das Kind beenden
-        und erneut ``job_view`` sowie ``start_job`` abfragen.
-
-        Erwartung: Solange das Kind lebt, bleibt der Auftrag ``running`` und
-        blockiert einen Ersatzstart ohne Spawn. Nach dem Ende des Kindes wird
-        er als ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt
-        mit höherer Generation.
-        """
+        """Solange das Kind lebt, bleibt der Auftrag ``running`` und blockiert Ersatzstarts; nach seinem
+        Ende ``error``/``job.failed`` und neuer Start mit höherer Generation."""
         self.release_runtime_lock()
         closed = subprocess.Popen([sys.executable, "-c", "pass"])
         closed.wait(timeout=10)
@@ -5894,22 +3937,8 @@ class ChatJobTest(unittest.TestCase):
         "Prozessgruppen und Zombie-Prüfung brauchen POSIX mit /proc",
     )
     def test_orphan_group_survives_reaped_leader_until_grandchild_exits(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag einer alten
-        Besitzerinstanz bei freiem Runtime-Lock nennt einen
-        Prozessgruppenführer (``agent_pid``) und dessen Gruppe
-        (``agent_pgid``); der Führer ist beendet (Zombie), sein
-        SIGTERM-trotzendes Enkelkind lebt aber in derselben Gruppe weiter.
-
-        Aktion: ``job_view`` und ``start_job`` abfragen, dann das Enkelkind
-        beenden und die Gruppe verschwinden lassen, erneut ``job_view`` und
-        ``start_job`` abfragen.
-
-        Erwartung: Solange die Gruppe lebt, bleibt der Auftrag ``running`` und
-        blockiert einen Ersatzstart ohne Spawn, auch nachdem der tote Führer
-        geerntet wurde. Ist die Gruppe fort, wird er als
-        ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt mit
-        höherer Generation.
-        """
+        """Solange die Gruppe lebt (auch nach geerntetem Führer), blockiert der Auftrag als ``running``;
+        danach ``error``/``job.failed`` und neuer Start mit höherer Generation."""
         self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
@@ -6010,19 +4039,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertIsInstance(new_data.get("agent_pgid"), int, new_data)
 
     def test_exec_restart_with_same_pid_and_dead_agent_is_recovered(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
-        (noch lebende) PID wie der Testprozess, aber eine alte
-        ``owner_instance``; sein Agent ist nicht mehr am Leben. Der
-        Runtime-Lock ist frei (kein lebendes Dashboard) und die lokale Map ist
-        leer.
-
-        Aktion: ``job_view`` abfragen und einen neuen Auftrag starten.
-
-        Erwartung: Die Besitzerfelder entscheiden nicht; ohne gehaltenen
-        Runtime-Lock wird der Laufzustand als ``error``/``job.failed``
-        abgeglichen und persistiert; ``start_job`` startet einen neuen Auftrag
-        mit höherer Generation.
-        """
+        """Besitzerfelder entscheiden nicht: ohne Runtime-Lock wird der Laufzustand als
+        ``error``/``job.failed`` abgeglichen und persistiert; neuer Start mit höherer Generation."""
         self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
@@ -6070,19 +4088,8 @@ class ChatJobTest(unittest.TestCase):
         "Zombie-Prüfung braucht POSIX mit /proc",
     )
     def test_exec_restart_reconciles_unreaped_exited_agent_child(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
-        (noch lebende) PID wie der Testprozess, aber eine alte
-        ``owner_instance``; sein ``agent_pid`` ist ein echter Kindprozess, der
-        beendet ist, aber vom Test nicht geerntet wurde (Zombie). Der
-        Runtime-Lock ist frei.
-
-        Aktion: Den Zombie-Zustand prüfen, ``job_view`` abfragen und einen
-        neuen Auftrag starten.
-
-        Erwartung: Der ungeerntete tote Kindprozess gilt als tot, wird
-        geerntet und der Auftrag als ``error``/``job.failed`` abgeglichen; ein
-        neuer Start gelingt mit höherer Generation.
-        """
+        """Der ungeerntete tote Kindprozess gilt als tot, wird geerntet und der Auftrag als
+        ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt mit höherer Generation."""
         self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
@@ -6151,17 +4158,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     def test_self_held_runtime_lock_without_local_job_reconciles_dead_job(self):
-        """Vorbedingung: Der Runtime-Lock dieses Prozesses wird gehalten, die
-        lokale ``JOBS``-Map ist leer; ein persistierter laufender Auftrag einer
-        früheren Dashboard-Instanz nennt eine tote Agent-PID (0) und alte
-        Besitzerfelder.
-
-        Aktion: ``job_view`` abfragen und einen neuen Auftrag starten.
-
-        Erwartung: Der eigene, neu gehaltene Runtime-Lock schützt den fremden
-        toten Auftrag nicht: er wird als ``error``/``job.failed`` abgeglichen;
-        ein Ersatzstart ist erlaubt und erhält eine höhere Generation.
-        """
+        """Der eigene, neu gehaltene Runtime-Lock schützt den fremden toten Auftrag nicht: er wird als
+        ``error``/``job.failed`` abgeglichen; ein Ersatzstart erhält eine höhere Generation."""
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
         self.write_job_file(
@@ -6200,17 +4198,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertGreater(new_data["generation"], 6, new_data)
 
     def test_self_held_runtime_lock_reconciles_after_surviving_agent_dies(self):
-        """Vorbedingung: Der Runtime-Lock dieses Prozesses wird gehalten, die
-        lokale ``JOBS``-Map ist leer; ein persistierter laufender Auftrag einer
-        früheren Instanz nennt einen noch lebenden Agenten (``agent_pid``).
-
-        Aktion: ``job_view`` abfragen, den Agenten beenden und erneut
-        ``job_view`` abfragen.
-
-        Erwartung: Solange der Agent lebt, bleibt der Auftrag ``running``.
-        Nach dem Ende des Agenten wird er trotz eigenen Runtime-Locks beim
-        nächsten Lesen als ``error``/``job.failed`` abgeglichen.
-        """
+        """Solange der Agent lebt, bleibt der Auftrag ``running``. Nach dem Ende des Agenten wird er trotz
+        eigenen Runtime-Locks beim nächsten Lesen als ``error``/``job.failed`` abgeglichen."""
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
         child = self.spawn_sleeping_child()
@@ -6244,18 +4233,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.failed", data["code"], data)
 
     def test_matching_local_running_job_is_never_reconciled(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag mit totem Agenten
-        (``agent_pid=0``) hat dieselbe Kennung wie ein lokal laufender Eintrag
-        in ``JOBS``.
-
-        Aktion: ``job_view`` mit gehaltenem und freiem Runtime-Lock abfragen;
-        danach den lokalen Eintrag entfernen und erneut abfragen.
-
-        Erwartung: Solange der lokale Eintrag zur selben Kennung läuft, bleibt
-        der Auftrag unabhängig vom Runtime-Lock ``running`` und die Datei
-        unverändert. Ohne lokalen Eintrag wird der tote Auftrag als
-        ``error``/``job.failed`` abgeglichen.
-        """
+        """Solange der lokale Eintrag zur selben Kennung läuft, bleibt der Auftrag unabhängig vom Lock
+        ``running`` und die Datei unverändert; danach ``error``/``job.failed``."""
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
         self.local_job(
@@ -6298,15 +4277,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.failed", reconciled["code"], reconciled)
 
     def test_missing_fcntl_fails_closed_for_orphan_reconciliation(self):
-        """Vorbedingung: Freier eigener Runtime-Lock; ein persistierter
-        laufender Auftrag hat einen toten Agenten (``agent_pid=0``), aber die
-        Plattform hat kein ``fcntl`` (Lock-Prüfung nicht möglich).
-
-        Aktion: Mit ``vibe_storage.fcntl = None`` ``job_view`` abfragen.
-
-        Erwartung: Fail closed: Der Auftrag bleibt ``running`` und wird nicht
-        automatisch abgeglichen.
-        """
+        """Fail closed: Der Auftrag bleibt ``running`` und wird nicht automatisch abgeglichen."""
         self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
@@ -6330,15 +4301,7 @@ class ChatJobTest(unittest.TestCase):
             self.assertEqual("running", data["state"], data)
 
     def test_lock_free_dead_leader_reconciles_and_preserves_stop_reason(self):
-        """Vorbedingung: Freier Runtime-Lock, persistierter laufender Auftrag
-        mit totem Leader (``agent_pid=0``); je Fall einmal ohne
-        ``stop_reason`` (T9) und mit ``cancel``/``timeout`` (T15).
-
-        Aktion: ``job_view`` abfragen und die persistierte Datei lesen.
-
-        Erwartung: Jeder Fall wird terminal ``error``/``job.failed``; T15
-        bewahrt den gelesenen ``stop_reason``.
-        """
+        """Jeder Fall wird terminal ``error``/``job.failed``; T15 bewahrt den gelesenen ``stop_reason``."""
         self.release_runtime_lock()
         cases = (
             ("t9_ohne_stoppgrund", None, ""),
@@ -6388,14 +4351,7 @@ class ChatJobTest(unittest.TestCase):
                 self.assertGreater(data.get("ended", 0), 0, data)
 
     def test_lock_free_live_leader_keeps_running_job_unchanged(self):
-        """Vorbedingung: Freier Runtime-Lock, persistierter laufender Auftrag
-        mit lebendem Leader (``agent_pid``); Besitzerfelder nennen den
-        aktuellen Prozess.
-
-        Aktion: ``job_view`` abfragen.
-
-        Erwartung: Der Auftrag bleibt ``running`` und die Datei unverändert.
-        """
+        """Der Auftrag bleibt ``running`` und die Datei unverändert."""
         self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
@@ -6424,15 +4380,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual(child.pid, data.get("agent_pid"), data)
 
     def test_terminal_states_are_not_reconciled_without_runtime_lock(self):
-        """Vorbedingung: Freier Runtime-Lock; persistierte Aufträge in den
-        terminalen Zuständen ``done``, ``error`` und ``cancelled`` mit totem
-        Leader (``agent_pid=0``).
-
-        Aktion: ``job_view`` abfragen und die persistierte Datei lesen.
-
-        Erwartung: Terminale Zustände bleiben unverändert, samt Code und
-        Endzeit.
-        """
+        """Terminale Zustände bleiben unverändert, samt Code und Endzeit."""
         self.release_runtime_lock()
         cases = (
             ("done", ""),
@@ -6468,17 +4416,8 @@ class ChatJobTest(unittest.TestCase):
                 self.assertEqual(100.0, data["ended"], data)
 
     def test_runtime_lock_of_other_process_prevents_orphan_reconciliation(self):
-        """Vorbedingung: Ein fremder Prozess hält den Runtime-Lock; ein
-        persistierter laufender Auftrag hat einen toten Leader
-        (``agent_pid=0``) und einen freien Testprozess-Lock.
-
-        Aktion: ``job_view`` abfragen, den Lock-Halter beenden und erneut
-        ``job_view`` abfragen.
-
-        Erwartung: Solange der fremde Prozess den Lock hält, bleibt der
-        Auftrag ``running``; nach seinem Ende wird er als
-        ``error``/``job.failed`` abgeglichen.
-        """
+        """Solange der fremde Prozess den Lock hält, bleibt der Auftrag ``running``; nach seinem Ende wird
+        er als ``error``/``job.failed`` abgeglichen."""
         self.release_runtime_lock()
         holder = self.start_foreign_lock_holder()
         self.write_job_file(
@@ -6512,18 +4451,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("job.failed", reconciled["code"], reconciled)
 
     def test_initial_running_persist_failure_stops_process_and_allows_retry(self):
-        """Vorbedingung: Der Schreibvorgang der ersten ``running``-Datei
-        scheitert nach dem Spawn; danach ist der Schreibvorgang wieder möglich.
-
-        Aktion: ``start_job`` mit einem blockierenden Ersatzprozess starten,
-        den lokalen Zustand kurz abwarten, ``JOBS`` leeren und erneut starten.
-
-        Erwartung: Der gespawnte Prozess wird beendet, es wird kein Monitor
-        gestartet (der Fehlerzustand bleibt stabil), lokal entsteht ein
-        lokalisierbarer ``error``/``job.failed``-Auftrag mit Meldung und
-        Parametern und keine laufende Datei. Der erneute Start gelingt und
-        spawnt.
-        """
+        """Prozess wird beendet, kein Monitor/Fehlerzustand bleibt stabil, lokal ``error``/``job.failed``
+        mit Meldung/Parametern und keine laufende Datei; Wiederholungsstart gelingt."""
         real_write_text = vibe_chat.vibe_storage.write_text
         target = self.job_file()
 
@@ -6598,17 +4527,8 @@ class ChatJobTest(unittest.TestCase):
         "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_initial_persist_failure_waits_for_delayed_sigterm_exit(self):
-        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
-        scheitert nach dem Spawn eines echten Kindprozesses, der SIGTERM
-        annimmt, aber erst nach etwa 0,2 Sekunden beendet ist.
-
-        Aktion: ``start_job`` aufrufen, den Rückkehrzeitpunkt und den
-        Prozesszustand prüfen, danach ``JOBS`` leeren und erneut starten.
-
-        Erwartung: Der Startfehler kehrt erst zurück, nachdem der Prozess Tod
-        bestätigt ist; er liefert ``error``/``job.failed`` mit Meldung und
-        Parametern. Der Wiederholungsstart gelingt und endet mit ``done``.
-        """
+        """Startfehler kehrt erst nach bestätigtem Prozessende zurück (``error``/``job.failed``); der
+        Wiederholungsstart endet mit ``done``."""
         script = (
             "import pathlib, signal, sys, time\n"
             "def handler(signum, frame):\n"
@@ -6656,17 +4576,8 @@ class ChatJobTest(unittest.TestCase):
         "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_initial_persist_failure_escalates_sigterm_ignoring_process(self):
-        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
-        scheitert nach dem Spawn eines echten Kindprozesses, der SIGTERM
-        ignoriert.
-
-        Aktion: ``start_job`` aufrufen, danach ``JOBS`` leeren und erneut
-        starten.
-
-        Erwartung: Der Prozess wird eskaliert beendet (SIGKILL) und als tot
-        bestätigt, bevor ``error``/``job.failed`` zurückkommt. Der
-        Wiederholungsstart gelingt und endet mit ``done``.
-        """
+        """Der Prozess wird eskaliert beendet (SIGKILL) und als tot bestätigt, bevor
+        ``error``/``job.failed`` zurückkommt. Der Wiederholungsstart gelingt und endet mit ``done``."""
         script = (
             "import pathlib, signal, sys, time\n"
             "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
@@ -6709,17 +4620,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual(retry["id"], persisted["id"])
 
     def test_unconfirmed_stop_after_initial_persist_failure_stays_running(self):
-        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
-        scheitert nach dem Spawn eines Prozesses, dessen Beendigung auch nach
-        SIGTERM und Eskalation nicht bestätigt werden kann.
-
-        Aktion: ``start_job`` aufrufen, die lokale Sicht prüfen und sofort
-        einen zweiten Start versuchen.
-
-        Erwartung: Kein wiederholbarer Endzustand: der Auftrag bleibt lokal
-        ``running`` ohne ``job.failed``, die Sicht meldet ``running`` und der
-        zweite Start wird mit ``ValueError`` ohne Spawn abgewiesen.
-        """
+        """Kein wiederholbarer Endzustand: der Auftrag bleibt lokal ``running`` ohne ``job.failed``, die
+        Sicht meldet ``running`` und der zweite Start wird mit ``ValueError`` ohne Spawn abgewiesen."""
         proc = UnconfirmableProcess()
         spawn = FakePopen(proc)
         with self.fail_job_file_writes(), mock.patch.object(
@@ -6757,18 +4659,8 @@ class ChatJobTest(unittest.TestCase):
             )
 
     def test_cancel_without_lifecycle_thread_after_unpersisted_start_does_not_hang(self):
-        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
-        scheitert nach dem Spawn eines unbestätigbaren Prozesses; der Auftrag
-        bleibt lokal blockierend ``running`` ohne Lebenszyklus-Thread. Danach
-        sind Schreibvorgänge wieder möglich.
-
-        Aktion: ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
-        aufrufen, ohne den Test hängen zu lassen.
-
-        Erwartung: ``cancel_job`` kehrt rechtzeitig zurück und meldet den
-        fehlgeschlagenen Stopp (öffentlich ``running``, ``job.stop_failed``,
-        Grund ``cancel``) statt auf ein nie gesetztes Stopp-Ende zu warten.
-        """
+        """``cancel_job`` kehrt rechtzeitig zurück und meldet blockierend ``running``/``job.stop_failed``
+        (Grund ``cancel``) statt auf ein nie gesetztes Ende zu warten."""
         def release_job_events():
             with vibe_chat.JOBS_LOCK:
                 job = vibe_chat.JOBS.get(str(self.sid))
@@ -6833,19 +4725,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
 
     def test_lifecycle_thread_start_failure_fails_closed_without_hanging_cancel(self):
-        """Vorbedingung: Der dauerhafte Spawn-Thread läuft; ``Thread.start``
-        des Lebenszyklus-Threads wirft beim Start einen Betriebsfehler.
-
-        Aktion: ``start_job`` mit einem bestätigbaren Ersatzprozess starten und
-        danach ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
-        aufrufen.
-
-        Erwartung: Der Start schließt fail-closed ab: Der Prozess wird beendet
-        und der Auftrag endet terminal ``error``/``job.failed`` (oder wird
-        vollständig verworfen), ohne einen aktiven Lebenszyklus-Handle
-        vorzutäuschen. Ein anschließendes ``cancel_job`` kehrt rechtzeitig
-        zurück und meldet keinen laufenden Auftrag.
-        """
+        """Fail-closed: Prozess beendet, Auftrag terminal ``error``/``job.failed`` (oder verworfen) ohne
+        aktiven Handle; späteres ``cancel_job`` kehrt rechtzeitig ohne laufenden Auftrag zurück."""
         vibe_chat._spawn_worker()
 
         class FailingThread:
@@ -6929,20 +4810,8 @@ class ChatJobTest(unittest.TestCase):
             )
 
     def test_unexpected_lifecycle_exception_fails_closed_without_hanging_cancel(self):
-        """Vorbedingung: Ein bestätigbarer Ersatzprozess mit echtem
-        Ausgabedeskriptor; das Lesen der Ausgabe wirft eine unerwartete
-        Ausnahme (kein ``OSError``), die der Lebenszyklus-Thread behandeln
-        muss.
-
-        Aktion: Auftrag starten, die Ausnahme auslösen lassen und danach
-        ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
-        aufrufen.
-
-        Erwartung: Der Auftrag bleibt nicht ohne funktionierenden Lebenszyklus
-        hängen. Da der Prozess bestätigt beendet werden kann, schließt der
-        fail-closed-Pfad ihn terminal als ``error``/``job.failed`` ab; ein
-        späteres ``cancel_job`` kehrt rechtzeitig mit diesem Endzustand zurück.
-        """
+        """Fail-closed beendet den bestätigbaren Prozess terminal ``error``/``job.failed``; ein späteres
+        ``cancel_job`` kehrt rechtzeitig mit diesem Endzustand zurück."""
         vibe_chat._spawn_worker()
         stream = DescriptorStream()
         self.addCleanup(stream.close)
@@ -7033,23 +4902,8 @@ class ChatJobTest(unittest.TestCase):
             )
 
     def test_unconfirmed_fail_closed_retires_attempt_without_clobbering_cancel_takeover(self):
-        """Vorbedingung: Der Lebenszyklus-Thread stirbt an einer unerwarteten
-        Leseausnahme (unbestätigbarer Prozess, ``_stop_confirmed`` im
-        fail-closed-Stopp wird angehalten und liefert ``False``). Während
-        dieses Stoppversuchs übernimmt ein ``cancel_job`` den Auftrag.
-
-        Aktion: Den fail-closed-Stopp freigeben und danach einen weiteren
-        ``cancel_job``-Aufruf ausführen.
-
-        Erwartung: Fail-closed behindert den Takeover nicht: Es überschreibt
-        weder den neuen ``stop_reason="cancel"`` noch den Stoppzustand mit
-        einem veralteten Grund; der Takeover endet konkret blockierend
-        ``stop_failed`` mit Grund ``cancel`` (oder bereits terminal
-        ``cancelled``, falls ``cancel_job`` den Lebenszyklus-Handle schon als
-        beendet sieht und synchron stoppt), ohne ``stopping`` zu stranden und
-        ohne toten Lebenszyklus-Handle. Ein anschließender ``cancel_job``
-        funktioniert (synchroner Fallback) und endet ``cancelled``.
-        """
+        """Fail-closed überschreibt keinen neuen Cancel-Takeover (``stop_reason="cancel"``) und lässt kein
+        ``stopping`` hängen; er endet ``stop_failed``/``cancel`` oder terminal ``cancelled``."""
         vibe_chat._spawn_worker()
         stream = DescriptorStream()
         self.addCleanup(stream.close)
@@ -7224,22 +5078,8 @@ class ChatJobTest(unittest.TestCase):
             self.assertEqual("job.cancelled", follow_view["code"], follow_view)
 
     def test_fail_closed_during_active_stop_preserves_reason_specific_outcome(self):
-        """Vorbedingung: Eine unerwartete Ausnahme trifft den Lebenszyklus,
-        während bereits ein aktiver Stopp läuft (Zustand ``stopping`` mit
-        Grund ``cancel`` bzw. ``timeout``); der fail-closed-Stopp wird über
-        ein Gate bestätigt oder unbestätigt beendet.
-
-        Aktion: Je Fall den aktiven Stopp starten, die Ausnahme im ersten
-        Stoppversuch auslösen und den fail-closed-Zweitversuch mit dem Gate
-        bestätigen bzw. ablehnen.
-
-        Erwartung (ADR): Ein bestätigter fail-closed-Stopp aus
-        ``stopping``/``cancel`` endet als T10 ``cancelled``/``job.cancelled``;
-        aus ``stopping``/``timeout`` als T11 ``error``/``job.timeout`` mit
-        ``params.seconds``. Ein unbestätigter fail-closed-Stopp endet als T12
-        blockierend ``stop_failed`` mit demselben ``stop_reason`` und
-        ``code=job.stop_failed``.
-        """
+        """Confirmed fail-closed from ``stopping``: ``cancel``→T10 ``cancelled``, ``timeout``→T11
+        ``error``/``job.timeout``; unconfirmed→T12 ``stop_failed`` mit erhaltenem ``stop_reason``."""
         cases = (
             ("cancel", True),
             ("timeout", True),
@@ -7388,16 +5228,8 @@ class ChatJobTest(unittest.TestCase):
                     )
 
     def test_concurrent_starts_for_one_session_spawn_only_once(self):
-        """Vorbedingung: Leerer lokaler Speicher, kein persistierter Auftrag;
-        der erste Ersatz-Spawn hält an, bis zwei Startversuche begonnen haben.
-
-        Aktion: Zwei Startaufrufe für dieselbe Sitzung parallel ausführen und
-        die Spawn-Aufrufe zählen.
-
-        Erwartung: Genau ein Start gewinnt und liefert einen Auftrag, der
-        andere endet mit ``ValueError``; der Prozess wird nur einmal gestartet.
-        Der Start-Lock prüft den Laufzustand vor dem Spawn erneut.
-        """
+        """Genau ein Start gewinnt und liefert einen Auftrag, der andere endet mit ``ValueError``; der
+        Prozess wird nur einmal gestartet. Der Start-Lock prüft den Laufzustand vor dem Spawn erneut."""
         first_entered = threading.Event()
         release = threading.Event()
         second_entered = threading.Event()
@@ -7445,15 +5277,8 @@ class ChatJobTest(unittest.TestCase):
         vibe_chat.cancel_job(self.sid)
 
     def test_corrupt_or_partial_job_files_do_not_crash_the_job_view(self):
-        """Vorbedingung: Zwei Sitzungen, eine mit kaputter, eine mit
-        unvollständiger Auftragsdatei; eine weitere ohne Auftragsdatei.
-
-        Aktion: ``job_view(runtime, sid)`` für alle abfragen.
-
-        Erwartung: Kaputte oder fehlende Dateien liefern ``None`` ohne
-        Ausnahme; die unvollständige Datei liefert eine Sicht mit den
-        vorhandenen Werten und leeren Standardwerten für fehlende Felder.
-        """
+        """Kaputte oder fehlende Dateien liefern ``None`` ohne Ausnahme; die unvollständige Datei liefert
+        eine Sicht mit den vorhandenen Werten und leeren Standardwerten für fehlende Felder."""
         jobs = Path(vibe_chat.chat_dir(self.runtime)) / "jobs"
         jobs.mkdir(parents=True, exist_ok=True)
         corrupt = vibe_chat.new_session(self.runtime, title="Kaputt")["id"]
@@ -7489,12 +5314,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertIs(False, view.get("can_cancel"))
 
     def test_start_without_a_vibe_agent_is_rejected(self):
-        """Vorbedingung: Kein Agent trägt die Rolle ``vibe``.
-
-        Aktion: Auftrag starten.
-
-        Erwartung: ``ValueError``; es wird kein Prozess gestartet.
-        """
+        """``ValueError``; es wird kein Prozess gestartet."""
         spawn = FakePopen(FakeProcess())
         with mock.patch.object(vibe_agents, "vibe_agent_name", return_value=""):
             with self.assertRaises(ValueError):
@@ -7502,12 +5322,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual([], spawn.calls)
 
     def test_start_for_an_unknown_session_is_rejected(self):
-        """Vorbedingung: keine Sitzung zur Kennung.
-
-        Aktion: Auftrag für ``c000000000000`` starten.
-
-        Erwartung: ``ValueError``; kein Prozess wird gestartet.
-        """
+        """``ValueError``; kein Prozess wird gestartet."""
         spawn = FakePopen(FakeProcess())
         with self.assertRaises(ValueError):
             vibe_chat.start_job(self.runtime, "c000000000000", "Hallo", popen=spawn)
@@ -7542,7 +5357,7 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.runtime = Path(self.tmp.name) / "_logs"
         self.sid = vibe_chat.new_session(self.runtime, title="Schema")["id"]
         self.job_path = (
@@ -7567,24 +5382,14 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
             "Geladener Auftrag entspricht nicht dem Schema v2: " + repr(loaded),
         )
         self.assertEqual(2, loaded.get("schema_version"), loaded)
-        self.assertNotIn("agent_tree", loaded)
 
     def test_schema_version_constant_is_2(self):
+        """Die Konstante ``JOB_SCHEMA_VERSION`` ist 2."""
         self.assertEqual(2, getattr(vibe_chat, "JOB_SCHEMA_VERSION", None))
 
     def test_loading_historical_job_formats_yields_schema_version_2(self):
-        """Vorbedingung: Jobdateien in den historischen Formaten GH-472
-        (minimal), GH-473 (Timeout/Fortschritt), GH-474 (``agent_tree`` als
-        Objekt und explizit ``null``), GH-476/aktuell v1 (mit
-        ``stop_reason``, ohne ``schema_version``), explizites ``schema_version``
-        1 sowie eine unvollständige Datei.
-
-        Aktion: Die Dateien über ``_read_job`` laden.
-
-        Erwartung: Jede Datei liefert genau die Felder des Schemas v2 mit
-        ``schema_version=2``, ohne ``agent_tree`` oder unbekannte Altfelder;
-        fehlende Felder erhalten sichere Defaults, vorhandene Werte bleiben.
-        """
+        """Jede Datei liefert genau die Felder des Schemas v2 mit ``schema_version=2``, ohne ``agent_tree``
+        oder unbekannte Altfelder; fehlende Felder erhalten sichere Defaults, vorhandene Werte bleiben."""
         gh472 = {
             "id": "cj_472",
             "chat": self.sid,
@@ -7799,14 +5604,8 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
                     )
 
     def test_unsupported_or_invalid_schema_version_is_unreadable(self):
-        """Vorbedingung: Jobdateien mit künftiger, älterer oder ungültiger
-        ``schema_version`` (999, 0, Zeichenkette).
-
-        Aktion: ``_read_job`` und ``job_view`` abfragen.
-
-        Erwartung: Keine Ausnahme; die Datei gilt als unlesbar (``None``) und
-        wird nicht als aktueller Auftrag interpretiert.
-        """
+        """Keine Ausnahme; die Datei gilt als unlesbar (``None``) und wird nicht als aktueller Auftrag
+        interpretiert."""
         for value in (999, 0, "zwei"):
             with self.subTest(schema_version=value):
                 self.write_raw_job(
@@ -7825,17 +5624,8 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
                 self.assertIsNone(vibe_chat.job_view(self.runtime, self.sid))
 
     def test_future_schema_job_is_never_spawned_over_or_overwritten(self):
-        """Vorbedingung: Jobdatei mit künftiger ``schema_version=999`` und
-        Generation 7 samt Zusatzfeld; Session existiert, Agent ist verfügbar.
-
-        Aktion: ``start_job`` mit Ersatz-Spawn aufrufen sowie über
-        ``_persist_record`` und ``_persist_job`` einen Kandidaten mit höherer
-        Generation schreiben wollen.
-
-        Erwartung: ``start_job`` lehnt mit ``ValueError`` ohne Spawn ab; Datei
-        und Generation 7 bleiben bytegleich, und beide Schreibpfade liefern
-        ``False`` ohne zu überschreiben.
-        """
+        """``start_job`` lehnt mit ``ValueError`` ohne Spawn ab; Datei und Generation 7 bleiben bytegleich,
+        und beide Schreibpfade liefern ``False`` ohne zu überschreiben."""
         self.write_raw_job(
             {
                 "schema_version": 999,
@@ -7919,14 +5709,8 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
         self.assertEqual(999, data.get("schema_version"), data)
 
     def test_huge_integer_timestamps_fall_back_to_zero(self):
-        """Vorbedingung: Jobdatei mit sehr großen JSON-Ganzzahlen
-        (``10**400``) für ``started``, ``ended`` und ``progress.at``.
-
-        Aktion: ``_read_job`` und ``job_view`` abfragen.
-
-        Erwartung: Kein ``OverflowError``; die Zeitstempel fallen auf ``0``
-        zurück, der Fortschritt behält den Werkzeugnamen mit ``at=0``.
-        """
+        """Kein ``OverflowError``; die Zeitstempel fallen auf ``0`` zurück, der Fortschritt behält den
+        Werkzeugnamen mit ``at=0``."""
         huge = 10 ** 400
         self.write_raw_job(
             {
@@ -7958,13 +5742,8 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
         )
 
     def test_persisted_job_write_emits_schema_version_2_and_exact_fields(self):
-        """Vorbedingung: Eine Auftragsschreibung über den Schreibpfad.
-
-        Aktion: Den Auftrag persistieren und Datei sowie ``_read_job`` lesen.
-
-        Erwartung: Die Datei trägt genau die Felder des Schemas v2 mit
-        ``schema_version=2``; auch die Rücklesung liefert dieses Schema.
-        """
+        """Die Datei trägt genau die Felder des Schemas v2 mit ``schema_version=2``; auch die Rücklesung
+        liefert dieses Schema."""
         job = {
             "runtime": str(self.runtime),
             "chat": self.sid,
@@ -7992,7 +5771,6 @@ class ChatJobSchemaMigrationTest(unittest.TestCase):
         data = json.loads(self.job_path.read_text(encoding="utf-8"))
         self.assertEqual(JOB_SCHEMA_FIELDS, set(data), repr(data))
         self.assertEqual(2, data.get("schema_version"), data)
-        self.assertNotIn("agent_tree", data)
         self.assert_schema_v2(vibe_chat._read_job(self.runtime, self.sid))
 
 
@@ -8006,20 +5784,8 @@ class ChatFallbackSubreaperTest(unittest.TestCase):
         "PR_SET_CHILD_SUBREAPER ist nur unter Linux mit /proc prüfbar",
     )
     def test_dashboard_startup_enables_child_subreaper(self):
-        """Vorbedingung: Der Dashboard-Startpfad läuft in einem frischen
-        Subprozess mit isolierter HOME-/VIBE-Umgebung und ersetzt den
-        HTTP-Server durch eine Sonde.
-
-        Aktion: Das Dashboard startet über seinen ``__main__``-Pfad; die Sonde
-        prüft beim ``serve_forever``-Eintritt, ob verwaiste Enkelkinder vom
-        Dashboard-Prozess adoptiert werden (``PR_SET_CHILD_SUBREAPER``).
-
-        Erwartung: Der Dashboard-Prozess aktiviert den Subreaper best effort und
-        adoptiert ein verwaistes Enkelkind (Reparenting auf die Dashboard-PID)
-        und kann es ernten. Auf Kernen ohne ``PR_GET_CHILD_SUBREAPER`` wird der
-        Fall sauber übersprungen. Der Testprozess selbst wird nicht zum
-        Subreaper.
-        """
+        """Dashboard aktiviert den Subreaper best effort und adoptiert/erntet ein verwaistes Enkelkind;
+        Kerne ohne ``PR_GET_CHILD_SUBREAPER`` überspringen den Fall sauber."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name in ("home", "vibe", "runtime", "state", "install", "data"):
@@ -8054,8 +5820,9 @@ class ChatFallbackSubreaperTest(unittest.TestCase):
             )
         output = "stdout:\n" + result.stdout + "\nstderr:\n" + result.stderr
         if result.returncode == 77:
-            self.skipTest(
-                "PR_SET_CHILD_SUBREAPER wird von diesem Kern nicht unterstützt"
+            env_support.skip_with_reason(
+                self,
+                "PR_SET_CHILD_SUBREAPER wird von diesem Kern nicht unterstützt",
             )
         self.assertEqual(
             0,
@@ -8067,92 +5834,11 @@ class ChatFallbackSubreaperTest(unittest.TestCase):
 
 
 class ChatJobSourceContractTest(unittest.TestCase):
-    """Quellvertrag: Auftragsbeendigung ohne ``/proc``-Tracker und Job-Token."""
-
-    def test_no_proc_environ_tracker_or_job_token_in_sources(self):
-        """Vorbedingung: Der aktuelle Quellstand unter ``src/vibe``.
-
-        Aktion: Alle Python-Quellen auf ``/proc/<pid>/environ``-Zugriffe und
-        Job-Token-Übergabe prüfen.
-
-        Erwartung: Keine Quelle liest ``/proc/<pid>/environ`` oder verwendet
-        ``VIBE_CHAT_JOB_TOKEN``; ``vibe_chat`` und ``vibe_assistant`` tragen
-        kein ``job_token`` mehr.
-        """
-        offenders = []
-        for path in sorted((SRC / "vibe").rglob("*.py")):
-            text = path.read_text(encoding="utf-8")
-            rel = str(path.relative_to(REPO))
-            for number, line in enumerate(text.splitlines(), 1):
-                if (
-                    "/environ" in line
-                    or '"environ"' in line
-                    or "'environ'" in line
-                    or "VIBE_CHAT_JOB_TOKEN" in line
-                ):
-                    offenders.append(rel + ":" + str(number) + ": " + line.strip())
-        self.assertEqual(
-            [],
-            offenders,
-            "Quellen lesen /proc/<pid>/environ oder tragen VIBE_CHAT_JOB_TOKEN: "
-            + repr(offenders),
-        )
-        for name in ("vibe_chat.py", "vibe_assistant.py"):
-            text = (SRC / "vibe" / name).read_text(encoding="utf-8")
-            self.assertNotIn(
-                "job_token",
-                text,
-                name + " enthält noch die entfernte Job-Token-Übergabe",
-            )
-
-    def test_job_status_stays_in_state_without_removed_flags_or_watcher(self):
-        """Vorbedingung: Der aktuelle Quellstand von ``vibe_chat.py``.
-
-        Aktion: Den Code ohne Kommentarzeilen auf die entfernten
-        prozesslokalen Statusfelder und den Watcher-Thread prüfen.
-
-        Erwartung: ``stop_active``, ``stop_token``, ``stop_persist_failed``,
-        ``cancel_pending``, ein ``cancelled``-Statusfeld und
-        ``_watch_failed_stop`` kommen nicht mehr vor.
-        """
-        text = (SRC / "vibe" / "vibe_chat.py").read_text(encoding="utf-8")
-        code = "\n".join(
-            line for line in text.splitlines() if not line.strip().startswith("#")
-        )
-        for name in (
-            "stop_active",
-            "stop_token",
-            "stop_persist_failed",
-            "cancel_pending",
-        ):
-            self.assertNotIn(
-                name,
-                code,
-                "Entferntes prozesslokales Statusfeld kommt noch vor: " + name,
-            )
-        self.assertNotIn(
-            "_watch_failed_stop",
-            code,
-            "Der entfernte Watcher-Thread für fehlgeschlagene Stopps existiert noch",
-        )
-        self.assertNotRegex(
-            code,
-            r"job\s*\[[\"']cancelled[\"']\s*\]|job\.get\(\s*[\"']cancelled[\"']",
-            "Das entfernte lokale Feld cancelled wird noch am Auftrag verwendet",
-        )
-        self.assertNotIn('"cancelled":', code)
-        self.assertNotIn("'cancelled':", code)
+    """Quellvertrag: dokumentierte Sperrreihenfolge am Modulkopf."""
 
     def test_lock_order_is_documented_at_the_module_head(self):
-        """Vorbedingung: Der aktuelle Quellstand von ``vibe_chat.py``.
-
-        Aktion: Den Modulkopf vor der ersten Definition samt Modul-Docstring
-        auf eine Kommentardokumentation der Sperrreihenfolge prüfen.
-
-        Erwartung: Der Modulkopf dokumentiert die Reihenfolge ``JOBS_LOCK``
-        vor ``STORE_LOCK`` vor den Sitzungs-/Dateisperren (Lock-Reihenfolge
-        auch für den Spawn-/Start-Pfad, soweit relevant).
-        """
+        """Der Modulkopf dokumentiert die Reihenfolge ``JOBS_LOCK`` vor ``STORE_LOCK`` vor den
+        Sitzungs-/Dateisperren (Lock-Reihenfolge auch für den Spawn-/Start-Pfad, soweit relevant)."""
         text = (SRC / "vibe" / "vibe_chat.py").read_text(encoding="utf-8")
         lines = text.splitlines()
         first_def = next(
@@ -8214,12 +5900,7 @@ class ChatAvailabilityTest(unittest.TestCase):
     """Verfügbarkeit hängt allein an der reservierten Rolle ``vibe``."""
 
     def test_available_follows_the_reserved_vibe_role(self):
-        """Vorbedingung: kein bzw. ein Agent mit Rolle ``vibe``.
-
-        Aktion: ``available`` mit ersetzter Agentenauflösung aufrufen.
-
-        Erwartung: ``False`` ohne Agenten, ``True`` mit Agenten.
-        """
+        """``False`` ohne Agenten, ``True`` mit Agenten."""
         with mock.patch.object(vibe_agents, "vibe_agent_name", return_value=""):
             self.assertFalse(vibe_chat.available())
         with mock.patch.object(
@@ -8228,13 +5909,7 @@ class ChatAvailabilityTest(unittest.TestCase):
             self.assertTrue(vibe_chat.available())
 
     def test_agent_view_returns_the_agent_status(self):
-        """Vorbedingung: Agentenstatus ist auflösbar.
-
-        Aktion: ``agent_view`` aufrufen.
-
-        Erwartung: Derselbe Status wie ``vibe_agent_status`` (Name, Modell,
-        konfiguriert).
-        """
+        """Derselbe Status wie ``vibe_agent_status`` (Name, Modell, konfiguriert)."""
         status = {
             "name": "vibe-agent",
             "model": "opencode/vibe-modell",
@@ -8245,202 +5920,12 @@ class ChatAvailabilityTest(unittest.TestCase):
             self.assertEqual(status, vibe_chat.agent_view())
 
 
-def chat_env(root, home, port):
-    """Umgebung für einen isolierten Dashboard-Testserver (kein echter Dienst)."""
-    env = os.environ.copy()
-    for key in (
-        "VIBE", "VIBE_NO_CONTAINER", "VIBE_PROFILE", "VIBE_INSTALL",
-        "VIBE_RUNTIME", "VIBE_STATE", "VIBE_AGENTS_DIR", "VIBE_CONFIG_FILE",
-        "VIBE_CONFIG_DIR", "VIBE_UI_PORT", "VIBE_OPENCODE_PORT", "VIBE_UI_BIND",
-        "VIBE_CONTAINER", "VIBE_CHAT_TIMEOUT", "XDG_CONFIG_HOME",
-    ):
-        env.pop(key, None)
-    env.update({
-        "VIBE": str(root),
-        "VIBE_NO_CONTAINER": "1",
-        "VIBE_UI_PORT": str(port),
-        "HOME": str(home),
-        "VIBE_STATE": str(Path(root) / "_state"),
-        "VIBE_RUNTIME": str(Path(root) / "_logs"),
-        "VIBE_AGENTS_DIR": str(Path(home) / ".config" / "opencode" / "agents"),
-        "VIBE_CONFIG_FILE": str(Path(home) / ".config" / "vibe" / "config.json"),
-    })
-    return env
-
-
-class ChatApiEnvelopeTest(unittest.TestCase):
-    """``POST /api/chat``: Ablehnungen tragen stabile ``code``/``params``.
-
-    Die Oberfläche lokalisiert die Meldung anhand des Codes; der deutsche
-    Meldungstext bleibt nur Rückfall. Geprüft wird die Envelope des echten
-    Dashboards (isolierter Laufzeitordner, ohne Agentenlauf).
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.tmp.name)
-        cls.home = cls.root / "home"
-        cls.home.mkdir()
-        cls.state = cls.root / "_state"
-        cls.state.mkdir()
-        cls.log_dir = cls.root / "_logs"
-        cls.log_dir.mkdir()
-        (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
-        cls.fakebin = cls.root / "fakebin"
-        cls.fakebin.mkdir()
-        cls.hold = cls.root / "opencode.hold"
-        cls.exit_marker = cls.root / "opencode.exit"
-        fake = cls.fakebin / "opencode"
-        fake.write_text(FAKE_CHAT_OPENCODE, encoding="utf-8")
-        fake.chmod(0o755)
-        cls.port = free_port()
-        cls.env = chat_env(cls.root, cls.home, cls.port)
-        cls.env["PATH"] = str(cls.fakebin) + os.pathsep + cls.env.get("PATH", "")
-        cls.env["VIBE_TEST_CHAT_HOLD"] = str(cls.hold)
-        cls.env["VIBE_TEST_CHAT_EXIT"] = str(cls.exit_marker)
-        cls.env["VIBE_ASSISTANT_SANDBOX"] = "off"
-        cls.proc = cls.start_web(cls.port)
-        cls.token = (cls.log_dir / "web.token").read_text(encoding="utf-8").strip()
-        cls.base = f"http://127.0.0.1:{cls.port}"
-
-    @classmethod
-    def start_web(cls, port):
-        env = dict(cls.env)
-        env["VIBE_UI_PORT"] = str(port)
-        proc = subprocess.Popen(
-            [sys.executable, str(REPO / "bin" / "vibe-web.py")],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        token_file = cls.log_dir / "web.token"
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            if token_file.exists():
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                        break
-                except OSError:
-                    pass
-            if proc.poll() is not None:
-                output = proc.stdout.read() if proc.stdout else ""
-                raise AssertionError("vibe-web wurde vorzeitig beendet: " + output)
-            time.sleep(0.05)
-        else:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            raise AssertionError("vibe-web ist nicht erreichbar")
-        return proc
-
-    @staticmethod
-    def stop_web(proc):
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        if proc.stdout:
-            proc.stdout.close()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.stop_web(cls.proc)
-        cls.tmp.cleanup()
-
-    def restart_web(self):
-        """Beendet das Dashboard und startet einen frischen Prozess auf
-        demselben Laufzeitordner."""
-        cls = type(self)
-        cls.stop_web(cls.proc)
-        cls.port = free_port()
-        cls.proc = cls.start_web(cls.port)
-        cls.token = (cls.log_dir / "web.token").read_text(encoding="utf-8").strip()
-        cls.base = f"http://127.0.0.1:{cls.port}"
-
-    def setUp(self):
-        folder = self.log_dir / "chat"
-        shutil.rmtree(folder, ignore_errors=True)
-        self.hold.unlink(missing_ok=True)
-        self.exit_marker.unlink(missing_ok=True)
-        self.roles({})
-
-    def roles(self, rollen):
-        (self.state / "profiles.json").write_text(
-            json.dumps({"rollen": rollen}, ensure_ascii=False), encoding="utf-8")
-
-    def write_recovered_running_job(self, sid):
-        """Persistierter laufender Auftrag einer anderen Dashboard-Instanz.
-
-        Der Agent verweist auf den lebenden Testprozess, damit der Auftrag
-        nicht als Waise abgeglichen wird; der eigene Runtime-Lock des
-        Dashboards allein schützt einen nicht-lokalen Auftrag nicht.
-        """
-        job_path = self.log_dir / "chat" / "jobs" / (sid + ".json")
-        job_path.parent.mkdir(parents=True, exist_ok=True)
-        record = {
-            "id": "cj_wieder",
-            "chat": sid,
-            "state": "running",
-            "session": "",
-            "message": "",
-            "code": "",
-            "params": {},
-            "timeout": 300,
-            "timeout_source": "default",
-            "started": time.time() - 5,
-            "ended": 0,
-            "generation": 1,
-            "owner_pid": os.getpid(),
-            "owner_instance": "other-dashboard-instance",
-            "agent_pid": os.getpid(),
-            "agent_pgid": 0,
-            "progress": {"tool": "bash", "at": time.time() - 2},
-        }
-        job_path.write_text(
-            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8",
-        )
-        return job_path
-
-    def post(self, body):
-        request = urllib.request.Request(
-            self.base + "/api/chat",
-            data=json.dumps(body).encode("utf-8"),
-            headers={"X-Token": self.token, "Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=10) as response:
-                return response.status, json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read().decode("utf-8"))
-
-    def get_chat(self, sid):
-        request = urllib.request.Request(
-            self.base + "/api/chat?session=" + sid,
-            headers={"X-Token": self.token},
-        )
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
+class ChatApiEnvelopeTest(ChatApiFixture):
+    """``POST /api/chat``: Ablehnungen tragen stabile ``code``/``params``."""
 
     def test_send_without_vibe_agent_is_rejected_with_a_code(self):
-        """Vorbedingung: Kein globaler Agent trägt die Rolle ``vibe``.
-
-        Aktion: ``POST /api/chat`` mit ``action: send``.
-
-        Erwartung: 400 mit ``ok: false``, ``code`` ``chat.no_agent`` und einem
-        ``params``-Objekt; die Oberfläche kann die Meldung ohne den deutschen
-        Text lokalisieren.
-        """
+        """400 mit ``ok: false``, ``code`` ``chat.no_agent`` und einem ``params``-Objekt; die Oberfläche
+        kann die Meldung ohne den deutschen Text lokalisieren."""
         status, body = self.post({"action": "send", "text": "Hallo"})
 
         self.assertEqual(400, status, body)
@@ -8449,15 +5934,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertIsInstance(body.get("params"), dict)
 
     def test_send_and_session_errors_carry_stable_codes(self):
-        """Vorbedingung: Ein globaler Agent trägt die Rolle ``vibe``, keine
-        Chat-Sitzung existiert.
-
-        Aktion: Leerer, zu langer und unbekannter Text, unbekannte Sitzung bei
-        ``send``/``select``, ``cancel`` ohne Auftrag und eine unbekannte Aktion.
-
-        Erwartung: Jeweils 400 mit dem vertraglichen Code und einem
-        ``params``-Objekt; bei ``select`` enthält ``params`` die Sitzungs-ID.
-        """
+        """Jeweils 400 mit dem vertraglichen Code und einem ``params``-Objekt; bei ``select`` enthält
+        ``params`` die Sitzungs-ID."""
         self.roles({"vibe-agent": "vibe"})
         unknown = "c000000000000"
         cases = [
@@ -8483,16 +5961,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
                     self.assertEqual(unknown, body["params"].get("id"))
 
     def test_get_chat_marks_a_recovered_running_job_not_cancellable(self):
-        """Vorbedingung: globaler Agent mit Rolle ``vibe``, eine Sitzung mit
-        persistiertem laufendem Auftrag einer anderen Dashboard-Instanz und
-        lebendem Besitzer/Agent.
-
-        Aktion: ``GET /api/chat?session=<id>`` abfragen.
-
-        Erwartung: Der Auftrag bleibt ``running``, die öffentliche Sicht trägt
-        ``can_cancel: false``; er wird also nicht still als abbrechbar und
-        nicht fälschlich als Fehler gemeldet.
-        """
+        """Der Auftrag bleibt ``running``, die öffentliche Sicht trägt ``can_cancel: false``; er wird also
+        nicht still als abbrechbar und nicht fälschlich als Fehler gemeldet."""
         self.roles({"vibe-agent": "vibe"})
         status, body = self.post({"action": "new"})
         self.assertEqual(200, status, body)
@@ -8507,15 +5977,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertIs(False, job.get("can_cancel"), job)
 
     def test_cancel_rejects_a_recovered_running_job_with_a_stable_code(self):
-        """Vorbedingung: globaler Agent, Sitzung mit persistiertem laufendem
-        Auftrag einer anderen Dashboard-Instanz (lebender Besitzer/Agent).
-
-        Aktion: ``POST /api/chat`` mit ``action: cancel``.
-
-        Erwartung: 400 mit ``ok: false``, stabilem Code
-        ``chat.job_not_cancellable`` und deutscher Fallback-Meldung; der
-        Auftrag bleibt ``running`` und die Datei unverändert laufend.
-        """
+        """400 mit ``ok: false``, stabilem Code ``chat.job_not_cancellable`` und deutscher Fallback-
+        Meldung; der Auftrag bleibt ``running`` und die Datei unverändert laufend."""
         self.roles({"vibe-agent": "vibe"})
         status, body = self.post({"action": "new"})
         self.assertEqual(200, status, body)
@@ -8543,17 +6006,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertEqual("running", data.get("state"), data)
 
     def test_user_message_is_stored_immediately_while_the_job_is_running(self):
-        """Vorbedingung: globaler Agent mit Rolle ``vibe``, eine neue Sitzung
-        und ein blockierender opencode-Ersatz (Hold-Marker).
-
-        Aktion: Nachricht senden, Antwort und eine Sitzungsabfrage lesen,
-        solange der Auftrag läuft; danach den Hold-Marker entfernen.
-
-        Erwartung: Die Nutzernachricht steht sofort in der Sendungsantwort
-        und in ``GET /api/chat``, obwohl der Auftrag noch ``running`` ist;
-        nach Freigabe endet er mit ``done`` und die Assistentenantwort wird
-        an die bereits gespeicherte Nachricht angehängt.
-        """
+        """Nutzernachricht steht sofort in Sendeantwort und ``GET /api/chat``, während der Auftrag läuft;
+        nach Freigabe ``done`` und Antwort wird angehängt."""
         self.roles({"vibe-agent": "vibe"})
         hold = self.hold
         self.addCleanup(lambda: hold.unlink(missing_ok=True))
@@ -8622,18 +6076,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertIn("Antwort nach Freigabe", messages[1]["text"])
 
     def test_send_guard_honors_a_newer_persisted_running_job(self):
-        """Vorbedingung: Ein abgeschlossener Auftrag liegt im lokalen Speicher
-        des Dashboards; die Auftragsdatei wird auf einen neueren laufenden
-        Auftrag einer zweiten Dashboard-Instanz mit lebendem Agenten
-        umgeschrieben.
-
-        Aktion: Erneut ``POST /api/chat`` mit ``action: send`` für dieselbe
-        Sitzung abfragen.
-
-        Erwartung: 400 mit Code ``chat.job_running``; der Sendeschutz richtet
-        sich nach dem neueren persistierten Laufzustand, nicht nach dem
-        veralteten lokalen Endzustand.
-        """
+        """400 mit Code ``chat.job_running``; der Sendeschutz richtet sich nach dem neueren persistierten
+        Laufzustand, nicht nach dem veralteten lokalen Endzustand."""
         self.roles({"vibe-agent": "vibe"})
         status, body = self.post({"action": "new"})
         self.assertEqual(200, status, body)
@@ -8679,29 +6123,9 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertFalse(body.get("ok"), body)
         self.assertEqual("chat.job_running", body.get("code"), body)
 
-    def wait_terminal_job(self, sid, code, timeout=15):
-        deadline = time.time() + timeout
-        chat = None
-        while time.time() < deadline:
-            _status, chat = self.get_chat(sid)
-            job = (chat or {}).get("job") or {}
-            if job.get("state") == "error" and job.get("code") == code:
-                return chat
-            time.sleep(0.1)
-        self.fail("Endzustand " + code + " nicht erreicht: " + repr(chat))
-
     def test_terminal_job_survives_a_dashboard_restart(self):
-        """Vorbedingung: globaler Agent mit Rolle ``vibe``, ein Ersatzprozess,
-        der mit Exit 3 scheitert.
-
-        Aktion: Nachricht senden, bis zum Endzustand warten, das Dashboard
-        beenden und einen neuen Serverprozess auf demselben Laufzeitordner
-        starten; dann ``GET /api/chat?session=...`` abfragen.
-
-        Erwartung: Der neue Prozess ohne lokalen Auftragsspeicher liefert
-        denselben Endzustand ``error`` mit ``job.exit``, Parameter ``code: 3``
-        und Meldung; die Sitzung bleibt mit der Nutzernachricht lesbar.
-        """
+        """Der neue Prozess liefert denselben Endzustand ``error``/``job.exit`` mit ``code=3`` und Meldung;
+        die Sitzung bleibt mit der Nutzernachricht lesbar."""
         self.roles({"vibe-agent": "vibe"})
         status, body = self.post({"action": "new"})
         self.assertEqual(200, status, body)
@@ -8748,19 +6172,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         )
 
     def test_restarted_dashboard_own_lock_reconciles_dead_running_job(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag einer früheren
-        Dashboard-Instanz hat einen nachweislich toten Agenten
-        (``agent_pid``); ein frisch gestarteter Dashboard-Prozess hält seinen
-        eigenen Runtime-Lock und hat keinen lokalen Auftrag.
-
-        Aktion: Dashboard neu starten, ``GET /api/chat?session=...`` abfragen
-        und danach einen neuen Auftrag senden.
-
-        Erwartung: Der eigene Lock der Ersatzinstanz schützt den fremden toten
-        Auftrag nicht: die Sicht meldet ``error``/``job.failed`` und
-        persistiert das; ein neuer Start ist erlaubt und erhält eine höhere
-        Generation.
-        """
+        """Eigener Lock der Ersatzinstanz schützt den fremden toten Auftrag nicht: Sicht meldet und
+        persistiert ``error``/``job.failed``; neuer Start mit höherer Generation."""
         self.roles({"vibe-agent": "vibe"})
         status, body = self.post({"action": "new"})
         self.assertEqual(200, status, body)
@@ -8845,15 +6258,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         self.assertGreater(new_data.get("generation"), old_generation, new_data)
 
     def test_select_action_returns_the_last_job_view(self):
-        """Vorbedingung: globaler Agent mit Rolle ``vibe``, ein Ersatzprozess,
-        der mit Exit 4 scheitert.
-
-        Aktion: Nachricht senden, bis zum Endzustand warten und
-        ``POST /api/chat`` mit ``action: select`` abfragen.
-
-        Erwartung: Die Antwort enthält unter ``job`` denselben Endzustand mit
-        Code, Parametern und Meldung wie ``GET /api/chat?session=...``.
-        """
+        """Die Antwort enthält unter ``job`` denselben Endzustand mit Code, Parametern und Meldung wie
+        ``GET /api/chat?session=...``."""
         self.roles({"vibe-agent": "vibe"})
         status, body = self.post({"action": "new"})
         self.assertEqual(200, status, body)

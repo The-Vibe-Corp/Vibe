@@ -37,6 +37,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SETUP = REPO / "scripts" / "setup-vibe.py"
@@ -218,7 +219,7 @@ class InstallLifecycleBase(unittest.TestCase):
         self.home.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def install(self, mode="update", timestamp="20261101-120000", kit=None):
         return setup.install_program_files(
@@ -1122,7 +1123,7 @@ class RuntimeFixture(unittest.TestCase):
         self.logs.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     @property
     def runs_path(self):
@@ -1491,7 +1492,7 @@ class RuntimeNamespaceGuardTest(unittest.TestCase):
         for key, value in self.saved_env.items():
             if value is not None:
                 os.environ[key] = value
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     @staticmethod
     def clean_env(directory):
@@ -2062,7 +2063,7 @@ class B17Base(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
 
         # Fake-Produktivbereich: sieht aus wie die laufende Installation des

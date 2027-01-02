@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -39,7 +40,7 @@ class ProjectFixture(unittest.TestCase):
         self.env_path.write_text(ENV_BASE, encoding="utf-8")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
 
 class StatusTest(unittest.TestCase):

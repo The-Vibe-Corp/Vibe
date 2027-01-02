@@ -27,6 +27,7 @@ from unittest import mock
 from tests.unit.web_assets import nova_project_text
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -422,7 +423,7 @@ class GithubCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.state = self.base / "state"
         self.state.mkdir()
@@ -2022,7 +2023,7 @@ class IssuesCliTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.root = self.base / "vibe"
         self.home = self.base / "home"
@@ -3473,7 +3474,7 @@ class IssuesCliCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.root = self.base / "vibe"
         self.home = self.base / "home"

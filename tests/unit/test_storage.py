@@ -29,6 +29,7 @@ from unittest import mock
 from tests.unit import env_support
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -149,7 +150,7 @@ class StorageWriteTest(unittest.TestCase):
         self.addCleanup(self.env.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def temps(self):
         return sorted(p.name for p in self.dir.iterdir() if p.name.startswith(".vibe-"))
@@ -273,7 +274,7 @@ class StorageBackupTest(unittest.TestCase):
         self.addCleanup(self.env.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_backups_in_the_same_microsecond_do_not_collide(self):
         with mock.patch("vibe.vibe_storage.secrets.token_hex", return_value="abcd"):
@@ -355,7 +356,7 @@ class LockDirectoryTest(unittest.TestCase):
         self.dir = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def only_usable(self, *paths):
         """Macht genau ``paths`` zu vorhandenen, beschreibbaren Ordnern."""
@@ -488,7 +489,7 @@ class LockPruneTest(unittest.TestCase):
         self.addCleanup(self.env.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_lock(self, name, age=7200.0):
         path = self.locks / name
@@ -630,7 +631,7 @@ class LockPruneCliTest(unittest.TestCase):
         self.locks.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_lock(self, name, age=7200.0):
         path = self.locks / name
@@ -707,7 +708,7 @@ class FilesystemNotesTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def notes(self, path):
         return vibe_storage.filesystem_notes(path, mountinfo=self.mountinfo)
@@ -771,7 +772,7 @@ class AgentStorageTest(unittest.TestCase):
         self.path = self.agents / "tester.md"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_write_update_and_restore_use_collision_free_backups(self):
         self.cli.agent_write("global", "tester", AGENT_V1,
@@ -901,7 +902,7 @@ class McpStorageTest(unittest.TestCase):
 
     def tearDown(self):
         sys.modules.pop("vibe", None)
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def servers(self):
         return self.mcp.load("global")[4]
@@ -1015,7 +1016,7 @@ class AgentApiConflictTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         for path in self.agents.iterdir():

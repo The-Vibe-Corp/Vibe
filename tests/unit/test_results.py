@@ -25,6 +25,7 @@ from unittest import mock
 
 from tests.unit import env_support
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -92,7 +93,7 @@ class ResultsFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         (self.project / ".vibe").mkdir(parents=True)
@@ -1290,7 +1291,7 @@ class ResultApiFixture(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         shutil.rmtree(self.project / DRAFT_DIR, ignore_errors=True)

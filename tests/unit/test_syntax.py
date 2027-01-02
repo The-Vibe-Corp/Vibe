@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "check-syntax.py"
@@ -33,7 +34,7 @@ class SyntaxFixtureTest(unittest.TestCase):
         (self.root / "scripts").mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_broken_python_is_reported(self):
         (self.root / "bin" / "vibe").write_text("def broken(:\n", encoding="utf-8")

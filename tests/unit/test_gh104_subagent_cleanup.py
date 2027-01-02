@@ -28,6 +28,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -94,7 +95,7 @@ class SubagentLifecycleFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.state_path = self.root / "proj.log.state.json"
         self.emitted = []
@@ -288,7 +289,7 @@ class OutputApiFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         (cls.project / ".vibe").mkdir(parents=True)
@@ -360,7 +361,7 @@ class OutputApiFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.server_log.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.state_path = self.runtime / "proj.log.state.json"

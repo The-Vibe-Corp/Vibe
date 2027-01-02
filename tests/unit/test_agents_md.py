@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -149,7 +150,7 @@ class AgentsFileFixture(unittest.TestCase):
         self.cli = load_cli(self.root, self.home)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     # ---------- Hilfen ----------
 
@@ -476,7 +477,7 @@ class AgentsFileBackupFixture(unittest.TestCase):
         self.cli = load_cli_f33(self.root, self.home)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def agents_path(self):
         return self.proj / "AGENTS.md"
@@ -673,7 +674,7 @@ class AgentsFileBackupApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.path = self.project / "AGENTS.md"
@@ -951,7 +952,7 @@ class GlobalAgentsFixture(unittest.TestCase):
         self.cli = load_cli_f332(self.root, self.home)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_global(self, text=GLOBAL_TEXT):
         self.path.write_text(text, encoding="utf-8")
@@ -1244,7 +1245,7 @@ class GlobalAgentsApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.path.unlink(missing_ok=True)

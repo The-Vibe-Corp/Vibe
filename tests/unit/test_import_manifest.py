@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "check-import-manifest.py"
@@ -81,7 +82,7 @@ class ManifestCheckFailureTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_unchanged_tree_passes(self):
         result = run_check("--root", str(self.root), "--manifest", str(self.manifest))

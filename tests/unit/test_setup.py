@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -158,13 +159,13 @@ def _fake_secrets():
 
 class SetupFixture(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def progress_file(self):
         return Path(vibe_setup.progress_path(self.paths))
@@ -1059,7 +1060,7 @@ class SetupApiTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.home = cls.root / "home"
         (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
@@ -1128,7 +1129,7 @@ class SetupApiTest(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         (self.data / "setup.json").unlink(missing_ok=True)

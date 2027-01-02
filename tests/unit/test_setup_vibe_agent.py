@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -110,7 +111,7 @@ class VibeAgentProbeTest(unittest.TestCase):
     """Der Setup-Schritt liest Rolle und Modell, ohne etwas zu schreiben."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
@@ -122,7 +123,7 @@ class VibeAgentProbeTest(unittest.TestCase):
         self.addCleanup(self.patcher.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def agent_path(self, name):
         return Path(self.paths.agents_dir) / (name + ".md")
@@ -214,7 +215,7 @@ class VibeAgentApiTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.home = cls.root / "home"
         cls.agents_dir = cls.home / ".config" / "opencode" / "agents"
@@ -291,7 +292,7 @@ class VibeAgentApiTest(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         for path in self.agents_dir.glob("*.md"):
@@ -582,7 +583,7 @@ class KeylessFreeSetupTest(AP9WiringFixture):
 
     @classmethod
     def setUpClass(cls):
-        cls.srv_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.srv_tmp = tempfile.TemporaryDirectory()
         cls.srv_root = Path(cls.srv_tmp.name)
         cls.srv_home = cls.srv_root / "home"
         cls.srv_agents = cls.srv_home / ".config" / "opencode" / "agents"
@@ -665,7 +666,7 @@ class KeylessFreeSetupTest(AP9WiringFixture):
                 cls.srv_proc.kill()
                 cls.srv_proc.wait()
         cls.srv_log_file.close()
-        cls.srv_tmp.cleanup()
+        cleanup_temporary(cls.srv_tmp)
 
     def setUp(self):
         AP9WiringFixture.setUp(self)

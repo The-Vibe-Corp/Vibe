@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -117,7 +118,7 @@ class SandboxFixture(unittest.TestCase):
             os.environ.pop("HOME", None)
         else:
             os.environ["HOME"] = old_home
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def _restore_env(self, key, value):
         if value is None:
@@ -791,7 +792,7 @@ class SandboxCommandTest(SandboxFixture):
         )
         self.assertFalse((self.root / "_logs" / "questions").exists())
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_real_sandbox_allows_questions_but_not_the_web_token(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
@@ -866,7 +867,7 @@ class SandboxCommandTest(SandboxFixture):
                 self.assertEqual(result.returncode, 1, value)
                 self.assertEqual(result.stdout.strip(), "off")
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_cargo_file_cache_does_not_break_the_sandbox(self):
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="cargo"\n')
         cargo = self.home / ".cargo"
@@ -995,7 +996,7 @@ class SandboxCommandTest(SandboxFixture):
         self.assertFalse(result["ok"])
         self.assertIn("definitely-missing-f7-tool", result["message"])
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_check_passes_with_bwrap_and_available_tools(self):
         self.write_env("SANDBOX=on\nSANDBOX_TOOLS=\"git\"\n")
 
@@ -1004,7 +1005,7 @@ class SandboxCommandTest(SandboxFixture):
         self.assertTrue(result["ok"], result["message"])
         self.assertIn("bereit", result["message"].lower())
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_real_sandbox_allows_write_dirs_and_denies_unlisted_paths(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.write_env("SANDBOX=on\nSANDBOX_TOOLS=\"git\"\n")
@@ -1075,7 +1076,7 @@ class SandboxCommandTest(SandboxFixture):
             timeout=60,
         )
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_real_sandbox_denies_writes_to_the_unlisted_tmp(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
@@ -1096,7 +1097,7 @@ class SandboxCommandTest(SandboxFixture):
         self.assertIn("TMPDIR_OK", result.stdout)
         self.assertFalse(escape.exists())
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_real_sandbox_keeps_the_project_configuration_read_only(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
@@ -1119,7 +1120,7 @@ class SandboxCommandTest(SandboxFixture):
         self.assertEqual(self.env_file.read_text(encoding="utf-8"), before)
         self.assertFalse((self.project / ".vibe" / "extra.json").exists())
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_real_sandbox_keeps_the_project_read_only_and_allows_worktree_commits(self):
         """AP9-T1/T2: P bleibt ro, WT und die nötigen Git-Pfade bleiben rw."""
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
@@ -1193,7 +1194,7 @@ class SandboxCommandTest(SandboxFixture):
 class SandboxRunnerTest(SandboxFixture):
     """Der echte Paket-Läufer muss den Agenten in der Sandbox starten."""
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_runner_uses_standalone_sandbox_and_blocks_home_writes(self):
         env, args_file, escape = self.prepare_runner("on")
 
@@ -1206,7 +1207,7 @@ class SandboxRunnerTest(SandboxFixture):
         self.assertIn("DENIED", recorded)
         self.assertFalse(escape.exists())
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_runner_sandboxes_every_documented_active_value(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         for value in ("on", "TRUE", "yes", "1"):
@@ -1430,7 +1431,7 @@ class SandboxApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def additional_request(self, path, payload=None, token=True):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -1469,7 +1470,7 @@ class SandboxApiTest(unittest.TestCase):
         self.assertFalse(sandbox["enabled"])
         self.assertEqual(sandbox["tools"], [])
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_api_switches_sandbox_sets_tools_and_runs_the_check(self):
         status, body = self.additional_request(
             "/api/sandbox", {"name": "proj", "action": "on"}
@@ -1593,7 +1594,7 @@ def load_sandbox_credentials():
 class SandboxCredentialsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         (self.project / ".vibe").mkdir(parents=True)
@@ -2077,7 +2078,7 @@ class B5Fixture(unittest.TestCase):
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def override_root_env(self, value):
         old = os.environ.get("VIBE_SANDBOX_ROOT")
@@ -2246,7 +2247,7 @@ class ShmArgumentTest(B5Fixture):
 class ShmIsolationTest(B5Fixture):
     """Zu 1: Echte bwrap-Läufe — /dev/shm ist isoliert und schreibbar."""
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_host_shm_content_is_invisible_inside_the_sandbox(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.cleanup_state_dir(self.project)
@@ -2267,7 +2268,7 @@ class ShmIsolationTest(B5Fixture):
         self.assertIn("SHM_WRITABLE", result.stdout)
         self.assertIn("das-sieht-man-nicht", Path(host_marker).read_text(encoding="utf-8"))
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_sandbox_shm_content_is_invisible_to_the_host(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         self.cleanup_state_dir(self.project)
@@ -2293,7 +2294,7 @@ class ShmProjectRunTest(B5Fixture):
     darf nicht auftauchen.
     """
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_project_under_shm_is_writable_and_host_shm_stays_isolated(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         project = self.shm_project()
@@ -2554,7 +2555,7 @@ class B4Fixture(unittest.TestCase):
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def cleanup_state_dir(self):
         """Räumt genau den state_dir(project) je Test weg (B5-Regel)."""
@@ -2738,7 +2739,7 @@ class DisabledSandboxTest(B4Fixture):
 class PiAgentDirRunTest(B4Fixture):
     """AK5: Echte bwrap-Läufe — Pi-Agentenordner schreibbar, Host sichtbar."""
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_pi_agent_dir_writable_state_visible_and_home_denied(self):
         self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
         before = roots_snapshot()
@@ -2843,7 +2844,7 @@ def load_sandbox_argv():
 class SandboxArgvTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         (self.project / ".vibe").mkdir(parents=True)
@@ -3000,7 +3001,7 @@ class SandboxStateFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         (self.project / ".vibe").mkdir(parents=True)

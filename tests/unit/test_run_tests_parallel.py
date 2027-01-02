@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER = REPO / "scripts" / "run-tests-parallel.py"
@@ -109,7 +110,7 @@ class RunTestsParallelTest(unittest.TestCase):
         self.tests_dir.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_module(self, name, source):
         (self.tests_dir / (name + ".py")).write_text(source, encoding="utf-8")
@@ -422,7 +423,7 @@ def normalize(text):
 class ReportOptionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.tests_dir = self.base / "tests"
         self.tests_dir.mkdir()

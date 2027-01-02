@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "active-install.py"
@@ -30,7 +31,7 @@ class ActiveInstallSnapshotFixtureTest(unittest.TestCase):
         self.snapshot = self.root / "snapshot.sha256"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_snapshot_then_verify_passes(self):
         snap = run_script("snapshot", "--root", str(self.root), "--snapshot", str(self.snapshot))

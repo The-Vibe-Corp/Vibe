@@ -42,6 +42,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SETUP = REPO / "scripts" / "setup-vibe.py"
@@ -537,7 +538,7 @@ class InstallFilesTest(unittest.TestCase):
         self.vibe = self.root / "Mein Vibe Ordner"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_web_files_cover_all_shipped_web_files(self):
         """WEB_FILES installiert sämtliche Dateien aus ``bin/web``.
@@ -803,7 +804,7 @@ class LauncherTest(unittest.TestCase):
         (self.vibe / "_toolchain" / "bin" / "vibe").write_text("#!/bin/sh\n", encoding="utf-8")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_posix_launcher_is_a_symlink_to_the_installed_program(self):
         result = setup.install_launcher(
@@ -878,7 +879,7 @@ class ProjectRegistrationTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_existing_project_configuration_is_kept_and_new_projects_are_registered(self):
         existing = self.vibe / "bestand"
@@ -969,7 +970,7 @@ class TargetValidationTest(unittest.TestCase):
         self.home.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_unsafe_targets_are_rejected(self):
         for bad in ("/", "/usr", "/etc", str(self.home), str(self.kit)):
@@ -1006,7 +1007,7 @@ class CliFlowTest(unittest.TestCase):
         self.calls = []
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def runner(self, cmd, **kwargs):
         self.calls.append((cmd, kwargs))
@@ -2231,7 +2232,7 @@ class YesFlagPromptTest(unittest.TestCase):
         self.prompts = []
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def runner(self, command, **kwargs):
         self.calls.append((command, kwargs))
@@ -2350,7 +2351,7 @@ class DefaultProfileProtectionTest(unittest.TestCase):
         self.logs = self.root / "Neu" / "Logs"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def seed_config(self, prod):
         self.config.parent.mkdir(parents=True, exist_ok=True)
@@ -2496,7 +2497,7 @@ class DataDirectorySetupTest(unittest.TestCase):
         self.platform = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44"})
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def seed_config(self, prod, extra=None):
         data = {"profiles": {"prod": prod}}
@@ -2744,7 +2745,7 @@ class WrapperTest(unittest.TestCase):
             path.chmod(0o755)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def wrapper_env(self):
         """Bereinigte Umgebung: ausschließlich Temp-Pfade, kein Produktiv-VIBE."""
@@ -2882,7 +2883,7 @@ class SetupHarnessTest(unittest.TestCase):
         self.home.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_setup(self, *extra, which=fake_which, no_start=True):
         # B17: Der Setup erhält eine bereinigte Umgebung ohne VIBE_*-Variablen
@@ -3030,7 +3031,7 @@ class InstallerGuideTest(CliFlowTest):
     def test_missing_guide_data_does_not_crash_the_installer(self):
         """Ohne ``data/guides`` bleibt der Installer lauffähig."""
         tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
+        self.addCleanup(cleanup_temporary, tmp)
         root = Path(tmp.name)
         scripts = root / "scripts"
         scripts.mkdir()

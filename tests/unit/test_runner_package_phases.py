@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -89,7 +90,7 @@ class PackagePhaseTestCase(unittest.TestCase):
     def setUp(self):
         self.module = load_runner_module()
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.config = self.build_config()
         self.state = self.module.PackageState(package_id="F1")

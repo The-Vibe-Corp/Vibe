@@ -18,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -90,7 +91,7 @@ def local_environ(root):
 class LocalRemoteCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         # Reproduzierbare Git-Identität für Modul-interne Git-Aufrufe
         # (Merge-Commits), unabhängig von der globalen Konfiguration.
         identity = mock.patch.dict(os.environ, dict(GIT_ENV))

@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.web_page import module_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
@@ -166,7 +167,7 @@ class WebFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def request(self, method, path, body=None, token=True):
         if body is not None:

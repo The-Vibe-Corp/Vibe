@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 VERIFY = REPO / "scripts" / "verify.sh"
@@ -47,7 +48,11 @@ def run_verify(*args, project=None, env=None, timeout=120):
     if project is not None:
         command.extend(["--project", str(project)])
     environment = os.environ.copy()
-    environment.update(env or {})
+    for key, value in (env or {}).items():
+        if value is None:
+            environment.pop(key, None)
+        else:
+            environment[key] = str(value)
     return subprocess.run(
         command,
         cwd=str(REPO),
@@ -132,7 +137,7 @@ class VerifyQuickTest(unittest.TestCase):
         self.vibe_before = tree_digest(self.caller_vibe)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_successful_check_runs_isolated_and_cleans_up(self):
         project = make_project(
@@ -200,6 +205,91 @@ class VerifyQuickTest(unittest.TestCase):
         self.assertEqual(tree_digest(self.caller_home), self.home_before)
         self.assertEqual(tree_digest(self.caller_vibe), self.vibe_before)
 
+    def test_inherited_test_timeout_reaches_the_check_with_isolated_instance_variables(self):
+        project = make_project(
+            self.base,
+            [
+                "TYPE=generic",
+                'VERIFY_TOOLS="python3"',
+                'VERIFY_QUICK="python3 beobachten.py"',
+            ],
+        )
+        write_script(
+            project,
+            "beobachten.py",
+            "import json, os\n"
+            "keys = ('VIBE_TEST_TIMEOUT', 'VIBE', 'VIBE_RUNTIME',"
+            " 'VIBE_UI_PORT', 'VIBE_VERIFY_ROOT', 'HOME')\n"
+            "print('OBSERVED=' + json.dumps("
+            "{key: os.environ.get(key) for key in keys}))\n",
+        )
+        caller_runtime = self.base / "caller-runtime"
+        result = run_verify(
+            "quick",
+            project=project,
+            env={
+                "HOME": str(self.caller_home),
+                "VIBE": str(self.caller_vibe),
+                "VIBE_RUNTIME": str(caller_runtime),
+                "VIBE_UI_PORT": "9999",
+                "VIBE_TEST_TIMEOUT": "317.50",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        observed = observed_environment(result.stdout)
+        self.assertEqual(
+            "317.50",
+            observed["VIBE_TEST_TIMEOUT"],
+            "Der geerbte Rohwert von VIBE_TEST_TIMEOUT muss unverändert "
+            "an die Prüfung gehen",
+        )
+        verify_root = Path(observed["VIBE_VERIFY_ROOT"])
+        self.assertTrue(verify_root.is_absolute())
+        self.assertTrue(observed["HOME"].startswith(str(verify_root)))
+        self.assertTrue(observed["VIBE"].startswith(str(verify_root)))
+        self.assertNotEqual(observed["HOME"], str(self.caller_home))
+        self.assertNotEqual(observed["VIBE"], str(self.caller_vibe))
+        self.assertNotEqual(
+            observed["VIBE_RUNTIME"],
+            str(caller_runtime),
+            "VIBE_RUNTIME darf nicht aus der Aufruferumgebung stammen",
+        )
+        self.assertTrue(
+            observed["VIBE_RUNTIME"] is None
+            or observed["VIBE_RUNTIME"].startswith(str(verify_root)),
+            observed["VIBE_RUNTIME"],
+        )
+        self.assertRegex(str(observed["VIBE_UI_PORT"]), r"^\d+$")
+        self.assertNotEqual(observed["VIBE_UI_PORT"], "9999")
+
+    def test_missing_test_timeout_is_not_invented_for_the_check(self):
+        project = make_project(
+            self.base,
+            [
+                "TYPE=generic",
+                'VERIFY_TOOLS="python3"',
+                'VERIFY_QUICK="python3 beobachten.py"',
+            ],
+        )
+        write_script(
+            project,
+            "beobachten.py",
+            "import json, os\n"
+            "print('OBSERVED=' + json.dumps("
+            "{'VIBE_TEST_TIMEOUT': os.environ.get('VIBE_TEST_TIMEOUT')}))\n",
+        )
+        result = run_verify(
+            "quick",
+            project=project,
+            env={"VIBE_TEST_TIMEOUT": None},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        observed = observed_environment(result.stdout)
+        self.assertIsNone(
+            observed["VIBE_TEST_TIMEOUT"],
+            "Ohne geerbten Wert darf die Prüfung kein VIBE_TEST_TIMEOUT erfinden",
+        )
+
     def test_keep_option_preserves_the_working_directory(self):
         project = make_project(
             self.base,
@@ -254,7 +344,7 @@ class VerifyTmuxIsolationTest(unittest.TestCase):
         self.base = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_caller_tmux_is_not_handed_to_the_check(self):
         project = make_project(
@@ -298,13 +388,13 @@ class VerifySandboxMarkerTest(unittest.TestCase):
         (self.caller_vibe / "_toolchain").mkdir(parents=True)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_nested_sandbox_marker_reaches_the_check_without_instance_paths(self):
         """``VIBE_SANDBOX_ACTIVE`` ist ein boolescher Zustand, kein Instanzpfad.
 
         Der Marker muss den Prüfbefehl erreichen, damit
-        ``tests/unit/env_support.py::skip_if_sandbox_nested`` eine
+        ``tests/unit/env_support.py::requires_linux_namespaces`` eine
         verschachtelte Sandbox erkennt (``docs/known-issues.md``). Die
         Instanzpfade des Aufrufers bleiben trotzdem entfernt.
         """
@@ -357,7 +447,7 @@ class VerifyMissingToolsTest(unittest.TestCase):
         self.base = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_missing_declared_tool_stops_before_the_check(self):
         marker = self.base / "sollte_nicht_entstehen"
@@ -406,7 +496,7 @@ class VerifyFullTest(unittest.TestCase):
         self.base = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_test_project(self, lines, test_source):
         project = make_project(self.base, lines)
@@ -498,7 +588,7 @@ class VerifyPackageTest(unittest.TestCase):
         self.base = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_test_project(self, lines, test_source=None, with_tests=True):
         project = make_project(self.base, lines)
@@ -775,7 +865,7 @@ class VerifyTempDirectoryTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.tmpdir = self.base / "tmpdir"
         self.tmpdir.mkdir()

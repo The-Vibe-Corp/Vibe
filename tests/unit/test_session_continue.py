@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -122,7 +123,7 @@ class CliContinueExportTest(unittest.TestCase):
         tmux.write_text(FAKE_TMUX, encoding="utf-8")
         tmux.chmod(0o755)
         cls.tmux_log = cls.root / "tmux.log"
-        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.addClassCleanup(cleanup_temporary, cls.tmp)
         cls._old_env = os.environ.copy()
         env = os.environ.copy()
         for key in list(env):
@@ -262,7 +263,7 @@ class RunnerContinueChainFixture(unittest.TestCase):
         self.counter = self.root / "counter"
         self.args = self.root / "opencode.args"
         self.fakebin = support.install_fake_tools(self.root)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def write_project(self, env_text=None, feedback=None):
         env_text = env_text or PROJECT_ENV
@@ -863,7 +864,7 @@ class StreamSessionStateTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.state_path = self.root / "proj.log.state.json"
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def feed(self, events):
         """einen Durchlauf durch stream_events geben; Ausgaben sammeln."""
@@ -954,7 +955,7 @@ class RunnerSessionContinueFixture(unittest.TestCase):
         self.counter = self.root / "counter"
         self.args = self.root / "opencode.args"
         self.fakebin = support.install_fake_tools(self.root)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def write_project(self, env_text=None, feedback=None):
         env_text = env_text or (

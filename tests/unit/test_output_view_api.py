@@ -5,7 +5,6 @@ Aufruf: python3 -m unittest tests.unit.test_output_view_api -v
 
 
 import base64
-import errno
 import http.client
 import importlib.machinery
 import importlib.util
@@ -23,6 +22,7 @@ from pathlib import Path
 
 from tests.support.tmux_cleanup import cleanup_env
 
+from tests.unit.fixture_support import cleanup_temporary
 from tests.unit.package_support import load_cli_surface
 
 REPO = Path(__file__).resolve().parents[2]
@@ -69,23 +69,6 @@ def free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
-
-
-def _cleanup_temp_dir(tmp, attempts=5, delay=0.05):
-    """Remove a TemporaryDirectory, retrying only transient ENOTEMPTY.
-
-    Late file operations from a just-stopped child or server thread can
-    briefly leave entries behind while rmtree runs. Persistent ENOTEMPTY and
-    every other cleanup error propagate to the caller.
-    """
-    for attempt in range(attempts):
-        try:
-            tmp.cleanup()
-            return
-        except OSError as error:
-            if error.errno != errno.ENOTEMPTY or attempt + 1 >= attempts:
-                raise
-            time.sleep(delay)
 
 
 def load_cli_module(name="vibe_f19_api_under_test"):
@@ -312,7 +295,7 @@ class ApiFixture(unittest.TestCase):
             capture_output=True,
             timeout=20,
         )
-        _cleanup_temp_dir(cls.tmp)
+        cleanup_temporary(cls.tmp)
 
     @classmethod
     def stop_fake_server(cls):
@@ -1087,10 +1070,7 @@ class Ap14ApiFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # Nachlaufende Schreibvorgaenge (opencode unter home/.local)
-        # koennen das leere Loeschen sonst mit "Directory not empty"
-        # brechen; konsistent mit den uebrigen Fixtures dieser Datei.
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         cls.project.mkdir()
@@ -1254,7 +1234,7 @@ class Ap14ApiFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        _cleanup_temp_dir(cls.tmp)
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -2079,7 +2059,7 @@ class B11ApiFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        _cleanup_temp_dir(cls.tmp)
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -2720,7 +2700,7 @@ class ActiveAgentApiFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.server_log.close()
-        _cleanup_temp_dir(cls.tmp)
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -3115,7 +3095,7 @@ class F30ApiFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        _cleanup_temp_dir(cls.tmp)
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -3786,7 +3766,7 @@ class B14ApiFixture(unittest.TestCase):
         cls._common_http.shutdown()
         cls._common_http.server_close()
         cls._common_thread.join(timeout=5)
-        _cleanup_temp_dir(cls.tmp)
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 
