@@ -211,7 +211,7 @@ The lifecycle has six logical states:
 | State | Meaning | Persisted projection in `chat/jobs/<sid>.json` | Terminal |
 | --- | --- | --- | --- |
 | `running` | Process started, no stop requested or a natural end is waiting for confirmed leader exit. | `state="running"`, `stop_reason=""`, `code` not `job.stop_failed` | no |
-| `stopping` | A stop (`cancel` or `timeout`) was recorded and its execution/confirmation is in progress in the owning process. | `state="running"`, `stop_reason="cancel"\|"timeout"`; `code` may still show `job.stop_failed` during a retry | no |
+| `stopping` | A stop (`cancel` or `timeout`) was recorded and its execution/confirmation is in progress in the owning process. | `state="running"`, `stop_reason="cancel"\|"timeout"`, `code=""`, `message=""`, `params={}` (successful acquisition clears stale stop-failure fields, including on a T13 retry) | no |
 | `stop_failed` | A stop was requested but could not be confirmed or persisted; the leader may still be alive. Blocks replacement. | `state="running"`, `code="job.stop_failed"`, `params={"reason": …}`; `stop_reason` is `cancel`/`timeout` only for a persisted, signaled stop that failed confirmation, `""` when stop persistence failed before any signal (a failed retry restores the previous reason) | no |
 | `done` | Natural completion: exit code 0, no stream error, no stop pending, leader exited. | `state="done"`, `code=""` | yes |
 | `error` | Start failure, non-zero exit (`job.exit`), stream failure (`job.failed`), confirmed timeout (`job.timeout`), lifecycle fail-closed (`job.failed`) or orphan reconciliation (`job.failed`). | `state="error"`, `code` set | yes |
@@ -221,6 +221,28 @@ The lifecycle has six logical states:
 file and public view keep `state="running"` for both because the persisted
 `state` field is the compatibility projection used by readers and the UI; the
 stop state is derived from `stop_reason` and `code`/`params`.
+
+**Derived public status (`GH-574`, R-6):** the public job view returned by
+`_public` additionally exposes the read-only logical field `status` with one of
+`running`, `stopping`, `stop_failed`, `done`, `error` or `cancelled`. It is
+derived from the job state: local `stopping`/`stop_failed` map directly; a
+`running` job with `code="job.stop_failed"` is `stop_failed`, a `running` job
+with non-empty `stop_reason` (`cancel`/`timeout`) and no `job.stop_failed` code
+is `stopping`, otherwise `running`; `done`/`error`/`cancelled` map directly
+(an `error` with preserved `stop_reason` stays `error`). Any empty, missing or
+unknown raw `state` normalizes to public `status="error"` while the
+compatibility `state` field preserves the raw persisted value unchanged;
+`can_cancel` stays `false` for non-active and unknown records. The persisted
+schema, the `state` compatibility projection (`running` for
+`stopping`/`stop_failed`) and `can_cancel` are unchanged. The UI binds
+`data-state`, its localized status text, button availability and its polling
+contract (session GETs only in `running`/`stopping`, then exactly one
+completion refresh; no periodic polls for terminal/`stop_failed` jobs) to this
+`status` field (R-6, `GH-574`). Older payloads without a valid `status` use the
+same derivation from `state`/`code`/`stop_reason` and normalize an empty or
+unknown state (when a job object exists) to `error`, showing the code-based
+localized error text or fallback `Fehler`/`Error`, with cancel hidden and send
+enabled.
 
 **Job status fields (`GH-572`):** The owning job dict has exactly one logical
 status variable `state` with the six values `running`, `stopping`,
@@ -243,10 +265,13 @@ persisted.
 
 On the normal terminal transitions (`_finish`, T6–T8/T10/T11/T16/T17/T18) the
 writer clears `stop_reason` to `""`; T2 writes `""`, while the orphan
-reconciliation rows T9/T15 may preserve a read `stop_reason` (T15). Stop
-persistence failure restores the previous `stop_reason` (`""` for a fresh
-stop, the previous reason for a failed retry) while `code`/`params` still show
-the blocking `job.stop_failed` state; only a non-empty `stop_reason` marks a
+reconciliation rows T9/T15 may preserve a read `stop_reason` (T15). A
+successful stop acquisition clears stale stop-failure fields (`code=""`,
+`message=""`, `params={}`) so the persisted `stopping` projection is
+unambiguous; stop persistence failure restores the previous `stop_reason`
+(`""` for a fresh stop, the previous reason for a failed retry) while
+`code`/`message`/`params` keep or restore the blocking `job.stop_failed`
+state; only a non-empty `stop_reason` marks a
 persisted/signaled failed stop that may finalize automatically on a later
 confirmed leader exit. There is no persisted `agent_tree` field (`GH-569`).
 
@@ -284,7 +309,7 @@ forbidden.
 | T1 | new | `running` | `start_job` accepted (session exists, no running job for the session), process spawned; initial record persisted. If persistence fails and the leader is not confirmed gone, the job stays locally `running` and blocking without a file and without a lifecycle thread (`lifecycle` handle remains `None`); a later `cancel_job` executes that stop synchronously instead of waiting for a nonexistent thread. If creating/starting the lifecycle thread fails after persistence, the fail-closed path T18/T19 runs and no non-usable handle remains. | `start_job` job creation + `_persist_job` (assigns the `lifecycle` handle under `JOBS_LOCK` only when the thread was created; clears it if starting fails); `_stop_confirmed` branch for unconfirmed persistence failure; `_fail_closed_lifecycle` | `state="running"`, `generation` assigned, `owner_pid`, `owner_instance`, `agent_pid`, `agent_pgid` written |
 | T2 | new | `error` | `OSError`/`ValueError` from sandbox/argv or `_spawn` before a running state is published (includes explicit `on` sandbox without `bwrap`). Other spawn exceptions propagate unchanged and publish no job state. | `start_job` `except (OSError, ValueError)` branch (`job.failed`) | `state="error"`, `code="job.failed"`, `params={"detail": …}`, `ended` set |
 | T3 | new | `error` | Initial `running` persistence fails and the spawned leader is confirmed gone. | `start_job` `if not persisted` + `_stop_confirmed` branch (`job.failed`) | `state="error"`, `code="job.failed"`, `params={"detail": "persist failed"}` |
-| T4 | `running` | `stopping` | Stop requested by `cancel_job` or timeout expiry in `_lifecycle`; `_acquire_stop` records `stop_reason` and persists it before any signal, then installs a fresh per-attempt `stop_done` event. | `_acquire_stop` → `_persist_job` (success) + fresh `stop_done` event | `state` projects to `"running"`, `stop_reason` set |
+| T4 | `running` | `stopping` | Stop requested by `cancel_job` or timeout expiry in `_lifecycle`; `_acquire_stop` records `stop_reason`, clears stale stop-failure fields (`code=""`, `message=""`, `params={}`) and persists the stop before any signal, then installs a fresh per-attempt `stop_done` event. | `_acquire_stop` → `_persist_job` (success) + fresh `stop_done` event | `state` projects to `"running"`, `stop_reason` set, `code=""`, `message=""`, `params={}` |
 | T5 | `running` | `stop_failed` | `_acquire_stop` cannot persist the stop state before any signal. | `_acquire_stop` (`not persisted`) restores previous `stop_reason` (`""`) → `_stop_failed_fields_locked(attempt_reason)` | `state="running"`, `stop_reason=""`, `code="job.stop_failed"`, `params={"reason": attempted reason}` (local only if persistence failed; later leader exit does not auto-finalize) |
 | T6 | `running` | `done` | Stream ended and leader exited via `poll()` with code 0, no stream error, no stop pending. | `_lifecycle` → `_finish(job, "done", "")` | `state="done"`, `code=""`, `ended` set |
 | T7 | `running` | `error` | Stream ended and leader exited non-zero, no stream error, no stop pending. | `_lifecycle` → `_finish(..., code="job.exit", params={"code": …})` | `state="error"`, `code="job.exit"`, `ended` set |
@@ -293,7 +318,7 @@ forbidden.
 | T10 | `stopping` | `cancelled` | Cancel stop confirmed: leader exit confirmed via `wait()`, stop reason is `cancel`. Also covers a lifecycle fail-closed entry whose state is already `stopping` with `stop_reason="cancel"` and confirmed leader stop. | `_lifecycle` → `_run_owned_stop("cancel", attempt_done)` → `_finish_stop("cancel")`; fail-closed entry `stopping` confirmed → `_fail_closed_lifecycle` → `_finish_stop("cancel")` | `state="cancelled"`, `code="job.cancelled"`, `stop_reason=""`, `ended` set |
 | T11 | `stopping` | `error` | Timeout stop confirmed: leader exit confirmed via `wait()`, stop reason is `timeout`. Also covers a lifecycle fail-closed entry whose state is already `stopping` with `stop_reason="timeout"` and confirmed leader stop. | `_lifecycle` → `_run_owned_stop("timeout", attempt_done)` → `_finish_stop("timeout")`; fail-closed entry `stopping` confirmed → `_fail_closed_lifecycle` → `_finish_stop("timeout")` | `state="error"`, `code="job.timeout"`, `params={"seconds": …}`, `stop_reason=""`, `ended` set |
 | T12 | `stopping` | `stop_failed` | Stop not confirmed (`_stop_confirmed` returns false: leader still alive after SIGTERM/SIGKILL and bounded wait). No watcher thread is started; the same lifecycle thread observes a later leader exit. Also covers a lifecycle fail-closed entry whose state is already `stopping` and whose stop remains unconfirmed (preserving `stop_reason`). | `_lifecycle` → `_run_owned_stop` failure → `_mark_stop_failed`; fail-closed entry `stopping` unconfirmed → `_fail_closed_lifecycle` → `_mark_stop_failed` | `state="running"`, `stop_reason` remains `cancel`/`timeout` (persisted/signaled), `code="job.stop_failed"`, `params={"reason": …}` |
-| T13 | `stop_failed` | `stopping` | Retry/takeover: cancel takes over an inactive failed timeout stop (reason becomes `cancel`) or retries a failed cancel stop; `_acquire_stop` persists the stop before signals and installs a fresh per-attempt `stop_done` event. | `cancel_job` → `_acquire_stop` (success) + fresh `stop_done` | `state` projects to `"running"`, `stop_reason` set (`cancel`), stop persistence refreshed |
+| T13 | `stop_failed` | `stopping` | Retry/takeover: cancel takes over an inactive failed timeout stop (reason becomes `cancel`) or retries a failed cancel stop; `_acquire_stop` clears stale stop-failure fields, persists the stop before signals and installs a fresh per-attempt `stop_done` event. | `cancel_job` → `_acquire_stop` (success) + fresh `stop_done` | `state` projects to `"running"`, `stop_reason="cancel"`, `code=""`, `message=""`, `params={}` (derived public `status="stopping"`) |
 | T14 | `stop_failed` | `stop_failed` | Retry/takeover cannot persist the stop state. | `_acquire_stop` (`not persisted`) restores the previous `stop_reason` (`cancel`/`timeout`/`""`) → `_stop_failed_fields_locked(previous or attempted reason)` | stays `state="running"`, `stop_reason` previous value, `code="job.stop_failed"`, `params={"reason": previous or attempted reason}`; a failed cancel retry of a signaled timeout restores `timeout` and leaves that earlier signaled attempt eligible for T17, code stays `job.stop_failed` until then |
 | T15 | `stopping` / `stop_failed` | `error` | Orphan reconciliation on read: persisted `running` record with `stop_reason`, no foreign process holds the runtime lock (`held_lock_foreign` false; without `fcntl` fail-closed true), no matching local job in `JOBS`, and no live agent leader/group (`_agent_alive` false). `_reconcile_orphan` computes a terminal record; write acceptance decides durability. | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written (the read `stop_reason` is preserved in that record). If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
 | T16 | `stop_failed` | `cancelled` | Delayed cancel-stop confirmation: `stop_reason="cancel"` (persisted/signaled failed stop), later leader exit and empty group confirmed (`_stop_complete`), no new signal. | `_lifecycle` → `_finish_stop("cancel", delayed=True)` | `state="cancelled"`, `code="job.cancelled"`, `stop_reason=""`, `ended` set |
@@ -413,11 +438,14 @@ stateDiagram-v2
   terminal row for it.
 - **Cancel during an active stop** does not change the outcome of the
   running stop; cancel can only take over an inactive failed stop (T13).
-- **Stop/start persistence failures:** a failed stop persistence before any
-  signal or during stop execution results in `stop_failed` (T5, T12, T14);
-  the failed acquisition restores the previous `stop_reason` (`""` for a
-  fresh stop, previous reason for a retry) while `code`/`params` show the
-  attempted/relevant stop-failed reason. An initial-start persistence failure
+- **Stop/start persistence failures:** a successful stop acquisition clears
+  stale stop-failure `code`/`message`/`params` before persisting the
+  `stopping` state (T4, T13); if that persistence fails, the acquisition
+  restores the previous `stop_reason` (`""` for a fresh stop, previous reason
+  for a retry) and keeps/restores the blocking `job.stop_failed`
+  `code`/`message`/`params` with the attempted/relevant reason (T5, T14). A
+  failed stop persistence before any signal or during stop execution results
+  in `stop_failed` (T5, T12, T14). An initial-start persistence failure
   results in T3 when the stop is confirmed or in a locally blocking `running`
   job without a file when it is not (T1 note). On the stop paths
   (T4/T5/T12–T14) no signal is sent unless the stop state was persisted by
@@ -475,7 +503,7 @@ or partial files.
 | `schema_version` | integer | yes (written) | `1` (implicit) | Current schema version is `2`; accepted input versions are missing (legacy v1), `1` and `2`. |
 | `id` | string | yes | `""` | Job ID (`cj_` + 12 hex characters); identifies the job within the session. |
 | `chat` | string | yes | session ID from the filename | Chat session ID (`c` + 12 hex characters); must match the file name. |
-| `state` | string | yes | `""` | Persisted state projection: `running`, `done`, `error` or `cancelled`. `stopping`/`stop_failed` are derived from `stop_reason`/`code`. Unknown values are preserved but treated as non-running. |
+| `state` | string | yes | `""` | Persisted state projection: `running`, `done`, `error` or `cancelled`. `stopping`/`stop_failed` are derived from `stop_reason`/`code`. Empty, missing or unknown values are preserved in the compatibility field unchanged, treated as non-running and normalized to public `status="error"`. |
 | `session` | string | yes | `""` | Captured opencode session ID; empty until captured; not overwritten after terminal or stop. |
 | `message` | string | yes | `""` | Final or blocking status message (localized or fallback); empty for `done`. |
 | `code` | string | yes | `""` | Stable code: `""`, `job.timeout`, `job.exit`, `job.failed`, `job.cancelled`, `job.stop_failed`. |
@@ -567,9 +595,12 @@ stop-status boolean exists.
   protect non-local old records, and owner fields do not decide.
 - **Pruning:** pruning an old chat session deletes its session file and its
   job file; the `vibe_storage` lock entries are not removed by `prune()`.
-- **Public view:** `_public` exposes `id`, `state`, `session`, `message`,
-  `code`, `params`, `timeout`, `timeout_source`, `started`, `progress` and
-  the process-local `can_cancel`; other fields stay internal.
+- **Public view:** `_public` exposes `id`, `state`, `status`, `session`,
+  `message`, `code`, `params`, `timeout`, `timeout_source`, `started`,
+  `progress` and the process-local `can_cancel`; `status` is always one of the
+  six logical states of the model (empty/missing/unknown raw states normalize
+  to `error`), `state` remains the compatibility projection preserving the raw
+  persisted value, and other fields stay internal.
 
 ## Consequences for follow-up work
 
