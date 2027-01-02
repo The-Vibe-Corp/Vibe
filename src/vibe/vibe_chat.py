@@ -17,6 +17,7 @@ import math
 import os
 import queue
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -32,8 +33,12 @@ JOB_TIMEOUT = 300
 JOB_SCHEMA_VERSION = 2
 STOP_GRACE = 1.0
 STOP_POLL = 0.02
-STOP_WATCH_SETTLE = 0.15
-STOP_WATCH_INTERVAL = 0.1
+STREAM_QUEUE_MAX = 100
+STREAM_READ_CHUNK = 65536
+STREAM_READ_CHUNKS = 4
+STREAM_READ_BYTES = 262144
+STREAM_BATCH_ITEMS = 100
+STREAM_MAX_LINE_BYTES = 4 * 1024 * 1024
 # Linux prctl-Option: Prozess adoptiert verwaiste Nachfahren (ohne bwrap als
 # PID-Namespace-Ersatz, best effort).
 PR_SET_CHILD_SUBREAPER = 36
@@ -42,6 +47,13 @@ MAX_TITLE = 60
 
 # Ein Auftrag je Chat-Sitzung. Beendete Aufträge bleiben für die Anzeige
 # erhalten, bis ein neuer Auftrag sie ersetzt.
+#
+# Bindende Sperrreihenfolge: Start-Sperre je Sitzung (start_job) vor
+# JOBS_LOCK vor STORE_LOCK vor den Sitzungs-/Dateisperren
+# (vibe_storage.locked ...). Der Spawn-Lock (_SPAWN_WORKER_LOCK) wird nur
+# unter der Start-Sperre genommen und nie mit JOBS_LOCK oder STORE_LOCK
+# verschachtelt; keine Stelle nimmt eine frühere Sperre bei gehaltener
+# späterer.
 JOBS = {}
 JOBS_LOCK = threading.Lock()
 # Kurze Sperre nur für lesend-ändernde Schreibvorgänge an Sitzungsdateien.
@@ -454,6 +466,17 @@ def _stop_reason_value(value):
     return text if text in ("cancel", "timeout") else ""
 
 
+def _job_active_state(state):
+    """Wahr für die nichtterminalen logischen Zustände eines Auftrags."""
+    return str(state or "") in ("running", "stopping", "stop_failed")
+
+
+def _project_job_state(state):
+    """Projiziert interne Stopp-Zustände auf das persistierte ``running``."""
+    text = str(state or "")
+    return "running" if text in ("stopping", "stop_failed") else text
+
+
 def _valid_job_schema(record):
     """Wahr, wenn die ``schema_version`` eines Jobdatensatzes unterstützt wird.
 
@@ -518,8 +541,14 @@ def _migrate_job_record(record, sid):
 
 
 def _job_record(job):
-    """Persistierbare Auftragsmetadaten ohne Prozess- oder Laufzeitobjekte."""
-    return _migrate_job_record(job, str(job.get("chat") or ""))
+    """Persistierbare Auftragsmetadaten ohne Prozess- oder Laufzeitobjekte.
+
+    Interne Stopp-Zustände werden auf das Schemafeld ``state="running"``
+    projiziert; ``stop_reason``/``code``/``params`` beschreiben den Stopp.
+    """
+    record = dict(job)
+    record["state"] = _project_job_state(job.get("state"))
+    return _migrate_job_record(record, str(job.get("chat") or ""))
 
 
 def _should_replace(current, candidate):
@@ -602,7 +631,7 @@ def _public(job, can_cancel=False):
     params = job.get("params")
     return {
         "id": job.get("id", ""),
-        "state": job.get("state", ""),
+        "state": _project_job_state(job.get("state")),
         "session": job.get("session", "") or "",
         "message": job.get("message", "") or "",
         "code": job.get("code", "") or "",
@@ -793,7 +822,7 @@ def _protected_children(job):
             and str(other.get("chat") or "") == job_chat
         ):
             continue
-        if other.get("state") != "running":
+        if not _job_active_state(other.get("state")):
             continue
         agent_pid = _owner_pid(other.get("agent_pid"))
         agent_pgid = _owner_pid(other.get("agent_pgid"))
@@ -993,7 +1022,9 @@ def _effective_job(runtime, sid):
     chosen = _choose_job(local, persisted)
     if chosen is None:
         return None
-    can_cancel = bool(local is not None and chosen is local and local.get("state") == "running")
+    can_cancel = bool(
+        local is not None and chosen is local and _job_active_state(local.get("state"))
+    )
     return _public(chosen, can_cancel=can_cancel)
 
 
@@ -1017,22 +1048,29 @@ def _running_job(runtime, sid):
         return True
     with JOBS_LOCK:
         local = JOBS.get(str(sid))
-        local_running = local is not None and local.get("state") == "running"
+        local_running = local is not None and _job_active_state(local.get("state"))
     if local_running:
         return True
     effective = _effective_job(runtime, sid)
     return effective is not None and effective.get("state") == "running"
 
 
-def _process_exited(proc):
-    """Bestätigt das Prozessende über ``poll()`` (reapt echte Kinder)."""
+def _exit_code(proc):
+    """Exit-Code eines beendeten Prozesses oder ``None``, solange er lebt."""
+    if proc is None:
+        return None
     poll = getattr(proc, "poll", None)
     if callable(poll):
         try:
-            return poll() is not None
+            return poll()
         except (OSError, ValueError):
-            return False
-    return getattr(proc, "returncode", None) is not None
+            return None
+    return getattr(proc, "returncode", None)
+
+
+def _process_exited(proc):
+    """Bestätigt das Prozessende über ``poll()`` (reapt echte Kinder)."""
+    return _exit_code(proc) is not None
 
 
 def _signal_leader(proc, sig):
@@ -1139,45 +1177,64 @@ def _stop_complete(proc, pgid=0, job=None):
     return not _group_alive(group)
 
 
-def _stop_requested(job):
-    """Wahr, sobald Abbruch oder Timeout-Stopp atomar vorgemerkt wurde."""
-    with JOBS_LOCK:
-        return bool(job.get("cancelled") or job.get("cancel_pending") or job.get("stop_reason"))
+def _finish_record_locked(job, state, message, code="", params=None):
+    """Schreibt einen Endzustand unter gehaltenem ``JOBS_LOCK``."""
+    job["state"] = state
+    job["message"] = message
+    job["code"] = code
+    job["params"] = dict(params or {})
+    job["ended"] = time.time()
+    job["stop_reason"] = ""
+    _audit_job_end(job)
+    _persist_job(job)
 
 
-def _finish(job, state, message, code="", params=None, allow_pending=False):
+def _finish(
+    job,
+    state,
+    message,
+    code="",
+    params=None,
+    allow_pending=False,
+    expected_state=None,
+    expected_reason=None,
+    from_states=None,
+):
     """Setzt Endzustand samt maschinenlesbarem ``code`` und ``params``.
 
-    Sobald ein Stopp vorgemerkt ist (Abbruch oder Timeout), darf der
-    Monitor-Thread keinen Endzustand mehr setzen und keine späten Ereignisse
-    persistieren. Nur die Stopp-Logik schließt nach bestätigtem Führerende mit
-    ``allow_pending`` ab; so entstehen keine widersprüchlichen Zustände wie
+    Natürliche Endzustände sind nur aus ``running`` erlaubt. Nach einem Stopp
+    schließt nur die Stopp-Logik mit ``allow_pending`` aus ``stopping`` oder
+    nach bestätigtem spätem Führerende aus ``stop_failed`` ab; der
+    Fail-closed-Pfad für Lebenszyklusfehler nutzt ``from_states`` für alle
+    aktiven Zustände. So entstehen keine widersprüchlichen Zustände wie
     gleichzeitig ``done`` und ``job.timeout``.
     """
     with JOBS_LOCK:
-        if job["state"] != "running":
-            return False
-        if not allow_pending:
-            if job.get("cancel_pending") or job.get("stop_reason") or job.get("cancelled"):
+        current = str(job.get("state") or "")
+        if from_states is not None:
+            if current not in from_states:
                 return False
-        job["state"] = state
-        job["message"] = message
-        job["code"] = code
-        job["params"] = dict(params or {})
-        job["ended"] = time.time()
-        job["cancel_pending"] = False
-        job["stop_reason"] = ""
-        job["stop_persist_failed"] = False
-        job["stop_active"] = False
-        _audit_job_end(job)
-        _persist_job(job)
+        elif expected_state is not None:
+            if current != expected_state:
+                return False
+        elif allow_pending:
+            if current not in ("stopping", "stop_failed"):
+                return False
+        elif current != "running" or job.get("stop_reason"):
+            return False
+        if expected_reason is not None:
+            if str(job.get("stop_reason") or "") != expected_reason:
+                return False
+        _finish_record_locked(job, state, message, code, params)
     return True
 
 
-def _finish_stop(job, reason):
+def _finish_stop(job, reason, delayed=False):
     """Schließt einen Auftrag nach bestätigtem Führerende gemäß Stoppgrund."""
+    expected_state = "stop_failed" if delayed else "stopping"
+    expected_reason = reason
     if reason == "timeout":
-        _finish(
+        return _finish(
             job,
             "error",
             "Zeitüberschreitung: Der Agent hat nicht innerhalb von "
@@ -1186,20 +1243,23 @@ def _finish_stop(job, reason):
             code="job.timeout",
             params={"seconds": f"{job['timeout']:g}"},
             allow_pending=True,
+            expected_state=expected_state,
+            expected_reason=expected_reason,
         )
-    else:
-        _finish(
-            job,
-            "cancelled",
-            "Abgebrochen.",
-            code="job.cancelled",
-            allow_pending=True,
-        )
+    return _finish(
+        job,
+        "cancelled",
+        "Abgebrochen.",
+        code="job.cancelled",
+        allow_pending=True,
+        expected_state=expected_state,
+        expected_reason=expected_reason,
+    )
 
 
 def _stop_failed_fields_locked(job, reason):
     """Setzt den sichtbaren, blockierenden ``job.stop_failed``-Zustand."""
-    job["stop_active"] = False
+    job["state"] = "stop_failed"
     job["code"] = "job.stop_failed"
     job["message"] = (
         "Der Agentenprozess konnte nicht bestätigt beendet werden (" + str(reason) + ")."
@@ -1210,14 +1270,13 @@ def _stop_failed_fields_locked(job, reason):
 def _mark_stop_failed(job, reason, persist=True):
     """Macht einen unbestätigten Stopp sichtbar, ohne den Auftrag zu beenden.
 
-    Solange der Führer leben könnte, bleibt der Zustand ``running`` und
-    blockiert einen Ersatzstart. ``code``/``params`` benennen den Grund, damit
-    Oberfläche und Persistenz denselben blockierenden Zustand zeigen. Der Stopp
-    gilt ab dem Sichtbarwerden als inaktiv, damit ein sofortiger ``cancel_job``
-    den fehlgeschlagenen Stopp zuverlässig übernehmen kann.
+    Solange der Führer leben könnte, bleibt der Auftrag blockierend aktiv
+    (öffentlich/persistiert ``running`` mit ``job.stop_failed``). ``code`` und
+    ``params`` benennen den Grund; ein späterer bestätigter Abbruch kann den
+    inaktiven Zustand übernehmen.
     """
     with JOBS_LOCK:
-        if job.get("state") != "running":
+        if job.get("state") != "stopping":
             return False
         _stop_failed_fields_locked(job, reason)
         if persist:
@@ -1225,154 +1284,136 @@ def _mark_stop_failed(job, reason, persist=True):
         return False
 
 
-def _acquire_stop(job, reason, cancelled=False):
-    """Vermerkt atomar einen Stoppgrund und übernimmt die Stopp-Ausführung.
+def _acquire_stop(job, reason, report=False):
+    """Vermerkt atomar einen Stoppgrund und startet die Stopp-Phase.
 
     ``stop_reason`` wird unter ``JOBS_LOCK`` gesetzt und persistiert, bevor
-    irgendein Signal geht. Dadurch sieht der Monitor den Stopp garantiert vor
-    möglicher später Ausgabe und kann weder ``done`` noch ``job.exit``
-    finalisieren. Ein inaktiver, fehlgeschlagener Stopp (auch Timeout) kann von
-    einem Abbruch übernommen werden; läuft bereits ein Stopp, übernimmt kein
-    zweiter Thread. Scheitert die Persistenz, wird vor jedem Signal abgebrochen
-    und der blockierende Fehlerzustand nur lokal gesetzt; der Monitor versucht
-    keinen Auto-Retry.
+    irgendein Signal geht. Dadurch sieht der Lebenszyklus-Thread den Stopp
+    garantiert vor möglicher später Ausgabe und kann weder ``done`` noch
+    ``job.exit`` finalisieren. Ein inaktiver fehlgeschlagener Stopp kann nur
+    von einem Abbruch übernommen werden; läuft bereits ein Stopp, übernimmt
+    kein zweiter Aufruf. Scheitert die Persistenz, wird der frühere
+    ``stop_reason`` wiederhergestellt (``""`` beim Erstwopp, der bisherige Grund
+    beim Wiederholungsversuch), damit nur ein persistierter/signalisierter
+    ``stop_failed``-Zustand später automatisch abschließen darf. Für jeden
+    erfolgreichen Versuch entsteht ein neues ``stop_done``-Event; ein alter
+    Versuch kann den neuen Wartenden nicht wecken. Mit ``report=True`` liefert
+    der Aufruf ``(reason, stop_done, lifecycle_exists)`` mit dem atomar
+    festgehaltenen Handle-Zustand zum Erwerbszeitpunkt.
     """
     with JOBS_LOCK:
-        if job.get("state") != "running":
-            return None
-        if cancelled:
-            job["cancelled"] = True
-            job["cancel_pending"] = True
-        current = job.get("stop_reason") or ""
-        if current:
-            if job.get("stop_active"):
-                return None
-            if reason == "cancel":
-                job["stop_reason"] = "cancel"
-                current = "cancel"
-            elif reason != current:
-                return None
-            effective = current
-        else:
-            job["stop_reason"] = reason
+        state = str(job.get("state") or "")
+        previous_reason = str(job.get("stop_reason") or "")
+        if state == "running":
             effective = reason
-        if reason == "cancel":
-            job["stop_persist_failed"] = False
-        job["stop_active"] = True
-        job["stop_token"] = int(job.get("stop_token") or 0) + 1
-        if not _persist_job(job):
-            job["stop_persist_failed"] = True
-            _stop_failed_fields_locked(job, effective)
+        elif state == "stop_failed":
+            if reason != "cancel":
+                return None
+            effective = "cancel"
+        else:
             return None
+        job["state"] = "stopping"
+        job["stop_reason"] = effective
+        if not _persist_job(job):
+            job["stop_reason"] = previous_reason
+            _stop_failed_fields_locked(job, previous_reason or effective)
+            return None
+        done_event = threading.Event()
+        job["stop_done"] = done_event
+        lifecycle_exists = job.get("lifecycle") is not None
+        stop_event = job.get("stop_event")
+        if stop_event is not None:
+            stop_event.set()
+        if report:
+            return effective, done_event, lifecycle_exists
         return effective
 
 
-def _run_owned_stop(job, reason):
-    """Führt einen übernommenen Stopp aus und schließt oder markiert ihn."""
+def _run_owned_stop(job, reason, done_event=None):
+    """Führt einen aufgenommenen Stopp aus und schließt oder markiert ihn."""
     with JOBS_LOCK:
-        token = job.get("stop_token")
         proc = job.get("proc")
         pgid = job.get("agent_pgid")
     try:
         if _stop_confirmed(proc, pgid=pgid, job=job):
-            _finish_stop(job, reason)
-            return True
-        with JOBS_LOCK:
-            persist_failed = bool(job.get("stop_persist_failed"))
-        _mark_stop_failed(job, reason, persist=not persist_failed)
-        with JOBS_LOCK:
-            abort = bool(job.get("stop_persist_failed"))
-        if not abort:
-            threading.Thread(target=_watch_failed_stop, args=(job, reason), daemon=True).start()
+            return bool(_finish_stop(job, reason))
+        _mark_stop_failed(job, reason)
         return False
     finally:
-        with JOBS_LOCK:
-            if job.get("stop_token") == token:
-                job["stop_active"] = False
+        if done_event is not None:
+            done_event.set()
 
 
-def _watch_failed_stop(job, reason):
-    """Beobachtet einen unbestätigten Stopp bis zum späteren Führerende.
+def _event_gate(job, handler, *args):
+    """Zentrale Schranke für laufende Ereignisse.
 
-    Eine kurze Einschwingzeit lässt einen unmittelbar folgenden expliziten
-    ``cancel_job`` den Stopp übernehmen, bevor ein Timeout automatisch
-    finalisiert.
+    Sobald ein Stopp angefordert wurde oder der Auftrag terminal ist, werden
+    späte Text-, Session-, Fortschritts- und Auditereignisse an genau dieser
+    Stelle verworfen. Die Prüfung liegt unter ``JOBS_LOCK`` und ist damit mit
+    der Stopp-Anforderung serialisiert.
     """
-    time.sleep(STOP_WATCH_SETTLE)
-    while True:
-        with JOBS_LOCK:
-            if job.get("state") != "running":
-                return
-            current = job.get("stop_reason") or ""
-            if not current or job.get("stop_active") or job.get("stop_persist_failed"):
-                return
-            proc = job.get("proc")
-            pgid = job.get("agent_pgid")
-        if _stop_complete(proc, pgid, job):
-            owned = _acquire_stop(job, current)
-            if owned is None:
-                with JOBS_LOCK:
-                    if job.get("state") != "running":
-                        return
-                time.sleep(STOP_WATCH_INTERVAL)
-                continue
-            try:
-                if _stop_complete(proc, pgid, job):
-                    _finish_stop(job, owned)
-                    return
-            finally:
-                with JOBS_LOCK:
-                    job["stop_active"] = False
-        time.sleep(STOP_WATCH_INTERVAL)
+    with JOBS_LOCK:
+        if job.get("state") != "running":
+            return False
+        handler(job, *args)
+        return True
 
 
 def _capture_session(job, oc_sid):
-    with JOBS_LOCK:
-        if job.get("state") != "running":
-            return
-        if job.get("cancelled") or job.get("cancel_pending") or job.get("stop_reason"):
-            return
-        if job["session"] or not oc_sid:
-            return
-        job["session"] = oc_sid
-        _persist_job(job)
-        try:
-            # Unter JOBS_LOCK serialisiert: ein Stopp kann nicht zurückkehren,
-            # bevor dieser Sitzungsschreibvorgang abgeschlossen ist. Die
-            # Sperrreihenfolge bleibt JOBS_LOCK -> STORE_LOCK.
-            set_opencode_session(job["runtime"], job["chat"], oc_sid)
-        except (OSError, ValueError):
-            # Ein nicht speicherbarer Verlauf darf den laufenden Auftrag nicht
-            # anhalten; die Kennung bleibt für die Dauer des Auftrags sichtbar.
-            pass
+    """Erfasst die opencode-Session nur über die zentrale Ereignisschranke."""
+    _event_gate(job, _capture_session_locked, oc_sid)
 
 
-def _persist(job, text):
-    """Speichert Assistententext nur für einen laufenden, nicht gestoppten Auftrag.
-
-    Die Prüfung und das Anhängen liegen unter ``JOBS_LOCK``; damit kann ein
-    spät eintreffender Text nach einem Timeout oder Abbruch nicht mehr in den
-    Sitzungsverlauf gelangen.
-    """
-    with JOBS_LOCK:
-        if job.get("state") != "running":
-            return
-        if job.get("cancelled") or job.get("cancel_pending") or job.get("stop_reason"):
-            return
-        try:
-            append_message(job["runtime"], job["chat"], "assistant", text)
-        except (OSError, ValueError):
-            pass
+def _capture_session_locked(job, oc_sid):
+    if job["session"] or not oc_sid:
+        return
+    job["session"] = oc_sid
+    _persist_job(job)
+    try:
+        # Unter JOBS_LOCK serialisiert: ein Stopp kann nicht zurückkehren,
+        # bevor dieser Sitzungsschreibvorgang abgeschlossen ist. Die
+        # Sperrreihenfolge bleibt JOBS_LOCK -> STORE_LOCK.
+        set_opencode_session(job["runtime"], job["chat"], oc_sid)
+    except (OSError, ValueError):
+        # Ein nicht speicherbarer Verlauf darf den laufenden Auftrag nicht
+        # anhalten; die Kennung bleibt für die Dauer des Auftrags sichtbar.
+        pass
 
 
-def _wait(proc):
-    wait = getattr(proc, "wait", None)
-    if callable(wait):
-        try:
-            return wait()
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-    return getattr(proc, "returncode", 0)
+def _append_assistant_locked(job, text):
+    try:
+        append_message(job["runtime"], job["chat"], "assistant", text)
+    except (OSError, ValueError):
+        pass
+
+
+def _apply_parts_locked(job, parts, line):
+    """Wendet die Teile einer gelesenen Ereigniszeile unter ``JOBS_LOCK`` an."""
+    for kind, text in parts:
+        if kind == "session":
+            _capture_session_locked(job, text)
+        elif kind == "tool":
+            _record_progress_locked(job, line)
+            _audit_tool(job, line, text)
+        elif kind == "error":
+            _append_assistant_locked(job, text)
+            _audit(
+                job,
+                "error",
+                tool="chat",
+                args=_job_context(job),
+                decision="deny",
+                reason=text,
+            )
+        elif kind == "text":
+            _append_assistant_locked(job, text)
+
+
+def _handle_line(job, line):
+    """Verarbeitet eine Zeile der Ereignisausgabe über die Ereignisschranke."""
+    parts = event_parts(line)
+    if parts:
+        _event_gate(job, _apply_parts_locked, parts, line)
 
 
 def _lines(proc):
@@ -1526,8 +1567,8 @@ def _tool_progress_name(part):
     return "?"
 
 
-def _record_progress(job, line):
-    """Setzt und persistiert den letzten Werkzeugnamen eines laufenden Auftrags.
+def _record_progress_locked(job, line):
+    """Setzt und persistiert den letzten Werkzeugnamen unter ``JOBS_LOCK``.
 
     Argumente, Beschreibung, Pfad und Ergebnis werden bewusst nie übernommen.
     Ein Schreibfehler darf den Auftrag nicht anhalten.
@@ -1536,16 +1577,8 @@ def _record_progress(job, line):
     part = event.get("part") if isinstance(event.get("part"), dict) else {}
     progress = {"tool": _tool_progress_name(part), "at": time.time()}
     try:
-        with JOBS_LOCK:
-            if (
-                job.get("state") != "running"
-                or job.get("cancelled")
-                or job.get("cancel_pending")
-                or job.get("stop_reason")
-            ):
-                return
-            job["progress"] = progress
-            _persist_job(job)
+        job["progress"] = progress
+        _persist_job(job)
     except (OSError, ValueError, TypeError):
         pass
 
@@ -1564,97 +1597,381 @@ def _audit_tool(job, line, text):
     )
 
 
-def _monitor(job):
-    proc = job["proc"]
-    stream_error = None
-    try:
-        for line in _lines(proc):
-            if _stop_requested(job):
-                break
-            for kind, text in event_parts(line):
-                if _stop_requested(job):
+class _JobStream:
+    """Nicht blockierender Zeilenstrom für den Lebenszyklus-Thread.
+
+    Echte Popen-Röhren werden im Lebenszyklus-Thread über ihren Deskriptor mit
+    ``select``/``os.read`` gelesen. Zeilen-Iteratoren ohne Deskriptor liefern
+    ihre Zeilen über einen kleinen Daemon-Helfer und eine Warteschlange; der
+    Lebenszyklus-Thread wartet dabei weiterhin mit ``Event.wait`` auf
+    Prozessende, Zeitlimit und Stopp-Ereignis.
+    """
+
+    def __init__(self, proc):
+        self.fd = None
+        self.buffer = b""
+        self.queue = None
+        self.queue_stop = threading.Event()
+        self.pump = None
+        self._proc = proc
+        self.error = None
+        self.eof = False
+        stream = getattr(proc, "stdout", None)
+        if os.name == "posix" and stream is not None:
+            fileno = getattr(stream, "fileno", None)
+            if callable(fileno):
+                try:
+                    fd = fileno()
+                except (OSError, ValueError):
+                    fd = None
+                if isinstance(fd, int) and not isinstance(fd, bool) and fd >= 0:
+                    self.fd = fd
+        if self.fd is None:
+            self.queue = queue.Queue(maxsize=STREAM_QUEUE_MAX)
+
+    def _start_pump(self):
+        if self.fd is not None or self.pump is not None or self.queue_stop.is_set():
+            return
+        self.pump = threading.Thread(target=self._pump, args=(self._proc,), daemon=True)
+        self.pump.start()
+
+    def close(self):
+        """Beendet den optionalen Pump-Thread des Nicht-Deskriptor-Pfads."""
+        self.queue_stop.set()
+
+    def _put_queued(self, item):
+        while not self.queue_stop.is_set():
+            try:
+                self.queue.put(item, timeout=STOP_POLL)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def _pump(self, proc):
+        try:
+            source = iter(_lines(proc))
+            while not self.queue_stop.is_set():
+                try:
+                    line = next(source)
+                except StopIteration:
                     break
-                if kind == "session":
-                    _capture_session(job, text)
-                elif kind == "tool":
-                    _record_progress(job, line)
-                    _audit_tool(job, line, text)
+                if self.queue_stop.is_set():
+                    break
+                if not self._put_queued(("line", line)):
+                    return
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
+            self._put_queued(("error", error))
+        finally:
+            if not self.queue_stop.is_set():
+                self._put_queued(("eof", None))
+
+    @staticmethod
+    def _payload_bytes(raw):
+        """Bytes ohne höchstens ein abschließendes CR (LF ist bereits zerlegt)."""
+        if raw.endswith(b"\r"):
+            return raw[:-1]
+        return raw
+
+    def _buffer_payload_length(self):
+        return len(self._payload_bytes(self.buffer))
+
+    def _drain_buffer(self, lines):
+        """Zerlegt bereits gepufferte vollständige Zeilen bis zur Stapelgrenze."""
+        while b"\n" in self.buffer and len(lines) < STREAM_BATCH_ITEMS:
+            raw, self.buffer = self.buffer.split(b"\n", 1)
+            payload = self._payload_bytes(raw)
+            if len(payload) > STREAM_MAX_LINE_BYTES:
+                self.error = OSError("Ausgabezeile überschreitet das Größenlimit")
+                self.eof = True
+                self.buffer = b""
+                return False
+            lines.append(payload.decode("utf-8", "replace"))
+        return self.error is None
+
+    @staticmethod
+    def _queued_line_within_limit(value):
+        text = value if isinstance(value, str) else str(value)
+        measured = text[:-1] if text.endswith("\n") else text
+        if measured.endswith("\r"):
+            measured = measured[:-1]
+        return len(measured.encode("utf-8")) <= STREAM_MAX_LINE_BYTES
+
+    def read_lines(self):
+        """Liefert begrenzt neu verfügbare Zeilen; setzt ``error``/``eof``.
+
+        Jeder Aufruf ist in Zeit/Aufwand begrenzt, damit der Lebenszyklus-Thread
+        zwischen Stapeln wieder Zeitlimit und Stopp-Zustand prüfen kann. Bereits
+        gepufferte vollständige Zeilen werden zuerst geliefert (auch ohne neue
+        Deskriptordaten); am EOF werden alle vollständigen Zeilen einzeln
+        zerlegt und nur der abschließende Rest als eine Zeile behandelt. Die
+        Längenprüfung gegen ``STREAM_MAX_LINE_BYTES`` zählt auf beiden Pfaden
+        höchstens ein abschließendes LF und danach ein CR als Zeilenende nicht
+        mit; weitere CRs zählen. Eine zu lange Zeile wird als Stromfehler
+        gemeldet und nicht ausgeliefert.
+        """
+        lines = []
+        if self.fd is None:
+            if self.eof:
+                return lines
+            self._start_pump()
+            for _ in range(STREAM_BATCH_ITEMS):
+                try:
+                    kind, value = self.queue.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == "line":
+                    if not self._queued_line_within_limit(value):
+                        self.error = OSError("Ausgabezeile überschreitet das Größenlimit")
+                        self.eof = True
+                        self.close()
+                        break
+                    lines.append(value)
                 elif kind == "error":
-                    _persist(job, text)
-                    _audit(
+                    self.error = value
+                    self.eof = True
+                    break
+                else:
+                    self.eof = True
+                    break
+            return lines
+        if not self._drain_buffer(lines):
+            return lines
+        if len(lines) >= STREAM_BATCH_ITEMS:
+            return lines
+        if self.eof:
+            if self.buffer:
+                payload = self._payload_bytes(self.buffer)
+                if len(payload) > STREAM_MAX_LINE_BYTES:
+                    self.error = OSError("Ausgabezeile überschreitet das Größenlimit")
+                else:
+                    lines.append(payload.decode("utf-8", "replace"))
+                self.buffer = b""
+            return lines
+        if self._buffer_payload_length() > STREAM_MAX_LINE_BYTES:
+            self.error = OSError("Ausgabezeile überschreitet das Größenlimit")
+            self.eof = True
+            self.buffer = b""
+            return lines
+        chunks = 0
+        read_bytes = 0
+        while (
+            chunks < STREAM_READ_CHUNKS
+            and read_bytes < STREAM_READ_BYTES
+            and len(lines) < STREAM_BATCH_ITEMS
+        ):
+            try:
+                ready, _w, _x = select.select([self.fd], [], [], 0)
+            except (OSError, ValueError, TypeError):
+                self.eof = True
+                return lines
+            if not ready:
+                return lines
+            size = min(STREAM_READ_CHUNK, STREAM_READ_BYTES - read_bytes)
+            try:
+                chunk = os.read(self.fd, max(1, size))
+            except BlockingIOError:
+                return lines
+            except OSError as error:
+                self.error = error
+                self.eof = True
+                return lines
+            chunks += 1
+            if not chunk:
+                self.eof = True
+                if not self._drain_buffer(lines):
+                    return lines
+                if len(lines) >= STREAM_BATCH_ITEMS:
+                    return lines
+                if self.buffer:
+                    payload = self._payload_bytes(self.buffer)
+                    if len(payload) > STREAM_MAX_LINE_BYTES:
+                        self.error = OSError("Ausgabezeile überschreitet das Größenlimit")
+                    else:
+                        lines.append(payload.decode("utf-8", "replace"))
+                    self.buffer = b""
+                return lines
+            read_bytes += len(chunk)
+            self.buffer += chunk
+            if not self._drain_buffer(lines):
+                return lines
+            if len(lines) >= STREAM_BATCH_ITEMS:
+                return lines
+            if self._buffer_payload_length() > STREAM_MAX_LINE_BYTES:
+                self.error = OSError("Ausgabezeile überschreitet das Größenlimit")
+                self.eof = True
+                self.buffer = b""
+                return lines
+        return lines
+
+
+def _fail_closed_lifecycle(job, error, phase):
+    """Beendet einen Auftrag fail-closed nach einem Lebenszyklusfehler.
+
+    Der alte Lebenszyklus-Handle bleibt während des eigenen Stoppversuchs
+    sichtbar und wird erst bei der Retirement-Entscheidung atomar unter
+    ``JOBS_LOCK`` freigegeben, bevor eine neue Acquisition ihn sehen kann.
+    Übernahme-Zustand, Grund und Event werden per Compare-and-Set geprüft:
+    ein neuerer Cancel-Takeover wird weder überschrieben noch ausgelassen;
+    dessen Stopp wird nachgeholt, damit der wartende Abbruch ein konkretes
+    Ergebnis erhält. Benachrichtigt wird nur das beim Eintritt festgehaltene
+    alte Versuchs-Event. Bei Bestätigung entsteht ein terminales
+    ``error``/``job.failed`` mit Detail; bleibt die Beendigung unbestätigt,
+    bleibt der Auftrag blockierend ``stop_failed`` mit dem bisherigen
+    ``stop_reason``.
+    """
+    detail = str(phase) + ": " + str(error)
+    finished = False
+    with JOBS_LOCK:
+        entry_state = str(job.get("state") or "")
+        entry_reason = str(job.get("stop_reason") or "")
+        entry_event = job.get("stop_done")
+        if entry_state in ("done", "error", "cancelled"):
+            proc = None
+            pgid = 0
+        else:
+            proc = job.get("proc")
+            pgid = job.get("agent_pgid")
+    if entry_state in ("done", "error", "cancelled"):
+        if entry_event is not None:
+            entry_event.set()
+        return False
+    try:
+        confirmed = _stop_confirmed(proc, pgid=pgid, job=job)
+        my_thread = threading.current_thread()
+        with JOBS_LOCK:
+            if job.get("lifecycle") is my_thread or job.get("lifecycle") is not None:
+                job["lifecycle"] = None
+            state = str(job.get("state") or "")
+            reason = str(job.get("stop_reason") or "")
+            event = job.get("stop_done")
+            entry_still = (
+                _job_active_state(state)
+                and state == entry_state
+                and reason == entry_reason
+                and event is entry_event
+            )
+            takeover_stopping = state == "stopping" and event is not entry_event and bool(reason)
+        if entry_still:
+            if entry_state == "stopping":
+                if confirmed:
+                    finished = bool(_finish_stop(job, entry_reason or "cancel"))
+                else:
+                    _mark_stop_failed(job, entry_reason or "cancel")
+            elif confirmed:
+                finished = bool(
+                    _finish(
                         job,
                         "error",
-                        tool="chat",
-                        args=_job_context(job),
-                        decision="deny",
-                        reason=text,
+                        "Der Lebenszyklus des Auftrags ist fehlgeschlagen: " + detail,
+                        code="job.failed",
+                        params={"detail": detail},
+                        from_states=(entry_state,),
+                        expected_reason=entry_reason,
                     )
-                elif kind == "text":
-                    _persist(job, text)
-        code = _wait(proc)
-    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
-        # Ein Streamfehler beendet den Auftrag nicht sofort: erst wenn der
-        # Führer beendet ist, wird er als job.failed gemeldet.
-        stream_error = error
-        code = _wait(proc)
-    if code is None:
-        # Kein bestätigtes Prozessende (z. B. nicht bestätigbare Beendigung):
-        # der Auftrag bleibt laufend, statt fälschlich ``done`` zu melden.
-        return
-    with JOBS_LOCK:
-        if job.get("state") != "running":
-            return
-        reason = job.get("stop_reason") or ("cancel" if job.get("cancelled") else "")
-        pending = bool(reason or job.get("cancel_pending"))
-        active = bool(job.get("stop_active"))
-        persist_failed = bool(job.get("stop_persist_failed"))
-    if pending:
-        # Ein Stopp ist vorgemerkt: niemals done/job.exit melden. Läuft die
-        # Stopp-Ausführung noch, schließt sie ab; andernfalls darf ein später
-        # bestätigbares Ende nach einem zuvor unbestätigten Stopp jetzt gemäß
-        # dem vorgemerkten Grund abgeschlossen werden. Nach gescheiterter
-        # Stopp-Persistenz gibt es keinen automatischen Signal-Retry.
-        if active or persist_failed:
-            return
-        owned = _acquire_stop(job, reason or "cancel")
-        if owned:
-            _run_owned_stop(job, owned)
-        return
-    if stream_error is not None:
-        _finish(
-            job,
-            "error",
-            "Der Agentenprozess ist fehlgeschlagen: " + str(stream_error),
-            code="job.failed",
-            params={"detail": str(stream_error)},
-        )
-        return
-    if code:
-        _finish(
-            job,
-            "error",
-            "Der Agent endete mit Fehler (Exit " + str(code) + ").",
-            code="job.exit",
-            params={"code": str(code)},
-        )
-    else:
-        _finish(job, "done", "")
+                )
+            else:
+                with JOBS_LOCK:
+                    if (
+                        _job_active_state(job.get("state"))
+                        and str(job.get("state") or "") == entry_state
+                        and str(job.get("stop_reason") or "") == entry_reason
+                        and job.get("stop_done") is entry_event
+                    ):
+                        job["stop_reason"] = entry_reason
+                        _stop_failed_fields_locked(job, entry_reason or phase)
+                        _persist_job(job)
+        elif takeover_stopping:
+            finished = bool(_run_owned_stop(job, reason, event))
+        return finished
+    finally:
+        if entry_event is not None:
+            entry_event.set()
 
 
-def _watchdog(job):
-    deadline = job["started"] + job["timeout"]
-    while True:
+def _lifecycle(job):
+    """Einziger Lebenszyklus-Thread eines Auftrags.
+
+    Liest Ereignisse, überwacht Prozessende, Zeitlimit und Stopp-Ereignis und
+    führt den aufgenommenen Stopp aus. Ein fehlgeschlagener Stopp bleibt
+    ``stop_failed``; derselbe Thread beobachtet ohne neues Signal ein späteres
+    Führerende und schließt gemäß dem festgehaltenen Grund ab. Unerwartete
+    Ausnahmen schließen fail-closed ab und wecken wartende Abbruchaufrufe.
+    """
+    try:
+        _lifecycle_loop(job)
+    except BaseException as error:  # noqa: BLE001 - Fail-closed im Thread
+        _fail_closed_lifecycle(job, error, "lifecycle failed")
+    finally:
         with JOBS_LOCK:
-            if job["state"] != "running" or job.get("stop_reason"):
+            if job.get("lifecycle") is threading.current_thread():
+                job["lifecycle"] = None
+
+
+def _lifecycle_loop(job):
+    proc = job.get("proc")
+    pgid = job.get("agent_pgid")
+    stream = _JobStream(proc)
+    stop_event = job.get("stop_event")
+    try:
+        while True:
+            for line in stream.read_lines():
+                _handle_line(job, line)
+            with JOBS_LOCK:
+                state = str(job.get("state") or "")
+                reason = str(job.get("stop_reason") or "")
+                attempt_done = job.get("stop_done")
+            if state in ("done", "error", "cancelled"):
                 return
-        remaining = deadline - time.time()
-        if remaining <= 0:
-            break
-        time.sleep(min(0.2, remaining))
-    reason = _acquire_stop(job, "timeout")
-    if reason is None:
-        return
-    _run_owned_stop(job, reason)
+            if state == "stopping":
+                _run_owned_stop(job, reason or "cancel", attempt_done)
+                with JOBS_LOCK:
+                    after = str(job.get("state") or "")
+                if after in ("done", "error", "cancelled"):
+                    return
+                continue
+            if state == "stop_failed":
+                if reason and _stop_complete(proc, pgid, job):
+                    if _finish_stop(job, reason, delayed=True):
+                        return
+            deadline = _timestamp_value(job.get("started")) + _timestamp_value(job.get("timeout"))
+            if state == "running":
+                if time.time() >= deadline:
+                    _acquire_stop(job, "timeout")
+                    continue
+                if stream.eof and _process_exited(proc):
+                    code = _exit_code(proc)
+                    if stream.error is not None:
+                        finished = _finish(
+                            job,
+                            "error",
+                            "Der Agentenprozess ist fehlgeschlagen: " + str(stream.error),
+                            code="job.failed",
+                            params={"detail": str(stream.error)},
+                        )
+                    elif code:
+                        finished = _finish(
+                            job,
+                            "error",
+                            "Der Agent endete mit Fehler (Exit " + str(code) + ").",
+                            code="job.exit",
+                            params={"code": str(code)},
+                        )
+                    else:
+                        finished = _finish(job, "done", "")
+                    if finished:
+                        return
+                    continue
+            wait_for = STOP_POLL
+            if state == "running":
+                wait_for = max(0.0, min(STOP_POLL, deadline - time.time()))
+            if stop_event is not None:
+                stop_event.wait(wait_for)
+                stop_event.clear()
+            else:
+                time.sleep(wait_for)
+    finally:
+        stream.close()
 
 
 # Spawn-Anfragen laufen über einen dauerhaften Hilfs-Thread: bubblewrap setzt
@@ -1879,12 +2196,9 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             "message": "",
             "code": "",
             "params": {},
-            "cancelled": False,
-            "cancel_pending": False,
             "stop_reason": "",
-            "stop_active": False,
-            "stop_persist_failed": False,
-            "stop_token": 0,
+            "stop_event": threading.Event(),
+            "stop_done": threading.Event(),
             "timeout": limit,
             "timeout_source": limit_source,
             "started": time.time(),
@@ -1897,6 +2211,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             "agent_pgid": 0,
             "child_baseline": set(),
             "proc": None,
+            "lifecycle": None,
         }
         _audit_job_start(job)
         try:
@@ -1940,7 +2255,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             job["ended"] = time.time()
             with JOBS_LOCK:
                 existing = JOBS.get(sid)
-                if existing is not None and existing["state"] == "running":
+                if existing is not None and _job_active_state(existing.get("state")):
                     raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.") from error
                 _audit_job_end(job)
                 JOBS[sid] = job
@@ -1948,13 +2263,23 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             return _public(job, can_cancel=False)
         duplicate = False
         persisted = True
+        thread = None
+        lifecycle_error = None
         with JOBS_LOCK:
             existing = JOBS.get(sid)
-            if existing is not None and existing["state"] == "running":
+            if existing is not None and _job_active_state(existing.get("state")):
                 duplicate = True
             else:
                 JOBS[sid] = job
                 persisted = _persist_job(job)
+                if persisted:
+                    try:
+                        thread = threading.Thread(target=_lifecycle, args=(job,), daemon=True)
+                    except Exception as error:  # noqa: BLE001 - Fail-closed
+                        lifecycle_error = error
+                        job["lifecycle"] = None
+                    else:
+                        job["lifecycle"] = thread
         if duplicate:
             _stop_confirmed(job["proc"], pgid=job.get("agent_pgid"), job=job)
             raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
@@ -1972,10 +2297,20 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     job["ended"] = time.time()
                     _audit_job_end(job)
                     _persist_job(job)
-            return _public(job, can_cancel=(job.get("state") == "running"))
-    public = _public(job, can_cancel=(job.get("state") == "running"))
-    threading.Thread(target=_monitor, args=(job,), daemon=True).start()
-    threading.Thread(target=_watchdog, args=(job,), daemon=True).start()
+            return _public(job, can_cancel=_job_active_state(job.get("state")))
+        if lifecycle_error is not None:
+            _fail_closed_lifecycle(job, lifecycle_error, "lifecycle start failed")
+            return _public(job, can_cancel=_job_active_state(job.get("state")))
+        public = _public(job, can_cancel=_job_active_state(job.get("state")))
+        if thread is not None:
+            try:
+                thread.start()
+            except Exception as error:  # noqa: BLE001 - Fail-closed
+                with JOBS_LOCK:
+                    if job.get("lifecycle") is thread:
+                        job["lifecycle"] = None
+                _fail_closed_lifecycle(job, error, "lifecycle start failed")
+                return _public(job, can_cancel=_job_active_state(job.get("state")))
     return public
 
 
@@ -1993,21 +2328,29 @@ def job_view(runtime, sid):
 def cancel_job(sid):
     """Bricht den laufenden Auftrag nach bestätigtem Führerende ab.
 
-    Der Stoppgrund wird atomar unter ``JOBS_LOCK`` vorgemerkt, bevor Signale
-    an den Führer gehen. Bleibt dessen Ende unbestätigt, bleibt der Auftrag
-    blockierend ``running`` mit dem sichtbaren Code ``job.stop_failed`` und
-    kann erneut abgebrochen werden; es wird kein ``job.cancelled`` gesetzt. Ein
-    späteres bestätigtes Ende schließt den Auftrag gemäß dem vorgemerkten
-    Grund ab.
+    Der Stoppgrund wird atomar unter ``JOBS_LOCK`` vorgemerkt und persistiert,
+    bevor der Lebenszyklus-Thread Signale sendet. Läuft bereits ein Stopp,
+    bleibt dessen Ergebnis unverändert; nur ein inaktiver fehlgeschlagener
+    Stopp kann von einem Abbruch übernommen werden. Bleibt das Führerende
+    unbestätigt, bleibt der Auftrag blockierend ``running`` mit dem sichtbaren
+    Code ``job.stop_failed`` und kann erneut abgebrochen werden.
     """
     with JOBS_LOCK:
         job = JOBS.get(str(sid))
         if job is None:
             return None
-        if job["state"] != "running":
-            return _public(job, can_cancel=False)
-    reason = _acquire_stop(job, "cancel", cancelled=True)
-    if reason is not None:
-        _run_owned_stop(job, reason)
+        state = str(job.get("state") or "")
+        if state not in ("running", "stop_failed"):
+            return _public(job, can_cancel=_job_active_state(state))
+    acquired = _acquire_stop(job, "cancel", report=True)
+    if acquired is not None:
+        reason, stop_done, lifecycle_exists = acquired
+        if not lifecycle_exists:
+            # Ein ungespeicherter Startblock oder ein fail-closed beendeter
+            # Auftrag kann lokal blockierend aktiv sein, ohne nutzbaren
+            # Lebenszyklus-Thread; der Stopp läuft dann synchron.
+            _run_owned_stop(job, reason, stop_done)
+        elif stop_done is not None:
+            stop_done.wait()
     with JOBS_LOCK:
-        return _public(job, can_cancel=(job.get("state") == "running"))
+        return _public(job, can_cancel=_job_active_state(job.get("state")))
