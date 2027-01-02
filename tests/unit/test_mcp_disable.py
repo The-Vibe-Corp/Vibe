@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -68,7 +69,7 @@ class DisabledConfigFixture(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         if str(SRC) not in sys.path:
             sys.path.insert(0, str(SRC))
         self.mcp = load_module(MCP, "vibe_mcp_disable_under_test")

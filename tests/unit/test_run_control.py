@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.fixture_support import cleanup_temporary
 from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
@@ -103,7 +104,7 @@ class CliFixture(unittest.TestCase):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name, env_text="TYPE=generic\n"):
         project = self.root / name
@@ -165,7 +166,7 @@ class RunRegistryTest(unittest.TestCase):
         self.registry = self.runs.RunRegistry(str(self.runtime))
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def start(self, project, name="proj", session="vibe-proj"):
         return self.registry.start(
@@ -473,7 +474,7 @@ class RunnerV015Test(unittest.TestCase):
         self.counter = self.root / "counter"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_project(self, verify, retries):
         (self.project / ".vibe").mkdir(parents=True, exist_ok=True)
@@ -1178,7 +1179,7 @@ class CliModuleFixture(unittest.TestCase):
         for key, value in self.saved_environ.items():
             if value is not None:
                 os.environ[key] = value
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def load_cli(self, profile="prod", name="vibe_v026_under_test"):
         env = isolated_env(
@@ -1856,7 +1857,7 @@ class SetupLockTest(unittest.TestCase):
         self.runtime.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_setup_lock_uses_the_run_socket_and_keeps_dashboard_on_default(self):
         (self.runtime / "runs.json").write_text(
@@ -1988,7 +1989,7 @@ class RunnerCase(unittest.TestCase):
             except OSError:
                 pass
             process.wait(timeout=10)
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_project(self, max_retries=0):
         support.write_project(
@@ -2282,7 +2283,7 @@ class RegistryNoteTest(unittest.TestCase):
         self.registry = self.runs.RunRegistry(str(self.runtime))
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def start(self):
         return self.registry.start(
@@ -2430,7 +2431,7 @@ class RunnerProcessFixture(unittest.TestCase):
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def install_harness(self):
         """Legt den signalignorierenden Harness als ``opencode`` in den PATH."""
@@ -3323,7 +3324,7 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
                 process.communicate(timeout=5)
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 pass
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def orphan_victim_pids(self):
         """PID eines Überläufers anhand der PID-Datei (Aufräumen im Rot-Fall)."""
@@ -3539,7 +3540,7 @@ def read_env_file(path):
 class RunnerFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         self.home.mkdir()
@@ -4075,7 +4076,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name="proj", env_text=PROJECT_ENV):
         project = self.root / name
@@ -4256,7 +4257,7 @@ class KeepChangesRunnerFixture(unittest.TestCase):
         self.fakebin = support.install_fake_tools(self.root)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name="proj", env_text=PROJECT_ENV,
                      feedback=FEEDBACK):
@@ -4511,7 +4512,7 @@ class KeepChangesCliFixture(unittest.TestCase):
         self.cli = load_cli(self.root, self.home, self)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def patches(self, **overrides):
         calls = []
@@ -4802,19 +4803,9 @@ class WebRunApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        # Cleanup race under 4-way full-suite load: a child process or file
-        # handle may still settle briefly after the server is reaped. Retry
-        # the temporary-directory cleanup with a short bounded backoff so a
-        # transient "Directory not empty" does not fail the module.
-        deadline = time.monotonic() + 2.0
-        while True:
-            try:
-                cls.tmp.cleanup()
-                break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.05)
+        # Cleanup race under full-suite load: a child process or file handle
+        # may still settle briefly after the server is reaped.
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         if self.tmux_log.exists():

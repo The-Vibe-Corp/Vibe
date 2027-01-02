@@ -24,6 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -86,7 +87,7 @@ class SettingsStorageTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.state = Path(self.tmp.name)
         self.settings = settings_module()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def target(self):
         return Path(self.settings.path(self.state))
@@ -534,7 +535,7 @@ class SettingsApiTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.stop_server()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     @classmethod
     def server_log(cls):

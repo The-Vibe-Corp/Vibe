@@ -32,6 +32,7 @@ from unittest import mock
 from tests.unit import env_support
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -81,7 +82,7 @@ class FeedbackFixture(unittest.TestCase):
             os.environ.pop("VIBE_STORAGE_LOCK_DIR", None)
         else:
             os.environ["VIBE_STORAGE_LOCK_DIR"] = self.old_lock_dir
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def records(self):
         if not self.store.is_file():
@@ -296,7 +297,7 @@ class FeedbackApiConcurrencyTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def test_parallel_api_requests_get_unique_ids(self):
         """Vor: kein Speicher, acht parallele HTTP-Anfragen. Aktion:

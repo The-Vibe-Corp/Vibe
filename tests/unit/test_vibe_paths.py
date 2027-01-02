@@ -34,6 +34,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -126,7 +127,7 @@ class PathResolutionTest(unittest.TestCase):
         self.paths = load_paths_module()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def resolve(self, **kwargs):
         environ = {"HOME": str(self.home)}
@@ -560,7 +561,7 @@ class ImportSideEffectTest(unittest.TestCase):
         sys.modules.pop("vibe", None)
         if self.saved_vibe is not None:
             sys.modules["vibe"] = self.saved_vibe
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_importing_the_cli_starts_no_process_and_writes_nothing(self):
         env = {"VIBE": self.workspace, "HOME": self.home, "VIBE_NO_CONTAINER": "1"}
@@ -623,7 +624,7 @@ class PathsValueObjectTest(unittest.TestCase):
         self.paths = load_paths_module()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def resolve(self, **environ):
         environment = {"HOME": str(self.home), "VIBE": str(self.workspace)}
@@ -690,7 +691,7 @@ class CurrentPathsAccessorTest(unittest.TestCase):
         self.second = self.root / "second"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_same_environment_yields_the_same_immutable_object(self):
         module = load_paths_module()
@@ -742,7 +743,7 @@ class CommandLinePathsTest(unittest.TestCase):
         self.config_dir = self.home / ".config"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_cli(self, *arguments, env=None):
         environment = os.environ.copy()
@@ -842,7 +843,7 @@ class StatePathUsageTest(unittest.TestCase):
         sys.modules.pop("vibe", None)
         if self.saved_vibe is not None:
             sys.modules["vibe"] = self.saved_vibe
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_writable_configuration_and_backups_use_the_state_directory(self):
         env = {
@@ -897,16 +898,9 @@ class WebConfigurationTest(unittest.TestCase):
                 self.proc.wait(timeout=10)
         if self.log is not None:
             self.log.close()
-        # Unter Last kann ein gerade beendetes Kind noch kurz in HOME schreiben.
-        deadline = time.time() + 3
-        while True:
-            try:
-                self.tmp.cleanup()
-                break
-            except OSError:
-                if time.time() >= deadline:
-                    raise
-                time.sleep(0.1)
+        # Unter Last kann ein gerade beendetes Kind noch kurz in HOME schreiben;
+        # cleanup_temporary wiederholt nur diese ENOTEMPTY-Race.
+        cleanup_temporary(self.tmp)
 
     def environment(self, **extra):
         environment = os.environ.copy()
@@ -1058,7 +1052,7 @@ class RunnerPathsTest(unittest.TestCase):
         support.commit_all(self.project)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_runner_uses_the_configured_installation_and_runtime_directory(self):
         env = os.environ.copy()
@@ -1126,7 +1120,7 @@ class UiSessionTest(unittest.TestCase):
         sys.modules.pop("vibe", None)
         if self.saved_vibe is not None:
             sys.modules["vibe"] = self.saved_vibe
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def load_cli(self, **environment):
         env = {

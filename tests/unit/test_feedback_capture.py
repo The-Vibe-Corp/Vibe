@@ -23,6 +23,7 @@ from unittest import mock
 from tests.unit import env_support
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -76,7 +77,7 @@ class FeedbackFixture(unittest.TestCase):
         self.cli = load_cli(self.root, self)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def records(self):
         path = self.project / ".vibe" / "tickets.json"
@@ -195,7 +196,7 @@ class FeedbackApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         store = self.project / ".vibe" / "tickets.json"

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -63,7 +64,7 @@ class TicketFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.project_a = self.root / "projekt_a"
         self.project_b = self.root / "projekt_b"
         support.write_project(
@@ -298,7 +299,7 @@ class MigrationFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.home = self.root / "home"
         self.install = self.root / "_toolchain"
         self.runtime = self.root / "_logs"
@@ -426,7 +427,7 @@ class RunnerCleanupFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.home = self.root / "home"
         self.agents = self.home / ".config" / "opencode" / "agents"
         support.write_agents(self.agents, "test-agent", "code-reviewer")

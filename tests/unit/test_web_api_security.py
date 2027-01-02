@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 
 from tests.unit.package_support import load_cli_surface
 
@@ -36,25 +37,6 @@ def free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
-
-
-def cleanup_temporary(tmp, timeout=3):
-    """Räumt ein temporäres Verzeichnis mit begrenzten Wiederholungen auf.
-
-    Nachzügler im OpenCode-Cache können nach dem Serverende noch kurz Dateien
-    anlegen; ohne Wiederholung schlägt TemporaryDirectory.cleanup() dann mit
-    ENOTEMPTY fehl. Scheitert es auch nach dem Zeitlimit, wird der Fehler
-    unverändert weitergereicht.
-    """
-    deadline = time.time() + timeout
-    while True:
-        try:
-            tmp.cleanup()
-            return
-        except OSError:
-            if time.time() >= deadline:
-                raise
-            time.sleep(0.05)
 
 
 class WebApiFixture(unittest.TestCase):
@@ -577,7 +559,7 @@ class LoopbackBindTest(unittest.TestCase):
                             proc.kill()
                             proc.wait()
         finally:
-            tmp.cleanup()
+            cleanup_temporary(tmp)
 
 
 # ===========================================================================
@@ -1466,7 +1448,7 @@ class StateDirFixture(unittest.TestCase):
         self.state.mkdir(parents=True)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     @property
     def ui_json(self):
@@ -1774,7 +1756,7 @@ class ResolvePriorityTest(unittest.TestCase):
         self.workspace = self.root / "workspace"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def resolve(self, extra_config=None, **kwargs):
         environ = dict(kwargs.pop("environ", {}))
@@ -1879,7 +1861,7 @@ class ValidateBindExtensionTest(unittest.TestCase):
             paths = self.paths.resolve(environ={"HOME": tmp.name, "VIBE": tmp.name})
             self.assertEqual(paths.ui_bind, "127.0.0.1")
         finally:
-            tmp.cleanup()
+            cleanup_temporary(tmp)
 
 
 FAKE_TMUX = """#!/usr/bin/env bash
@@ -1909,7 +1891,7 @@ class UiCliOverrideTest(unittest.TestCase):
         fake_tmux.chmod(0o755)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_cli(self, *arguments, ui_json=None):
         environment = os.environ.copy()
@@ -2138,7 +2120,7 @@ class UiChatTimeoutPropagationTest(unittest.TestCase):
         fake_python.chmod(0o755)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def environment(self, caller_timeout, stale_timeout):
         environment = os.environ.copy()
@@ -2478,7 +2460,7 @@ class CliSandbox(unittest.TestCase):
         fake_tmux.chmod(0o755)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     @property
     def ui_json(self):

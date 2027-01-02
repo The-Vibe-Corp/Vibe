@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -66,7 +67,7 @@ class LimitsRemovalTest(unittest.TestCase):
         self.state.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_cli(self, *args):
         return subprocess.run(
@@ -120,7 +121,7 @@ class RunnerLimitsTest(unittest.TestCase):
         self.counter = self.root / "counter"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_project(self, max_retries):
         support.write_project(

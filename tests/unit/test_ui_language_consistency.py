@@ -112,6 +112,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runner_support as support  # noqa: E402
 
+from tests.unit.fixture_support import cleanup_temporary  # noqa: E402
 from tests.unit.test_i18n_coverage import _call_arguments, _object_after  # noqa: E402
 from tests.unit.test_setup_i18n import _bare_pairs, _translation_maps  # noqa: E402
 
@@ -481,8 +482,8 @@ class UiLanguageConsistencyBase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cleanup_temporary, cls.tmp)
         cls.root = Path(cls.tmp.name)
         cls.state_dirs = {
             lang: cls.root / ("state-" + lang) for lang in LANGS

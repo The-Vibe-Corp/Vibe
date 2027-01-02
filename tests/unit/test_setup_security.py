@@ -37,6 +37,7 @@ from tests.unit.test_setup import (
     _probes,
     _step,
 )
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -67,8 +68,8 @@ def _checksum(payload):
 
 class ConsentFixture(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
@@ -212,8 +213,8 @@ class SandboxAllDomainTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
@@ -347,8 +348,8 @@ class ApplySandboxDefaultTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
@@ -627,7 +628,7 @@ class SecurityApiServerCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.home = cls.root / "home"
         (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
@@ -700,7 +701,7 @@ class SecurityApiServerCase(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         (self.data / "setup.json").unlink(missing_ok=True)

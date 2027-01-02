@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
@@ -80,7 +81,7 @@ class PreflightProfilesTest(unittest.TestCase):
         self.module = load_module(PACKAGES, "vibe_packages_f21_preflight")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_profiles(self, rollen):
         (self.state / "profiles.json").write_text(
@@ -273,7 +274,7 @@ class PreflightDirtyTreeWordingTest(unittest.TestCase):
         self.module = load_module(PACKAGES, "vibe_packages_dirty_wording")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name="proj"):
         project = self.root / name
@@ -415,7 +416,7 @@ class PreflightCliTest(unittest.TestCase):
         support.commit_all(self.project, "Ausgangsstand")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_preflight(self, *state_args):
         return subprocess.run(
@@ -463,7 +464,7 @@ class VerifyTestsPreflightTest(unittest.TestCase):
         self.module = load_module(PACKAGES, "vibe_packages_verify_tests")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_env(self, tests_line=None, package='VERIFY_PACKAGE="true"',
                   full='VERIFY_FULL="true"'):
@@ -564,7 +565,7 @@ class RunStateBlockedTest(unittest.TestCase):
         self.registry = self.runs.RunRegistry(str(self.runtime))
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def start(self):
         return self.registry.start(
@@ -688,7 +689,7 @@ class RunnerPreflightProfilesTest(unittest.TestCase):
         self.fakebin = support.install_fake_tools(self.root)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def env(self, **extra):
         env = os.environ.copy()
@@ -904,7 +905,7 @@ class PreflightAssistFixture(unittest.TestCase):
             self.proc.wait()
         for handle in self.handles:
             handle.close()
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     # -- Umgebung und Start ------------------------------------------------
     def env(self, **extra):
@@ -1240,7 +1241,7 @@ class VibeRunLaunchTest(unittest.TestCase):
         self.cli = load_cli(self.root, self.home)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_vibe_run_starts_runner_with_preflight_assist(self):
         """Der Startbefehl exportiert VIBE_PREFLIGHT_ASSIST=1 für den Läufer."""
@@ -1627,7 +1628,7 @@ class AutonomousRaceTest(unittest.TestCase):
         self.autonomous = importlib.import_module("vibe.vibe_autonomous")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_create_race_hands_the_findings_to_the_agent_instead_of_unavailable(self):
         """Vorbedingung: Der Preflight blockiert (unsauberer Arbeitsbaum); die
@@ -2100,7 +2101,7 @@ class AssistUnitFixture(unittest.TestCase):
             os.environ.pop("VIBE_STORAGE_LOCK_DIR", None)
         else:
             os.environ["VIBE_STORAGE_LOCK_DIR"] = self.old_lock
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def start(self, timeout=20):
         result = {}
@@ -2358,7 +2359,7 @@ class B9RunnerFixture(unittest.TestCase):
             self.proc.wait()
         for handle in self.handles:
             handle.close()
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, env_text=PROJECT_ENV_b9, feedback=FEEDBACK_ONE,
                      name="proj"):
@@ -2836,8 +2837,8 @@ class SetupProvisioningPreflightTest(unittest.TestCase):
             vibe_setup_vibe_agent,
         )
 
-        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(tmp.cleanup)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, tmp)
         root = Path(tmp.name)
         home = root / "home"
         home.mkdir()

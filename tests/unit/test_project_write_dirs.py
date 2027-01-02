@@ -25,6 +25,7 @@ from tests.unit import env_support
 from tests.unit.web_page import local_source
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -180,7 +181,7 @@ class WriteDirsModelTest(unittest.TestCase):
         self.permissions_file = self.project / ".vibe" / "permissions.json"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def defaults(self):
         return ["/tmp/opencode", os.path.realpath(self.project)]
@@ -492,7 +493,7 @@ class WriteDirsCopyTest(unittest.TestCase):
         self.cli = load_cli(self.root)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def global_agent(self, name, text=AGENT_TEMPLATE):
         path = self.home_agents / (name + ".md")
@@ -659,7 +660,7 @@ class WriteDirsApiFixture(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         permissions = self.project / ".vibe" / "permissions.json"

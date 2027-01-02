@@ -41,6 +41,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -114,7 +115,7 @@ class AdapterTestCase(unittest.TestCase):
         self.adapter = load_module(ADAPTER, "vibe_opencode_under_test")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
 
 class ModelListingTest(AdapterTestCase):
@@ -487,7 +488,7 @@ class McpIntegrationTest(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.cli = load_cli_surface(CLI, "vibe_opencode_mcp_under_test")
         self.mcp = load_module(MCP, "vibe_mcp_opencode_under_test")
 
@@ -556,7 +557,7 @@ class VibeCliTestCase(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.cli = load_cli_surface(CLI, "vibe_opencode_cli_under_test")
 
 
@@ -725,7 +726,7 @@ class WebMcpSaveApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def save_request(self):
         payload = json.dumps(

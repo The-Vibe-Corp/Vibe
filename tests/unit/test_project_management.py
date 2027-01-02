@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -57,7 +58,7 @@ def write_template(templates, typ, files):
 class ProjectFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.workspace = self.base / "ws"
         self.workspace.mkdir()
@@ -920,7 +921,7 @@ class StorageFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.workspace = self.root / "ws"
         self.workspace.mkdir()
@@ -1822,7 +1823,7 @@ class CommandLineTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.workspace = self.root / "ws"
         self.workspace.mkdir()
@@ -1969,7 +1970,7 @@ class InitAdoptFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.workspace = self.base / "ws"
         self.workspace.mkdir()
@@ -2230,7 +2231,7 @@ def cli_module(root, testcase=None):
 class ScaffoldCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.cli = cli_module(self.root, self)
@@ -2678,7 +2679,7 @@ class GuideTest(unittest.TestCase):
 
     def _guide_project(self, project_type):
         tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
+        self.addCleanup(cleanup_temporary, tmp)
         project = Path(tmp.name) / "proj"
         (project / ".vibe").mkdir(parents=True)
         (project / ".vibe" / "project.env").write_text(

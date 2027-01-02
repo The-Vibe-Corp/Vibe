@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from tests.support.tmux_cleanup import cleanup_env
+from tests.unit.fixture_support import cleanup_temporary
 
 
 def tmux(environment, *args):
@@ -50,7 +51,7 @@ class CleanupEnvTest(unittest.TestCase):
     def tearDown(self):
         for folder in (self.caller_dir, self.own_dir):
             tmux({**self.clean, "TMUX_TMPDIR": str(folder)}, "kill-server")
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def start_server(self, folder, name):
         result = tmux(

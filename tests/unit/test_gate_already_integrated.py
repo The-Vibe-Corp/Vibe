@@ -26,6 +26,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
@@ -77,7 +78,7 @@ class AlreadyIntegratedGateTestCase(unittest.TestCase):
         self.module = load_module()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     # -- Git- und Dateihilfen ------------------------------------------------
 

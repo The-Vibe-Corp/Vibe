@@ -13,6 +13,7 @@ import unittest
 from io import StringIO
 from pathlib import Path
 from threading import Thread
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER = REPO / "bin" / "vibe-run.sh"
@@ -76,7 +77,7 @@ class RunnerFixture(unittest.TestCase):
         support.commit_all(self.project)
         self.calls = self.root / "opencode.calls"
         self.counter = self.root / "counter"
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def env(self, subagents=False):
         env = os.environ.copy()
@@ -393,7 +394,7 @@ class AgentOutputStreamingTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.log_path = self.root / "vibe.log"
         self.module = load_runner_module()
@@ -502,7 +503,7 @@ class StreamCaptureFixture(unittest.TestCase):
         self.project.mkdir(parents=True)
         self.state_path = self.runtime / "proj.log.state.json"
         self.sessions_path = self.runtime / "sessions.json"
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.module = load_module()
 
     # ---------- Helfer ----------
@@ -748,7 +749,7 @@ class RunnerWiringTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.runs_py = self.root / "vibe_runs.py"
         self.runs_py.write_text("", encoding="utf-8")
@@ -867,7 +868,7 @@ class RunnerCaptureFixture(unittest.TestCase):
         self.counter = self.root / "counter"
         self.args = self.root / "opencode.args"
         self.fakebin = support.install_fake_tools(self.root)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.module = load_module()
 
     def env(self, **extra):
@@ -1047,7 +1048,7 @@ def completed_task_event(session, child, output):
 class StreamRelayFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.state_path = Path(self.tmp.name) / "proj.log.state.json"
 
     def feed(self, events, raw_lines=()):
@@ -1999,7 +2000,7 @@ class DashboardFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         cls.project.mkdir()
@@ -2132,7 +2133,7 @@ class DashboardFixture(unittest.TestCase):
             cls._fake_thread.join(timeout=5)
         except Exception:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 

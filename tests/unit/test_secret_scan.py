@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "check-no-secrets.py"
@@ -36,7 +37,7 @@ class SecretScanFixtureTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_detects_aws_access_key(self):
         (self.root / "config.txt").write_text("aws = " + AWS_KEY + "\n", encoding="utf-8")

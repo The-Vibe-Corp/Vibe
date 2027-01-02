@@ -24,6 +24,7 @@ from pathlib import Path
 from tests.unit import env_support
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -288,7 +289,7 @@ class CostFixture(unittest.TestCase):
             os.environ.pop("VIBE_OPENCODE_DB", None)
         else:
             os.environ["VIBE_OPENCODE_DB"] = self.old_db
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def add_project(self, name):
         path = self.root / name
@@ -862,7 +863,7 @@ class GlobalPriceFixture(unittest.TestCase):
             os.environ["VIBE_OPENCODE_DB"] = old
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def build_usage(self, input_tokens=1000000, output_tokens=1000000):
         record_usage(self.proj, "F1", "ses_f33", input_tokens=input_tokens,
@@ -1060,7 +1061,7 @@ class GlobalPriceApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def request(self, path, payload=None):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None

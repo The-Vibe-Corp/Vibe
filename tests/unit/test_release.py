@@ -21,6 +21,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "build-release.py"
@@ -100,7 +101,7 @@ class ReleaseInfoTest(unittest.TestCase):
         self.state.mkdir()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def paths(self):
         return SimpleNamespace(state=str(self.state), source=str(self.source))
@@ -154,7 +155,7 @@ class ReleaseBuildTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def build(self, source, output="dist"):
         return self.release.build_release(

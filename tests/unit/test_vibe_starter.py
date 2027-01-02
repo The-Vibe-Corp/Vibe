@@ -32,6 +32,7 @@ import unittest
 import urllib.error
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 STARTER = REPO / "scripts" / "vibe_starter.py"
@@ -151,7 +152,7 @@ class StarterFixture(unittest.TestCase):
         self.starter = load(STARTER, "vibe_starter_v017")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_token(self, token):
         self.runtime.mkdir(parents=True, exist_ok=True)

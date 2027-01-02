@@ -24,6 +24,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -139,7 +140,7 @@ class TeamsFixture(unittest.TestCase):
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self._tmp)
         self.root = Path(self._tmp.name)
         self.home = self.root / "home"
         self.agents = self.home / ".config" / "opencode" / "agents"

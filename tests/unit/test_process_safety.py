@@ -29,6 +29,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -101,7 +102,7 @@ class CliFixture(unittest.TestCase):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name):
         project = self.root / name
@@ -566,7 +567,7 @@ class RunnerValidationTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_runner_rejects_an_agent_name_with_shell_characters(self):
         marker = self.root / "runner-injection"

@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -69,7 +70,7 @@ class CostFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.home = self.root / "home"
         self.install = self.root / "_toolchain"
         self.runtime = self.root / "_logs"

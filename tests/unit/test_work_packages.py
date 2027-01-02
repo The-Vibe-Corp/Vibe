@@ -28,6 +28,7 @@ from tests.unit.web_assets import (
 from tests.unit.web_page import served_page
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -133,7 +134,7 @@ class WorkPackageFixture(unittest.TestCase):
         self.store = self.project / ".vibe" / "tickets.json"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write(self, records):
         self.store.write_text(
@@ -366,7 +367,7 @@ class WorkPackageApiFixture(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         (self.project / ".vibe" / "tickets.json").write_text(
@@ -546,7 +547,7 @@ class StoreCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         self.project.mkdir()
@@ -1264,7 +1265,7 @@ class SurfaceCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.saved_env = {key: os.environ.get(key) for key in GITHUB_ENV_KEYS}
         self.addCleanup(self.restore_env)
         for key in GITHUB_ENV_KEYS:
@@ -1879,7 +1880,7 @@ class TicketApiTest(unittest.TestCase):
         cls.github.shutdown()
         cls.github.server_close()
         cls.github_thread.join(timeout=5)
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.write_env("TYPE=generic\n")
@@ -2381,7 +2382,7 @@ def read_records(project):
 class StateCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.module = load_packages()
 
@@ -2804,7 +2805,7 @@ class MarkWaitingCommandTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = make_project_ap5(
             self.root,
@@ -2884,7 +2885,7 @@ class WaitingSelectionAndReportTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
 
     def test_select_package_skips_a_waiting_package(self):
@@ -2999,7 +3000,7 @@ class TicketStatusWaitingTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.workspace = self.base / "ws"
         self.workspace.mkdir()
@@ -3076,7 +3077,7 @@ class PriorityCommandWaitingTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.workspace = self.base / "ws"
         self.workspace.mkdir()

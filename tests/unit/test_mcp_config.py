@@ -25,6 +25,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -91,7 +92,7 @@ class McpConfigTestCase(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.cli = load_cli_surface(CLI, "vibe_mcp_config_cli_under_test")
         self.mcp = load_module(MCP, "vibe_mcp_config_under_test")
 

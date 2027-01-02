@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER_SOURCE = REPO / "src" / "vibe" / "vibe_runner.py"
@@ -114,7 +115,7 @@ class SandboxStateCleanupTest(unittest.TestCase):
     def setUp(self):
         self.module = load_runner_module()
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.project = self.root / "proj"
         self.project.mkdir()

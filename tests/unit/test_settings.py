@@ -28,6 +28,7 @@ from unittest import mock
 
 from tests.unit import env_support
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -380,7 +381,7 @@ class Gh57Dashboard(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         """Jeder Fall startet mit bereinigtem Zustand (unabhängige Tests)."""
@@ -531,7 +532,7 @@ class Gh57CliFixture(unittest.TestCase):
             return_value=["opencode/test-modell", "opencode/vibe-modell"])
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def write_agent(self, name, model=None):
         (self.agents / (name + ".md")).write_text(
@@ -1367,7 +1368,7 @@ class ModelsRefreshBackendFixture(unittest.TestCase):
         self.state.mkdir()
         self.cli = load_vibe_cli(self.root, self.home, self.state, self.agents, self)
         self.cache = self.state / "models-cache.json"
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         harness_patcher = mock.patch.object(
             self.cli.vibe_harness, "list_models",
             return_value=refresh_harness())
@@ -1941,7 +1942,7 @@ class ModelsDevApiDashboard(ModelsDashboard):
             super().setUpClass()
         except Exception:
             cls.restore_dev_url()
-            cls.dev_tmp.cleanup()
+            cleanup_temporary(cls.dev_tmp)
             raise
 
     @classmethod
@@ -1957,7 +1958,7 @@ class ModelsDevApiDashboard(ModelsDashboard):
             super().tearDownClass()
         finally:
             cls.restore_dev_url()
-            cls.dev_tmp.cleanup()
+            cleanup_temporary(cls.dev_tmp)
 
     def setUp(self):
         super().setUp()
@@ -2090,7 +2091,7 @@ class PrepareRuntimeTokenTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
         # Das geladene Modul registriert bin/vibe als sys.modules["vibe"];
         # der Eintrag ist nur für diesen Test gültig.
         sys.modules.pop("vibe", None)
@@ -2124,7 +2125,7 @@ class PrepareRuntimeOwnerTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.runtime = self.root / "_logs"
         self.runtime.mkdir()

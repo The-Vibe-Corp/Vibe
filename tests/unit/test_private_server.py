@@ -29,6 +29,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -40,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
 
 from tests.unit import env_support  # noqa: E402
+from tests.unit.fixture_support import modes_supported  # noqa: E402
 import test_harness as b6_support  # noqa: E402
 
 MAIN_SESSION = "ses_b13"
@@ -169,7 +171,7 @@ class B13RunnerFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.home = self.root / "home"
         self.agents = self.home / ".config" / "opencode" / "agents"
         support.write_agents(self.agents, "test-agent", "code-reviewer")
@@ -621,7 +623,7 @@ class StandaloneFallbackTest(B13RunnerFixture):
 class SandboxPrivateServerTest(B13RunnerFixture):
     """AK6: Der private Server läuft innerhalb der Sandbox-Wrapping-Kette."""
 
-    @env_support.skip_if_sandbox_nested
+    @env_support.requires_linux_namespaces
     def test_sandboxed_run_starts_the_private_server_inside_the_sandbox(self):
         """AK6: Sandbox-Lauf hüllt auch den privaten Server ein.
 
@@ -1050,7 +1052,7 @@ class B13SteerFixture(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         cls.project.mkdir()
@@ -1179,7 +1181,7 @@ class B13SteerFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.dead_socket.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     # ---------- Helfer ----------
 
@@ -1962,7 +1964,7 @@ class SharedServerIgnoresInheritedPasswordTest(unittest.TestCase):
             raise unittest.SkipTest("tmux ist nicht verfügbar")
         self.tmp = tempfile.TemporaryDirectory(prefix="f31-server-")
         self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.home = self.root / "home"
         self.home.mkdir()
         self.fakebin = self.root / "fakebin"
@@ -2184,23 +2186,6 @@ def load_cli(name="vibe_b3_under_test"):
     return load_cli_surface(CLI_b3, name)
 
 
-def modes_supported(directory):
-    """0o600-Rechte der Prüfumgebung (FUSE/NTFS-Toleranz)."""
-    probe = Path(directory) / ".perm-probe"
-    try:
-        probe.write_text("x", encoding="utf-8")
-        probe.chmod(0o600)
-        supported = stat.S_IMODE(probe.stat().st_mode) & 0o077 == 0
-    except OSError:
-        supported = False
-    finally:
-        try:
-            probe.unlink()
-        except OSError:
-            pass
-    return supported
-
-
 class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
     """Server-Ersatz mit demselben Vertrag wie in
     tests/unit/test_output_view_f19_api.py: POST nimmt eine Zusatzanweisung
@@ -2275,7 +2260,7 @@ class B3RunFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         agents = self.home / ".config" / "opencode" / "agents"
@@ -2499,7 +2484,7 @@ class SteerAfterAutoSetupTest(B3RunFixture):
             cls._thread.join(timeout=5)
         except Exception:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         # Bestehender Zustand aus früheren Aufrufen wird entfernt.
@@ -2658,7 +2643,7 @@ class RunnerHealthCheckProcessTest(unittest.TestCase):
     def setUp(self):
         self.module = load_runner_module()
         self.tmp = tempfile.TemporaryDirectory(prefix="run104-health-")
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.password_path = self.root / "opencode.password"
         self.password_path.write_text(PASSWORD + "\n", encoding="utf-8")

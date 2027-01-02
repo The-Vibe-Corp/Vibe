@@ -37,6 +37,7 @@ from urllib.parse import quote
 from tests.unit import env_support
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -152,7 +153,7 @@ class LifecycleFixture(unittest.TestCase):
         for server in self.fake_servers:
             server.shutdown()
             server.server_close()
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     # -- Prozesse und Sitzungen -------------------------------------------
     def tmux(self, *args):

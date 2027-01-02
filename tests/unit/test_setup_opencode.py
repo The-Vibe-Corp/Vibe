@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -320,7 +321,7 @@ class OpencodeFixture(unittest.TestCase):
     """Gemeinsamer, isolierter Zustandsordner und echter Tresor-Schlüssel."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
@@ -333,7 +334,7 @@ class OpencodeFixture(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def model_deps(self, selected=None):
         """Attrappen für verbundenen Anbieter und drei Modelltöne."""

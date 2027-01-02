@@ -18,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -69,7 +70,7 @@ class RegistryFixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.runtime = self.root / "_logs"
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.module = load_runs_module()
 
     # ---------- Helfer ----------
@@ -329,7 +330,7 @@ class StateDerivationTest(RegistryFixture):
         for run_state, expected_state, expected_label in EXPECTED_STATES:
             with self.subTest(run_state=run_state):
                 tmp = tempfile.TemporaryDirectory()
-                self.addCleanup(tmp.cleanup)
+                self.addCleanup(cleanup_temporary, tmp)
                 runtime = Path(tmp.name) / "_logs"
                 project = Path(tmp.name) / "proj"
                 project.mkdir(parents=True)

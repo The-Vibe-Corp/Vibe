@@ -21,6 +21,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -663,7 +664,7 @@ class GlobalLanguageServerTest(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         # Jeder Test beginnt mit dem englischen Standard (Datei + In-Memory).
@@ -787,7 +788,7 @@ class FreshLanguageNegotiationTest(unittest.TestCase):
                     proc.kill()
                     proc.wait()
             log_file.close()
-            tmp.cleanup()
+            cleanup_temporary(tmp)
         self._servers = []
 
     def _start_server(self, ui_data=None):

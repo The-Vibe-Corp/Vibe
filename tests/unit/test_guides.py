@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlparse
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -104,7 +105,7 @@ class PathsFixture(unittest.TestCase):
     """Temporary toolchain/source roots for path- and persistence-dependent tests."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.source = self.root / "source"
         self.source.mkdir()
@@ -112,7 +113,7 @@ class PathsFixture(unittest.TestCase):
         self.paths = _paths(self.root, source=self.source)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def progress_file(self):
         return Path(vibe_setup.progress_path(self.paths))
@@ -430,7 +431,7 @@ class ImmutableHostTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def _release(self, text):
         path = self.root / "os-release"

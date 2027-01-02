@@ -27,6 +27,7 @@ from pathlib import Path
 
 from tests.unit.web_assets import i18n_regions
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -135,7 +136,7 @@ class QuestionStoreTest(unittest.TestCase):
         self.questions = load_questions()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make(self, **overrides):
         values = {"text": "Welche Farbe soll der Knopf haben?"}
@@ -495,7 +496,7 @@ class QuestionCliTest(unittest.TestCase):
         self.runtime = self.root / "_logs"
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def ask(self, *args):
         out = io.StringIO()
@@ -1102,7 +1103,7 @@ class QuestionApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         folder = self.log_dir / "questions"
@@ -1420,7 +1421,7 @@ class AutonomousNotifyApiTest(unittest.TestCase):
         if cls.proc.stdout:
             cls.proc.stdout.close()
         cls.dead_socket.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         folder = self.log_dir / "questions"
@@ -1576,7 +1577,7 @@ class AutonomousModeTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_default_is_off_and_the_state_lives_outside_the_question_folder(self):
         self.assertFalse(self.mode.is_enabled(self.runtime, "proj"))
@@ -1626,7 +1627,7 @@ class AutonomousGuardTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_create_refuses_without_writing_a_question(self):
         """Vorbedingung: Der autonome Modus ist für „proj“ eingeschaltet.
@@ -1701,7 +1702,7 @@ class AutonomousCliTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_cli(self, *args):
         out = io.StringIO()
@@ -1917,7 +1918,7 @@ class WorktreeAutonomousTest(unittest.TestCase):
         self.questions = load_questions()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def run_cli(self, *args):
         out = io.StringIO()
@@ -2108,7 +2109,7 @@ class QuestionRuntimeTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         self.home.mkdir()
@@ -2291,7 +2292,7 @@ class PackageHintRuntimeTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.runtime = self.root / "pruef-runtime"
         self.project = self.root / "proj"

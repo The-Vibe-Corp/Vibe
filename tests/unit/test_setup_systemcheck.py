@@ -24,6 +24,7 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -95,8 +96,8 @@ class DoctorFixture(unittest.TestCase):
     """Ein deterministischer Doctor-Lauf ohne echte Umgebung."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         root = Path(self.tmp.name)
         fake_paths = types.SimpleNamespace(
             workspace=str(root / "workspace"),
@@ -1373,8 +1374,8 @@ class SystemcheckStepTest(unittest.TestCase):
     """Der Schrittzähler folgt dem frischen Ergebnis ohne Dashboard-Neustart."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         root = Path(self.tmp.name)
         home = root / "home"
         home.mkdir()
@@ -1632,8 +1633,8 @@ class DoctorJsonCliTest(unittest.TestCase):
     """``vibe doctor --json`` als maschinenlesbare Paritätsfläche."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         root = Path(self.tmp.name)
         home = root / "home"
         home.mkdir()
@@ -1919,8 +1920,8 @@ class DistroFixture(unittest.TestCase):
     """Simulierte os-release-Dateien statt echter Paketmanager."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
 
     def module(self):

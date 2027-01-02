@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -75,7 +76,7 @@ class DashboardFixture(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         (cls.project / ".vibe").mkdir(parents=True)
@@ -157,7 +158,7 @@ class DashboardFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         """Setzt die schreibbaren Zustände vor jedem Fall zurück."""
@@ -991,7 +992,7 @@ class BackendContractsDashboard(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         (cls.project / ".vibe").mkdir(parents=True)
@@ -1066,7 +1067,7 @@ class BackendContractsDashboard(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.log_file.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         for name in ("limits.json", "gates.json"):
@@ -1189,7 +1190,7 @@ class DeleteProtectionTest(unittest.TestCase):
         self.cli = load_vibe_module(self.root, self)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_store(self, records):
         path = self.project / ".vibe" / "tickets.json"
@@ -1263,7 +1264,7 @@ class SessionLimitPerProjectTest(unittest.TestCase):
         self.registry = self.module.SessionRegistry(str(self.runtime))
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def project(self, name="proj"):
         path = self.root / name
@@ -1494,7 +1495,7 @@ class CostsMonthlyTest(unittest.TestCase):
 
     def tearDown(self):
         os.environ.pop("VIBE_OPENCODE_DB", None)
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_db(self):
         con = sqlite3.connect(str(self.db))

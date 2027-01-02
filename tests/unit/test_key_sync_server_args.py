@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -29,11 +30,11 @@ class KeySyncServerArgsTest(unittest.TestCase):
     PASSWORD = "s2key"  # kurzer Platzhalter, kein Scanner-Treffer
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.password_file = str(self.root / "server.password")
         Path(self.password_file).write_text(self.PASSWORD + "\n", encoding="utf-8")
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
 
     def config(self, private_server=0, port=4096, password_file=""):
         return SimpleNamespace(

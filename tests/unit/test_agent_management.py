@@ -27,6 +27,7 @@ RUNNER = REPO / "bin" / "vibe-run.sh"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
+from tests.unit.fixture_support import cleanup_temporary
 from tests.unit.package_support import pin_current_paths
 
 AGENT_V1 = """---
@@ -146,7 +147,7 @@ class AgentFixture(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def global_path(self, name="tester"):
         return self.agents / (name + ".md")
@@ -617,7 +618,7 @@ class RunnerAgentConfigTest(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def test_runner_aborts_instead_of_using_a_built_in_agent_name(self):
         result = subprocess.run(
@@ -706,7 +707,7 @@ class AgentApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.path = self.agents / "tester.md"
@@ -1112,7 +1113,7 @@ class Ap03Fixture(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name):
         project = self.root / name
@@ -1737,7 +1738,7 @@ class VibeAgentApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.path = self.agents / "tester.md"
@@ -2100,7 +2101,7 @@ class RoleCatalogTest(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def write_global(self, name, text=AGENT_BASE_ap17):
         path = self.agents / (name + ".md")
@@ -2266,7 +2267,7 @@ class PreflightFixture(unittest.TestCase):
         self.commit_all("Ausgangsstand")
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def git(self, *args, cwd=None):
         result = subprocess.run(
@@ -2932,7 +2933,7 @@ class CliFixture(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name):
         project = self.root / name
@@ -3845,7 +3846,7 @@ class WebApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         path = self.project / ".vibe" / "agents.json"
@@ -4043,7 +4044,7 @@ class SharedOpenCode:
 class RunnerFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         self.agents = self.home / ".config" / "opencode" / "agents"
@@ -4773,7 +4774,7 @@ class SubagentPermissionFixture(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name):
         project = self.root / name
@@ -5180,7 +5181,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def request(self, path, payload=None):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -5519,7 +5520,7 @@ class F32Fixture(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def make_project(self, name):
         project = self.root / name
@@ -5895,7 +5896,7 @@ class AgentSelfSpawnApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         # Jeder Test startet mit demselben Ausgangsstand; Fehlerfälle dürfen
@@ -6237,7 +6238,7 @@ class VibeInvariantApiTest(unittest.TestCase):
             os.killpg(cls.pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         # Gleicher Ausgangsstand für jeden Fall: 'vibe-agent' ist der einzige
@@ -6634,7 +6635,7 @@ class AgentBackupFixture(unittest.TestCase):
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        cleanup_temporary(self.tmp)
 
     def global_path(self, name="tester"):
         return self.agents / (name + ".md")
@@ -6802,15 +6803,7 @@ class AgentBackupApiTest(unittest.TestCase):
             except PermissionError:
                 break
             time.sleep(0.02)
-        deadline = time.time() + 5
-        while True:
-            try:
-                cls.tmp.cleanup()
-                break
-            except OSError:
-                if time.time() >= deadline:
-                    raise
-                time.sleep(0.05)
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.path = self.agents / "tester.md"

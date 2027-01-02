@@ -28,6 +28,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
+from tests.unit.fixture_support import cleanup_temporary
 from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
@@ -91,7 +92,7 @@ class DemoFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.workspace = self.root / "workspace"
         self.workspace.mkdir()
@@ -600,18 +601,8 @@ class DemoApiFixture(unittest.TestCase):
         if cls.proc.stdout:
             cls.proc.stdout.close()
         # Nachzügler im OpenCode-Cache können nach dem Serverende noch kurz
-        # Dateien anlegen; das temporäre Verzeichnis wird deshalb begrenzt
-        # wiederholt aufgeräumt, statt an einer vorübergehenden ENOTEMPTY-Race
-        # zu scheitern.
-        deadline = time.time() + 3
-        while True:
-            try:
-                cls.tmp.cleanup()
-                break
-            except OSError:
-                if time.time() >= deadline:
-                    raise
-                time.sleep(0.05)
+        # Dateien anlegen; cleanup_temporary wiederholt nur diese ENOTEMPTY-Race.
+        cleanup_temporary(cls.tmp)
 
     def request(self, path, payload=None, token=True):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None

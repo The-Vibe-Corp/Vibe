@@ -24,6 +24,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -250,7 +251,7 @@ class GitInfoCommitFieldsTest(unittest.TestCase):
         if not shutil.which("git"):
             self.skipTest("git is required for the repository fixture")
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.repo = Path(self.tmp.name) / "proj"
         self.repo.mkdir()
         self.env_patch = mock.patch.dict(

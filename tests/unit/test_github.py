@@ -25,6 +25,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 from tests.unit.package_support import load_cli_surface
+from tests.unit.fixture_support import cleanup_temporary
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -247,7 +248,7 @@ class ProjectFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.workspace = self.base / "ws"
         self.workspace.mkdir()
@@ -318,7 +319,7 @@ class ReadConfigDefaultsTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.project = Path(self.tmp.name) / "proj"
         (self.project / ".vibe").mkdir(parents=True)
         self.env_path = self.project / ".vibe" / "project.env"
@@ -608,7 +609,7 @@ class GitHubHttpLayerTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.project = Path(self.tmp.name)
         self.server = FakeGitHubServer().start()
         self.addCleanup(self.server.close)
@@ -1282,7 +1283,7 @@ class AP9Case(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.state = self.base / "state"
         self.state.mkdir()
@@ -1892,7 +1893,7 @@ class CommandLineTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.root = Path(self.tmp.name)
         self.workspace = self.root / "ws"
         self.workspace.mkdir()
@@ -2281,7 +2282,7 @@ class B7Case(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.state = self.base / "state"
         self.state.mkdir()
@@ -2939,7 +2940,7 @@ class TokenRoutesWebTest(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        cleanup_temporary(cls.tmp)
 
     def setUp(self):
         self.token_file = self.expected_token_path()
@@ -3121,7 +3122,7 @@ class BranchNameCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(cleanup_temporary, self.tmp)
         self.base = Path(self.tmp.name)
         self.state = self.base / "state"
         self.state.mkdir()
