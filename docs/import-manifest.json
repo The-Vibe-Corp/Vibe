@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-572",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "tests/unit/test_chat.py",
+    "tests/unit/test_assistant_integration.py",
+    "docs/features/current/support-chat.md",
+    "docs/adr/chat-job-lifecycle.md",
+    "docs/features/GH-572.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-572-review-1.md",
+    "docs/reviews/GH-572-review-2.md",
+    "docs/reviews/GH-572-review-3.md",
+    "docs/reviews/GH-572-review-4.md",
+    "docs/reviews/GH-572-review-5.md",
+    "docs/reviews/GH-572-review-6.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2027-01-02",
+   "grund": "GH-572 (R-4 Stopp-Koordination vereinfachen): src/vibe/vibe_chat.py fuehrt eine einzige logische Statusvariable state (running, stopping, stop_failed, done, error, cancelled) plus stop_reason ein und entfernt die prozesslokalen Statusfelder cancelled, cancel_pending, stop_active, stop_persist_failed, stop_token; _job_record und _public projizieren stopping/stop_failed weiter auf state=running (Schema v2 unveraendert), stop_reason wird vor jedem Signal persistiert und bei Terminaluebergaengen geleert. Ein einziger Lebenszyklus-Thread je Auftrag (_lifecycle mit begrenzt gelesenem _JobStream: max. 100 Queue-Eintraege bzw. 4 Chunks/256 KiB je Aufruf und 4 MiB Zeilenlimit auf Deskriptor- und Queue-Pfad (Laengenmessung schliesst auf beiden Pfaden hoechstens ein abschliessendes LF und danach ein CR aus, nie unbeschraenktes rstrip; weitere CRs zaehlen), gepufferte vollstaendige Zeilen werden vor select bzw. ueber Batchgrenzen hinweg einzeln ausgeliefert und am EOF ohne Verschmelzen zerlegt; der Nicht-Deskriptor-Pfad nutzt queue.Queue(maxsize=STREAM_QUEUE_MAX=100), haelt den Pump-Thread-Handle, prueft ein Stop-Event und nutzt zeitlich begrenzte Put-Versuche; _JobStream.close() setzt das Stop-Event, der Consumer stoppt bei uebergrosser Zeile Fehler+EOF+close und _lifecycle_loop schliesst den Strom in finally auf allen End-/Fehlerpfaden; nicht-persistenter prozesslokaler Handle lifecycle unter JOBS_LOCK gesetzt/geleert, None ohne nutzbaren Thread) ersetzt _monitor, _watchdog und _watch_failed_stop, liest Ereignisse nicht blockierend (select/os.read fuer echte Popen-Roehren, Pump-Helfer nur fuer deskriptorlose Iteratoren), beobachtet Prozessende, Zeitlimit und Stopp-Event mit threading.Event.wait(timeout) und fuehrt den Stopp aus; ein fehlgeschlagener Stopp bleibt stop_failed, blockiert Ersatzstarts und spawnt keinen Watcher; cancel kann einen inaktiven fehlgeschlagenen Stopp uebernehmen (Grund cancel) und ein spaeteres bestaetigtes Fuehrerende wird ohne neues Signal nach dem festgehaltenen Grund abgeschlossen. Jeder erfolgreiche _acquire_stop setzt ein frisches stop_done-Event und meldet den Handle-Zustand atomar fuer cancel_job (report=True); der Lebenszyklus-Thread haelt sein Versuchs-Event fest und nur der eigene Versuch setzt es (alte fehlgeschlagene Versuche wecken keinen neuen Cancel-Wait); await_exit wurde entfernt, ein Persistenzfehler stellt den frueheren stop_reason wieder her (leer beim Erstwopp, frueherer Grund beim Retry) und nur ein persistierter/signalisierter stop_failed mit nichtleerem stop_reason darf spaeter automatisch abschliessen (frischer Persistenzfehler vor Signal stellt stop_reason=\"\" wieder her und finalisiert nie; fehlgeschlagener Cancel-Retry eines frueher signalisierten Timeouts stellt stop_reason=\"timeout\" wieder her, der fruehere signalisierte Versuch kann nach bestaetigtem Fuehrerende weiter als T17 error/job.timeout abschliessen, Code bleibt bis dahin job.stop_failed); Lebenszyklus-Erstellung/-Startfehler und unerwartete _lifecycle-Ausnahmen schliessen fail-closed synchron ueber _fail_closed_lifecycle ab (Eintrittszustand running/stop_failed mit bestaetigtem Stopp -> T18 error/job.failed mit Detail; Eintrittszustand stopping bestaetigt mit Grund cancel -> T10 cancelled/job.cancelled, mit Grund timeout -> T11 error/job.timeout, unbestaetigt -> T12 stop_failed mit erhaltenem stop_reason; aus running/stop_failed unbestaetigt -> T19 stop_failed mit lifecycle None und Benachrichtigung); das Retirement ist versuchsbewusst (alten Handle atomar unter JOBS_LOCK freigeben, Compare-and-Set auf Zustand/Grund/Event, neueren Cancel-Takeover nicht ueberschreiben oder mit altem Event wecken, aktiven Takeover abschliessen und eigenes altes Event benachrichtigen). Spaete Text-, Session-, Fortschritts- und Auditereignisse werden an der einzigen zentralen Schranke _event_gate unter JOBS_LOCK verworfen; Cancel waehrend eines aktiven Stopps aendert dessen Ergebnis nicht; fehlt bei einem ungespeicherten lokal blockierenden running-Job der Lebenszyklus-Thread (lifecycle None), fuehrt cancel_job den uebernommenen Stopp synchron per _run_owned_stop aus statt auf stop_done zu warten. Die bindende Sperrreihenfolge (Start-Sperre vor JOBS_LOCK vor STORE_LOCK vor Sitzungs-/Dateisperren; Spawn-Lock nur unter Start-Sperre) ist am Modulkopf dokumentiert und wird in keinem Pfad verletzt. tests/unit/test_chat.py und tests/unit/test_assistant_integration.py (Tester-Aenderungen) decken Einzelzustand, entfernte Felder, genau einen Lebenszyklus-Thread, Stopping-Persistenz vor Signal, Cancel-Timeout-Interaktion, spaete Ereignisse und Lock-Kommentar ab. Doku: support-chat.md (Ablauf, begrenzte Lesebatches inkl. gepufferter Zeilen und Queue-Zeilengrenze, versuchsbewusster Fail-closed-Lebenszyklus, stop_reason-Semantik inkl. Retry-Timeout-Finalisierung, synchroner Cancel-Fallback, Zustand, Schranke, Sperrreihenfolge, History), ADR chat-job-lifecycle.md (Statusfelder-Zaehlung gegen ec77a7d, einzelner Status, ein Lebenszyklus-Thread, T1-T19 inkl. direkter Delayed-Exit- und Fail-closed-Uebergaenge, T18/T19 nur fuer Entry running/stop_failed mit bestaetigt error/job.failed bzw. unbestaetigt stop_failed, Entry stopping bestaetigt cancel T10 cancelled/job.cancelled, bestaetigt timeout T11 error/job.timeout, unbestaetigt T12 stop_failed mit erhaltenem Grund, Queue-/Pump-Close-Protokoll, versuchsbewusstes Retirement, stop_reason-Semantik, Sperrreihenfolge, prozesslokale Felder), GH-572.md (rote Test-evidenz, Review-Runde-1- und Runde-2-Fixes, Verifikation), README-Eintrag. Manifestgroesse/-SHA-256 von src/vibe/vibe_chat.py aktualisiert. Fokussiert: tests.unit.test_chat + tests.unit.test_assistant_integration 168 Tests OK (6 uebersprungen), Review-Runde-1- und Runde-2-Fokustests (Dauerstrom-Timeout/Cancel, Attempt-Benachrichtigung, Stop-Reason-Retry, Persistenzfehler-Stopp, Lebenszyklus-Startfehler, unerwartete Lebenszyklus-Ausnahme, einzelner Lebenszyklus-Thread, gepufferte Batch/EOF-Zeilen, Deskriptor-/Queue-Zeilengrenzen, uebergrosses Queue-Ereignis, fail-closed-Takeover-Retirement) OK, 15-facher Wiederholungslauf der Takeover-/Ausnahmetests OK, Review-Runde-3-Fokustests (begrenzte Queue-Produktion mit Timeout/Cancel, uebergrosse Queue-Zeile stoppt Pump) OK, Review-Runde-4-Fokustests (CRLF-Limit konsistent Deskriptor/Queue, mehrere abschliessende CRs abgelehnt) OK, Regressionstest test_cancel_without_lifecycle_thread_after_unpersisted_start_does_not_hang OK, Doku-/Manifest-/Code-Quality-/Modularization-Tests 38 OK, ruff format/check OK, verify quick Exit 0, autorisierter verify full Exit 0 (4977 Tests, 127/127 Module gruen, 0 fehlgeschlagen); unabhaengige Review-Runden 1-5 mit CHANGES REQUIRED und behobenen Befunden, fokussierte Re-Review-Runde 6 mit Verdict PASS (docs/reviews/GH-572-review-1..6.md)."
+  },
+  {
    "arbeitspaket": "GH-571",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5563,9 +5584,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 70468,
+   "bytes": 84939,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "e910fc98fa640fbd4632b7caaf10f501c5d734a3e889b29e95afaa3fc4a5545d"
+   "sha256": "34f9240e9b9fe01b9ff80ad7bae40b8042c1932b789f33b00c58f4161a77cd95"
   },
   {
    "bytes": 139950,

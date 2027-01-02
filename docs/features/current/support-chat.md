@@ -227,9 +227,15 @@ versioned job-file schema are documented in the ADR
   group (on POSIX from `os.getpgid`, fallback PID; elsewhere equal to the PID).
   A late session capture against an already terminal job is ignored (no session
   change, no write).
-- Writes are serialized with the session writes under the store lock and then
-  an additional per-session job-write lock. Each write re-reads the current
-  persisted record and rejects a candidate that is not newer: a lower
+- The module-head comment in `src/vibe/vibe_chat.py` documents the binding lock
+  order: the per-session start lock (`start_job`) before `JOBS_LOCK` before
+  `STORE_LOCK` before the per-session job-write and session file locks
+  (`vibe_storage.locked`). The spawn worker lock is only taken under the start
+  lock and never together with `JOBS_LOCK`/`STORE_LOCK`; no path takes an
+  earlier lock while holding a later one. Writes are serialized with the
+  session writes under the store lock and then an additional per-session
+  job-write lock. Each write re-reads the current persisted record and rejects
+  a candidate that is not newer: a lower
   generation never overwrites a higher one, and within the same generation only
   the same job ID may advance by a later `ended` timestamp. A delayed old
   writer therefore cannot overwrite a newer persisted job.
@@ -265,7 +271,7 @@ versioned job-file schema are documented in the ADR
   same error as the local single-job guard. A terminal persisted job remains
   replaceable by a new job. If persisting the initial `running` record fails
   after the spawn, the start fails closed, stops the leader via
-  `_stop_confirmed` and starts no monitor or watchdog thread. The process is
+  `_stop_confirmed` and starts no lifecycle thread. The process is
   spawned from a persistent daemon spawn thread (`GH-566`) with
   `start_new_session=True`, so the `bwrap` leader is the process/session group
   leader; `--die-with-parent` (`PR_SET_PDEATHSIG`) only fires when the
@@ -288,21 +294,59 @@ versioned job-file schema are documented in the ADR
   job token is passed to the sandbox. Without the sandbox there is no PID
   namespace; the job runs in its own process group and the dashboard process
   is a best-effort Linux child subreaper (`GH-570`), with the limits described
-  under [Garantien und Grenzen](#garantien-und-grenzen). Natural monitor
-  completion calls `_wait(proc)` and finalizes
-  `done`, `job.exit` or `job.failed` only after the leader exited; there is no
-  tree-gone wait loop. Stream errors also wait for the leader exit and then
-  finalize `job.failed`. If the leader exit cannot be confirmed, the job stays
+  under [Garantien und Grenzen](#garantien-und-grenzen). Each job has one
+  lifecycle thread (`_lifecycle`) that reads stream events without blocking in
+  bounded batches (at most 100 queued items or 4 chunks / 256 KiB per call, with
+  a 4 MiB practical single-line size limit measured in UTF-8 bytes excluding
+  at most one trailing LF and then at most one trailing CR — so LF/CRLF
+  terminators do not count and extra CRs do — that reports a stream error
+  without discarding earlier valid lines), polls process end, waits on the timeout
+  deadline and the cancel/stop event with `threading.Event.wait(timeout)`, and
+  executes the acquired stop; the former monitor, watchdog and failed-stop
+  watcher threads are gone. The non-descriptor pump uses a bounded queue
+  (`STREAM_QUEUE_MAX = 100`) with timed bounded puts and a stop event; a
+  consumer-side oversized line sets stream error/EOF and closes/stops the pump,
+  and `_lifecycle_loop` closes the stream in a `finally` on every terminal or
+  error/exit path so continuous production cannot grow memory. Each successful
+  stop acquisition installs a fresh `stop_done` event so an old failed attempt
+  cannot notify a newer cancel retry; the `lifecycle` handle is process-local,
+  managed under `JOBS_LOCK` and never persisted. If lifecycle thread
+  creation/starting fails or the lifecycle thread raises an unexpected
+  exception, the job fails closed: the leader is stopped synchronously. For
+  entry state `running`/`stop_failed` this ends as terminal `error`/`job.failed`
+  with a lifecycle detail when confirmed, or blocking `stop_failed` with
+  `lifecycle=None` when unconfirmed (a later cancel then executes the stop
+  synchronously). Entry state `stopping` follows its recorded reason instead:
+  confirmed cancel -> `cancelled`/`job.cancelled`, confirmed timeout ->
+  `error`/`job.timeout`, unconfirmed -> `stop_failed` preserving `stop_reason`.
+  Retiring a dead lifecycle attempt is attempt-aware: an old attempt only
+  signals its own completion event and compare-and-set state protects a newer
+  cancel takeover's `stop_reason`/state, while an active takeover is completed
+  so `cancel_job` returns a concrete outcome. Natural
+  completion observes stream end and a confirmed process exit and finalizes
+  `done`, `job.exit` or `job.failed` only then; there is no tree-gone wait
+  loop. Stream errors also wait for the leader exit and then finalize
+  `job.failed`. If the leader exit cannot be confirmed, the job stays
   non-terminal and blocking rather than claiming a terminal stop. Before every
   stop signal the stop state (`stop_reason`) must be persisted; a failed write
-  aborts the stop before any signal and leaves the job visibly blocking
-  (`job.stop_failed`). Only after a confirmed leader stop does the local job
-  become terminal with message and parameters (and a best-effort terminal
-  write avoids a lingering running file), so the next start can retry. If
-  termination cannot be confirmed, the local job stays `running` (blocking,
-  without a retryable `job.failed`), and a subsequent start is rejected. On
-  filesystems without working `flock`, this serialization is best effort like
-  the rest of `vibe_storage`.
+  aborts the stop before any signal, restores the previous `stop_reason` and
+  leaves the job visibly blocking (`job.stop_failed`) with the attempted reason
+  in `code`/`params`. A fresh pre-signal failure restores `stop_reason=""`
+  and never auto-finalizes; a failed cancel retry of an earlier signaled
+  timeout restores `stop_reason="timeout"`, and the earlier signaled timeout
+  attempt can still finalize as `error`/`job.timeout` after a confirmed leader
+  exit (the code stays `job.stop_failed` until then). The owning job carries the single logical status variable
+  `state` (`running`, `stopping`, `stop_failed`, `done`, `error`, `cancelled`)
+  plus `stop_reason`; the persisted job file and public view project
+  `stopping`/`stop_failed` to `state="running"` with `code`/`params` as before.
+  Only after a confirmed leader stop does the local job become terminal with
+  message and parameters (and a best-effort terminal write avoids a lingering
+  running file), so the next start can retry. If termination cannot be
+  confirmed, the local job stays blocking active (`stop_failed`, projected as
+  `running`, without a retryable `job.failed`) and a subsequent start is
+  rejected; no watcher thread is spawned and signals are not retried
+  automatically. On filesystems without working `flock`, this serialization is
+  best effort like the rest of `vibe_storage`.
 - Orphan recovery has exactly one decision path for a persisted `running`
   record. Reading the job via the effective lookup or starting a job leaves the
   record unchanged while a **foreign** process holds the runtime lock
@@ -335,22 +379,38 @@ versioned job-file schema are documented in the ADR
   check is bounded by PID/PGID reuse, as noted above.
 - Cancellation and timeout use the same leader stop. Both atomically record a
   stop reason (`cancel` or `timeout`) under `JOBS_LOCK` before any signal, so
-  the monitor cannot finish the job early as `done` or `job.exit`, and late
-  output/session/progress events after the stop was requested are neither
-  persisted nor appended to the transcript. Only after `_stop_confirmed`
+  the lifecycle thread cannot finish the job early as `done` or `job.exit`.
+  A failed stop-persistence restores the previous `stop_reason` while `code`/`params`
+  still show `job.stop_failed` with the attempted/preserved reason: a fresh
+  failure leaves `""` and never auto-finalizes, while a failed cancel retry of
+  an earlier signaled timeout restores `timeout`, allowing that earlier
+  signaled attempt to finalize as `error`/`job.timeout` after confirmed leader
+  exit (code unchanged `job.stop_failed` until then); only a persisted,
+  signaled failed stop keeps a non-empty `stop_reason`. Text,
+  session, progress and audit events after the stop was requested are
+  discarded at the single central gate `_event_gate` under `JOBS_LOCK` and are
+  neither persisted nor appended to the transcript. Only after `_stop_confirmed`
   confirms the leader exited (via `wait()`, reaping it) does the job become
   `cancelled`/`job.cancelled` (cancel) or `error`/`job.timeout` (timeout). If
-  termination cannot be confirmed, the job stays `running` and blocking and
-  exposes the failed stop as `code="job.stop_failed"`, a non-empty message and
-  `params={"reason": "cancel"|"timeout"}` in the public view and persisted
-  record; no terminal `job.cancelled` or `job.timeout` is persisted, and
-  replacement starts are rejected without spawning. A cancel request for a
-  locally running job remains retryable and can take over an inactive failed
-  timeout stop; a watcher finalizes a later confirmed leader exit according to
-  the stored stop reason, even if the monitor thread already exited during the
-  active stop. The session-capture write is
-  serialized under `JOBS_LOCK` with the stop check, so a late `session` event
-  cannot overwrite the stored opencode session after cancel/timeout returned.
+  termination cannot be confirmed, the job stays blocking active (`stop_failed`
+  projected as `running`) and exposes the failed stop as `code="job.stop_failed"`,
+  a non-empty message and `params={"reason": "cancel"|"timeout"}` in the public
+  view and persisted record; no terminal `job.cancelled` or `job.timeout` is
+  persisted, and replacement starts are rejected without spawning. A cancel
+  request for a locally running job remains retryable and can take over an
+  inactive failed timeout stop; each successful stop acquisition creates its
+  own `stop_done` event, so an old failed attempt cannot release a newer
+  cancel retry. The same single lifecycle thread finalizes a later confirmed
+  leader exit according to the stored non-empty stop reason without another
+  signal; a stop_failed with empty `stop_reason` (persistence failed before any
+  signal) stays blocking instead of auto-finalizing. A cancel during an active
+  stop does not change that stop or its outcome. When no usable lifecycle
+  thread exists (`lifecycle=None`, e.g. an unpersisted locally blocking running
+  job or a fail-closed lifecycle failure), `cancel_job` executes the stop
+  synchronously instead of waiting for a thread completion. The
+  session-capture event is serialized under `JOBS_LOCK` with the central gate
+  and stop check, so a late `session` event cannot overwrite the stored
+  opencode session after cancel/timeout returned.
   Live process ownership remains with the starting process: a restarted or other
   process can read the persisted running or terminal state, but it cannot
   cancel a job owned by another process or a live job. `POST /api/chat` with
@@ -529,9 +589,15 @@ Best effort and explicit limits:
   session are an explicit boundary and proving that no process survives is a
   non-goal. There is no userspace `/proc` or pidfd process-tree tracker. If the
   leader exit or empty group cannot be confirmed the job stays blocking instead
-  of claiming a terminal state. A failed stop leaves a daemon watcher polling
-  until the leader exit and empty group are confirmed or the job becomes
-  terminal.
+  of claiming a terminal state. A failed stop stays `stop_failed` and blocks
+  replacement without automatic signal retries; the single lifecycle thread
+  only observes a later leader exit and empty group and finalizes per a
+  non-empty recorded stop reason (a stop whose persistence failed before any
+  signal keeps an empty reason and never auto-finalizes), while an explicit
+  cancel can take over and retry the failed stop. Lifecycle thread start
+  failures and unexpected lifecycle exceptions fail closed by synchronously
+  stopping the leader (terminal `error`/`job.failed` when confirmed, otherwise
+  blocking `stop_failed` with no lifecycle handle).
 - Chat session and job files are written through the shared storage layer,
   which requests atomic replacement and owner-only permissions (`0600`); actual
   enforcement depends on the filesystem and is not guaranteed on FUSE/NTFS.
@@ -680,3 +746,19 @@ Best effort and explicit limits:
   exists, and the agent leader/group is gone (preserving `stop_reason`); the
   replacement dashboard's own lock does not protect non-local old jobs, and
   owner fields no longer decide.
+- `GH-572` simplifies stop coordination (R-4): the owning job has one logical
+  `state` field (`running`, `stopping`, `stop_failed`, `done`, `error`,
+  `cancelled`) plus `stop_reason` instead of process-local status flags; the
+  persisted job file and public view project `stopping`/`stop_failed` to
+  `state="running"`. One lifecycle thread per job replaces monitor, watchdog and
+  failed-stop watcher and waits on process end, timeout and the stop event with
+  `threading.Event.wait(timeout)`. A failed stop stays `stop_failed`, blocks
+  replacement and spawns no watcher; cancel can take over an inactive failed
+  stop with its own per-attempt completion event, and a later confirmed leader
+  exit is finalized by the same lifecycle thread without another signal only
+  when a persisted/signaled stop left a non-empty `stop_reason` (failed
+  persistence restores the previous reason and never auto-finalizes). Reads are
+  bounded per lifecycle turn, lifecycle start/unexpected failures fail closed,
+  and cancel uses the synchronous fallback when no lifecycle handle exists.
+  Late text/session/progress/audit events are discarded at the single central
+  gate `_event_gate`. The binding lock order is documented at the module head.

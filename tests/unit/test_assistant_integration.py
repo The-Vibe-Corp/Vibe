@@ -1434,15 +1434,12 @@ class AssistantChatCallerThreadTest(AssistantFixture):
         self.addCleanup(self._cleanup_job)
 
     def _cleanup_job(self):
-        """Stops the real child and quiesces the monitor before tmp cleanup."""
+        """Stops the real child and quiesces the lifecycle before tmp cleanup."""
         job = vibe_chat.JOBS.get(self.sid)
         if isinstance(job, dict):
             with vibe_chat.JOBS_LOCK:
                 job["state"] = "cancelled"
-                job["cancelled"] = True
-                job["cancel_pending"] = False
                 job["stop_reason"] = ""
-                job["stop_active"] = False
             proc = job.get("proc")
             if proc is not None:
                 try:

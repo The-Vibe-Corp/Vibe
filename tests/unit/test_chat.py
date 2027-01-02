@@ -11,8 +11,11 @@ an den Harness trägt einen Fähigkeitshinweis vor dem unveränderten Nutzertext
 dieser Hinweis bleibt aus dem Sitzungsverlauf fern.
 """
 
+import ast
+import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -453,6 +456,61 @@ class FakePopen:
     def __call__(self, argv, **kwargs):
         self.calls.append({"argv": list(argv), "kwargs": dict(kwargs)})
         return self.proc
+
+
+class DescriptorStream:
+    """Ausgabestrom mit echtem Deskriptor für den nicht blockierenden Pfad."""
+
+    def __init__(self):
+        self.fd = os.open(os.devnull, os.O_RDONLY)
+
+    def fileno(self):
+        return self.fd
+
+    def close(self):
+        if self.fd is not None:
+            fd, self.fd = self.fd, None
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def text_event_line_of_length(length, sentinel="X"):
+    """Gültige JSON-Textzeile exakt ``length`` Bytes (ASCII) mit Sentinel."""
+    prefix = '{"type":"text","part":{"text":"' + str(sentinel)
+    suffix = '"}}'
+    fill = int(length) - len(prefix) - len(suffix)
+    if fill < 0:
+        raise ValueError("Ziellänge zu kurz für eine Textzeile")
+    return prefix + "A" * fill + suffix
+
+
+class InfiniteLineStream:
+    """Nicht-Deskriptor-Stdout mit endloser, gedrosselter Zeilenfolge."""
+
+    def __init__(self, first="{}", delay=0.001):
+        self.first = first
+        self.delay = delay
+        self.calls = 0
+        self.stop = threading.Event()
+        self.stopped = threading.Event()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.stop.is_set():
+            self.stopped.set()
+            raise StopIteration
+        self.calls += 1
+        if self.calls == 1 and self.first is not None:
+            return self.first
+        self.stop.wait(self.delay)
+        if self.stop.is_set():
+            self.stopped.set()
+            raise StopIteration
+        return "{}"
 
 
 class ChatSessionStoreTest(unittest.TestCase):
@@ -1043,7 +1101,7 @@ class ChatJobTest(unittest.TestCase):
     def _quiesce_jobs(self):
         """Setzt alle lokalen Aufträge unter ``JOBS_LOCK`` außer Kraft.
 
-        Nicht-terminale Testaufträge lassen Monitor-/Watcher-Threads laufen;
+        Nicht-terminale Testaufträge lassen Lebenszyklus-Threads laufen;
         ohne diesen Schritt könnten sie während ``tmp.cleanup`` noch
         Auftragsdateien persistieren (transient ``Directory not empty``).
         """
@@ -1052,12 +1110,7 @@ class ChatJobTest(unittest.TestCase):
                 if not isinstance(job, dict):
                     continue
                 job["state"] = "cancelled"
-                job["cancelled"] = True
-                job["cancel_pending"] = False
                 job["stop_reason"] = ""
-                job["stop_active"] = False
-                job["stop_persist_failed"] = False
-                job["stop_token"] = int(job.get("stop_token") or 0) + 1
 
     def _release_procs(self):
         for proc in self.procs:
@@ -1160,33 +1213,23 @@ class ChatJobTest(unittest.TestCase):
             time.sleep(0.01)
         self.fail("Lokale Auftragsbedingung nicht erreicht: " + repr(snapshot))
 
-    def start_job_with_finished_monitor(self, proc, **kwargs):
-        """Startet einen Auftrag und wartet, bis der Monitor-Thread beendet ist.
-
-        ``proc.wait_gate`` wird vor dem Start gesetzt, damit ``wait()`` ohne
-        Zeitlimit ``None`` meldet, solange der Führer lebt; der Monitor kehrt
-        dann sofort zurück. So kann der Stopp-Pfad ohne Monitor-Rennen geprüft
-        werden.
-        """
-        proc.wait_gate.set()
-        monitor_done = threading.Event()
-        real_monitor = vibe_chat._monitor
-
-        def monitored(job):
-            try:
-                real_monitor(job)
-            finally:
-                monitor_done.set()
-
-        with mock.patch.object(vibe_chat, "_monitor", side_effect=monitored):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=FakePopen(proc), **kwargs
+    def assert_no_process_local_flags(self, snapshot):
+        """Der Auftrag führt keinen prozesslokalen Status mehr neben ``state``."""
+        for flag in (
+            "stop_active",
+            "stop_token",
+            "stop_persist_failed",
+            "cancel_pending",
+            "cancelled",
+        ):
+            self.assertNotIn(
+                flag,
+                snapshot,
+                "Prozesslokales Statusfeld ist noch im Auftrag: "
+                + flag
+                + " in "
+                + repr(snapshot),
             )
-            self.assertTrue(
-                monitor_done.wait(5),
-                "Der Monitor-Thread wurde nicht beendet",
-            )
-        return job
 
     def wait_job_file_condition(self, predicate, timeout=5):
         """Wartet auf eine Bedingung über der persistierten Auftragsdatei."""
@@ -1340,7 +1383,7 @@ class ChatJobTest(unittest.TestCase):
             "message": "",
             "code": "",
             "params": {},
-            "cancelled": False,
+            "stop_reason": "",
             "timeout": 300,
             "timeout_source": "default",
             "started": started,
@@ -1548,6 +1591,120 @@ class ChatJobTest(unittest.TestCase):
         return mock.patch.object(
             vibe_chat.vibe_storage, "write_text", side_effect=fail_write
         )
+
+    @contextlib.contextmanager
+    def continuous_output_stream(self, proc):
+        """Simuliert einen dauerhaft lesbaren Ausgabedeskriptor.
+
+        ``select`` meldet den Deskriptor immer bereit, ``os.read`` liefert
+        gedrosselt endlose Daten ohne Zeilenumbruch. Beim Verlassen wird der
+        Auftrag beendet, die anstehenden Ereignisse werden gesetzt und der
+        Lebenszyklus-Thread wird mit begrenzter Wartezeit eingesammelt, damit
+        kein Thread aus dem Test heraus weiterläuft.
+        """
+        stopped = threading.Event()
+        stream = DescriptorStream()
+        previous = proc.stdout
+        proc.stdout = stream
+
+        def fake_select(readers, _writers, _errors, _timeout):
+            if stopped.is_set():
+                return ([], [], [])
+            return (list(readers), [], [])
+
+        def fake_read(_fd, _size):
+            if stopped.wait(0.005):
+                return b""
+            return b"x"
+
+        try:
+            with mock.patch.object(
+                vibe_chat.select, "select", side_effect=fake_select
+            ), mock.patch.object(
+                vibe_chat.os, "read", side_effect=fake_read
+            ):
+                yield stream
+        finally:
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                thread = None
+                if isinstance(job, dict):
+                    if job.get("state") not in ("done", "error", "cancelled"):
+                        job["state"] = "cancelled"
+                        job["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in job.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    thread = job.get("lifecycle")
+            stopped.set()
+            for event in events:
+                event.set()
+            if thread is not None:
+                thread.join(2)
+            proc.stdout = previous
+            stream.close()
+
+    def read_descriptor_job_stream(self, payload):
+        """Liest einen ``_JobStream``-Deskriptorstrom bis EOF/Fehler."""
+        stream = DescriptorStream()
+        proc = FakeProcess()
+        proc.stdout = stream
+        consumed = {"pos": 0}
+
+        def fake_select(readers, _writers, _errors, _timeout):
+            return (list(readers), [], [])
+
+        def fake_read(_fd, size):
+            pos = consumed["pos"]
+            if pos >= len(payload):
+                return b""
+            end = min(len(payload), pos + max(1, size))
+            consumed["pos"] = end
+            return payload[pos:end]
+
+        collected = []
+        try:
+            with mock.patch.object(
+                vibe_chat.select, "select", side_effect=fake_select
+            ), mock.patch.object(
+                vibe_chat.os, "read", side_effect=fake_read
+            ):
+                job_stream = vibe_chat._JobStream(proc)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    collected.extend(job_stream.read_lines())
+                    if job_stream.eof or job_stream.error is not None:
+                        break
+            return job_stream, collected
+        finally:
+            stream.close()
+
+    def read_queue_job_stream(self, line):
+        """Liest einen nicht-deskriptorbasierten ``_JobStream`` bis EOF/Fehler."""
+        proc = FakeProcess(lines=[line])
+        job_stream = vibe_chat._JobStream(proc)
+        collected = []
+        try:
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                collected.extend(job_stream.read_lines())
+                if job_stream.eof or job_stream.error is not None:
+                    break
+                time.sleep(0.005)
+        finally:
+            close = getattr(job_stream, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - Test-Cleanup
+                    pass
+            pump = getattr(job_stream, "pump", None)
+            if pump is not None:
+                pump.join(2)
+        return job_stream, collected
 
     def hint_of(self, spawn, user_text):
         """Fähigkeitshinweis aus dem letzten argv-Element herauslösen.
@@ -1922,8 +2079,16 @@ class ChatJobTest(unittest.TestCase):
 
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
             view = vibe_chat.cancel_job(self.sid)
+        failed = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "stop_failed"
+            and snapshot.get("stop_reason") == "cancel",
+            timeout=5,
+        )
 
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
+        self.assert_no_process_local_flags(failed)
+        self.assertEqual("stop_failed", failed["state"], failed)
+        self.assertEqual("cancel", failed.get("stop_reason"), failed)
         self.assertIsNotNone(view)
         self.assertEqual("running", view["state"], view)
         self.assertNotEqual("job.cancelled", view.get("code"), view)
@@ -1943,6 +2108,7 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("running", data.get("state"), data)
         self.assertNotEqual("job.cancelled", data.get("code"), data)
         self.assertEqual("job.stop_failed", data.get("code"), data)
+        self.assertEqual("cancel", data.get("stop_reason"), data)
         self.assertTrue(data.get("message"), data)
         self.assertEqual("cancel", data.get("params", {}).get("reason"), data)
 
@@ -1998,14 +2164,22 @@ class ChatJobTest(unittest.TestCase):
             )
             self.assertEqual("running", job["state"], job)
             view = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running"
-                or snapshot.get("code") == "job.stop_failed"
+                lambda snapshot: snapshot["state"] == "running"
+                and snapshot.get("code") == "job.stop_failed"
+            )
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=5,
             )
 
         self.assertTrue(proc.terminated.is_set(), "Der Prozess wurde nicht beendet")
         self.assertTrue(
             proc.killed.is_set(), "Die fehlgeschlagene Beendigung wurde nicht eskaliert"
         )
+        self.assert_no_process_local_flags(failed)
+        self.assertEqual("stop_failed", failed["state"], failed)
+        self.assertEqual("timeout", failed.get("stop_reason"), failed)
         self.assertEqual("running", view["state"], view)
         self.assertNotEqual("job.timeout", view.get("code"), view)
         self.assertEqual("job.stop_failed", view.get("code"), view)
@@ -2013,12 +2187,14 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("timeout", view.get("params", {}).get("reason"), view)
 
         data = self.wait_job_file_condition(
-            lambda snapshot: snapshot.get("state") != "running"
-            or snapshot.get("code") == "job.stop_failed"
+            lambda snapshot: snapshot.get("state") == "running"
+            and snapshot.get("code") == "job.stop_failed"
+            and snapshot.get("stop_reason") == "timeout"
         )
         self.assertEqual("running", data.get("state"), data)
         self.assertNotEqual("job.timeout", data.get("code"), data)
         self.assertEqual("job.stop_failed", data.get("code"), data)
+        self.assertEqual("timeout", data.get("stop_reason"), data)
         self.assertTrue(data.get("message"), data)
         self.assertEqual("timeout", data.get("params", {}).get("reason"), data)
 
@@ -2041,27 +2217,39 @@ class ChatJobTest(unittest.TestCase):
         Aktion: Das blockierende ``job.stop_failed`` abwarten, dann das Ende
         des Führers melden.
 
-        Erwartung: Zunächst bleibt der Auftrag ``running``/``job.stop_failed``
-        mit Grund ``timeout``; nach dem Führerende schließt der Watcher als
-        ``error``/``job.timeout`` mit der Zeitgrenze in den Parametern ab.
+        Erwartung: Zunächst bleibt der Auftrag intern ``stop_failed`` mit
+        Grund ``timeout`` (öffentlich und persistiert ``running`` mit
+        ``job.stop_failed``); nach dem Führerende schließt derselbe
+        Lebenszyklus-Thread als ``error``/``job.timeout`` mit der Zeitgrenze in
+        den Parametern ab, ohne erneut zu signalisieren.
         """
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
-            job = self.start_job_with_finished_monitor(proc, timeout=0.15)
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.15,
+            )
             self.assertEqual("running", job["state"], job)
             failed = self.wait_local_job_condition(
-                lambda snapshot: snapshot.get("state") == "running"
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "timeout"
                 and snapshot.get("code") == "job.stop_failed"
-                and snapshot["params"].get("reason") == "timeout"
-                and snapshot.get("stop_active") is False,
+                and snapshot["params"].get("reason") == "timeout",
                 timeout=5,
             )
         self.assertEqual(["terminate", "kill"], proc.signals, proc.signals)
         self.assertIsNone(proc.poll(), "Der Führer galt vor seinem Ende als beendet")
-        self.assertEqual("running", failed["state"], failed)
+        self.assert_no_process_local_flags(failed)
+        self.assertEqual("stop_failed", failed["state"], failed)
         self.assertEqual("job.stop_failed", failed.get("code"), failed)
         self.assertEqual("timeout", failed["params"].get("reason"), failed)
+        running_view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual("running", running_view["state"], running_view)
+        self.assertEqual("job.stop_failed", running_view.get("code"), running_view)
 
         proc.finish(0)
         final = self.wait_job("error", "job.timeout", timeout=5)
@@ -2070,6 +2258,18 @@ class ChatJobTest(unittest.TestCase):
         self.assertAlmostEqual(
             0.15, float(final["params"].get("seconds")), places=3
         )
+        self.assertEqual(
+            ["terminate", "kill"],
+            proc.signals,
+            "Der spätere Führerabschluss signalisierte erneut",
+        )
+        terminal = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "error", timeout=5
+        )
+        self.assert_no_process_local_flags(terminal)
+        self.assertEqual("", terminal.get("stop_reason"), terminal)
+        data = self.wait_persisted("error", "job.timeout")
+        self.assertEqual("", data.get("stop_reason"), data)
 
     def test_cancel_stop_failed_finalizes_as_cancelled_after_delayed_leader_exit(self):
         """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der SIGTERM
@@ -2078,20 +2278,24 @@ class ChatJobTest(unittest.TestCase):
         Aktion: ``cancel_job`` aufrufen, das blockierende ``job.stop_failed``
         prüfen und dann das Führerende melden.
 
-        Erwartung: Zuerst bleibt der Auftrag ``running``/``job.stop_failed``
-        mit Grund ``cancel``; nach dem Führerende wird er als
+        Erwartung: Zuerst bleibt der Auftrag intern ``stop_failed`` mit Grund
+        ``cancel`` (öffentlich und persistiert ``running`` mit
+        ``job.stop_failed``); nach dem Führerende wird er als
         ``cancelled``/``job.cancelled`` abgeschlossen.
         """
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
         with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
-            job = self.start_job_with_finished_monitor(proc)
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+            )
             self.assertEqual("running", job["state"], job)
             view = vibe_chat.cancel_job(self.sid)
             finished = self.wait_local_job_condition(
-                lambda snapshot: snapshot.get("code") == "job.stop_failed"
-                and snapshot["params"].get("reason") == "cancel"
-                and snapshot.get("stop_active") is False,
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "cancel"
+                and snapshot.get("code") == "job.stop_failed"
+                and snapshot["params"].get("reason") == "cancel",
                 timeout=5,
             )
         self.assertEqual(["terminate", "kill"], proc.signals, proc.signals)
@@ -2100,76 +2304,271 @@ class ChatJobTest(unittest.TestCase):
         self.assertNotEqual("job.cancelled", view.get("code"), view)
         self.assertEqual("job.stop_failed", view.get("code"), view)
         self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
+        self.assert_no_process_local_flags(finished)
+        self.assertEqual("stop_failed", finished.get("state"), finished)
+        self.assertEqual("cancel", finished.get("stop_reason"), finished)
         self.assertEqual("job.stop_failed", finished.get("code"), finished)
-        self.assertIs(False, finished.get("stop_active"), finished)
 
         proc.finish(0)
         final = self.wait_job("cancelled", "job.cancelled", timeout=5)
         self.assertEqual("cancelled", final["state"], final)
         self.assertEqual("job.cancelled", final["code"], final)
+        self.assertEqual(
+            ["terminate", "kill"],
+            proc.signals,
+            "Der spätere Führerabschluss signalisierte erneut",
+        )
+        terminal = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "cancelled", timeout=5
+        )
+        self.assert_no_process_local_flags(terminal)
+        self.assertEqual("", terminal.get("stop_reason"), terminal)
+        data = self.wait_persisted("cancelled", "job.cancelled")
+        self.assertEqual("", data.get("stop_reason"), data)
 
-    def test_cancel_takes_over_failed_timeout_stop_after_leader_exit(self):
-        """Vorbedingung: Ein Timeout-Stopp scheiterte unbestätigt und der
-        Auftrag blockiert ``running``/``job.stop_failed`` mit Grund
-        ``timeout``; der Watcher ist noch nicht abgeschlossen.
+    def test_cancel_takes_over_failed_timeout_stop_and_changes_reason_to_cancel(self):
+        """Vorbedingung: Ein Timeout-Stopp scheiterte unbestätigt; der Auftrag
+        blockiert intern ``stop_failed`` mit Grund ``timeout`` und der Führer
+        lebt noch.
 
-        Aktion: Das Ende des Führers melden und ``cancel_job`` aufrufen.
+        Aktion: ``cancel_job`` in einem Hintergrund-Thread aufrufen, bis der
+        übernommene Stopp sichtbar ``stopping`` mit Grund ``cancel`` ist, und
+        danach das Führerende melden.
 
-        Erwartung: Der Abbruch übernimmt den inaktiven Stopp und schließt gemäß
-        dem neuen Grund als ``cancelled``/``job.cancelled`` ab.
+        Erwartung: Der Abbruch übernimmt den inaktiven fehlgeschlagenen Stopp,
+        signalisiert erneut und ändert den Grund auf ``cancel`` (vor dem Signal
+        persistiert); nach bestätigtem Ende endet der Auftrag als
+        ``cancelled``/``job.cancelled``.
         """
         proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
         self.procs.append(proc)
-        watcher_started = threading.Event()
-        watcher_release = threading.Event()
-        watcher_done = threading.Event()
-        real_watch = vibe_chat._watch_failed_stop
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.15,
+            )
+            self.assertEqual("running", job["state"], job)
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=5,
+            )
+        self.assert_no_process_local_flags(failed)
+        self.assertEqual("stop_failed", failed["state"], failed)
+        self.assertEqual(["terminate", "kill"], proc.signals, proc.signals)
 
-        def held_watcher(job, reason):
-            watcher_started.set()
-            try:
-                watcher_release.wait(10)
-                real_watch(job, reason)
-            finally:
-                watcher_done.set()
+        results = {}
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            worker = threading.Thread(
+                target=lambda: results.setdefault("view", vibe_chat.cancel_job(self.sid)),
+                daemon=True,
+            )
+            worker.start()
+            stopping = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stopping"
+                and snapshot.get("stop_reason") == "cancel",
+                timeout=5,
+            )
+            self.assert_no_process_local_flags(stopping)
+            self.assertEqual("stopping", stopping["state"], stopping)
+            self.assertEqual("cancel", stopping["stop_reason"], stopping)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and len(proc.signals) < 3:
+                time.sleep(0.01)
+            self.assertEqual(
+                ["terminate", "kill", "terminate"], proc.signals, proc.signals
+            )
+            persisted = self.wait_job_file_condition(
+                lambda snapshot: snapshot.get("state") == "running"
+                and snapshot.get("stop_reason") == "cancel"
+            )
+            proc.finish(0)
+            worker.join(5)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        view = results.get("view")
+        self.assertIsNotNone(view)
+        self.assertEqual("cancelled", view["state"], view)
+        self.assertEqual("job.cancelled", view["code"], view)
+        self.assertEqual("cancel", persisted.get("stop_reason"), persisted)
+        final = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(final)
+        self.assertEqual("cancelled", final["state"], final)
+        self.assertEqual("job.cancelled", final["code"], final)
+        data = self.wait_persisted("cancelled", "job.cancelled")
+        self.assertEqual("", data.get("stop_reason"), data)
 
-        with (
-            mock.patch.object(vibe_chat, "STOP_GRACE", 0.05),
-            mock.patch.object(
-                vibe_chat, "_watch_failed_stop", side_effect=held_watcher
-            ),
+    def test_cancel_takeover_ignores_old_stop_completion_notification(self):
+        """Vorbedingung: Ein Timeout-Stopp scheitert unbestätigt und der
+        Lebenszyklus-Thread wird nach dem Setzen von ``stop_failed``, aber vor
+        seiner Abschlussbenachrichtigung angehalten. Ein neuer ``cancel_job``
+        übernimmt den inaktiven Stopp, und der neue Stoppversuch wird
+        angehalten, bevor sein Ergebnis feststeht.
+
+        Aktion: Den alten Versuch freigeben, bis der neue Versuch läuft, und
+        prüfen, ob ``cancel_job`` vorzeitig durch die alte Benachrichtigung
+        geweckt wird; danach den neuen Stopp bestätigen.
+
+        Erwartung: Die Benachrichtigung des alten Versuchs weckt den neuen
+        Cancel-Lauf nicht; ``cancel_job`` kehrt erst mit dem Ergebnis des neuen
+        Versuchs als ``cancelled``/``job.cancelled`` zurück.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        old_marked = threading.Event()
+        release_old = threading.Event()
+        new_started = threading.Event()
+        release_new = threading.Event()
+        calls = {"count": 0}
+        real_mark_failed = vibe_chat._mark_stop_failed
+
+        def gated_mark_failed(job, reason, persist=True):
+            result = real_mark_failed(job, reason, persist=persist)
+            old_marked.set()
+            release_old.wait(5)
+            return result
+
+        def gated_stop_confirmed(_proc, grace=None, pgid=0, job=None):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return False
+            new_started.set()
+            release_new.wait(5)
+            return True
+
+        worker_holder = {"thread": None}
+
+        def cleanup():
+            release_old.set()
+            release_new.set()
+            worker = worker_holder.get("thread")
+            if worker is not None:
+                worker.join(2)
+
+        self.addCleanup(cleanup)
+        with mock.patch.object(
+            vibe_chat, "_stop_confirmed", side_effect=gated_stop_confirmed
+        ), mock.patch.object(
+            vibe_chat, "_mark_stop_failed", side_effect=gated_mark_failed
         ):
-            try:
-                job = self.start_job_with_finished_monitor(proc, timeout=0.15)
-                self.assertEqual("running", job["state"], job)
-                failed = self.wait_local_job_condition(
-                    lambda snapshot: snapshot.get("state") == "running"
-                    and snapshot.get("code") == "job.stop_failed"
-                    and snapshot["params"].get("reason") == "timeout"
-                    and snapshot.get("stop_active") is False,
-                    timeout=5,
-                )
-                self.assertEqual("running", failed["state"], failed)
-                self.assertEqual("job.stop_failed", failed.get("code"), failed)
-                self.assertEqual("timeout", failed["params"].get("reason"), failed)
-                self.assertTrue(
-                    watcher_started.wait(5),
-                    "Der Watcher-Thread wurde nicht gestartet",
-                )
-                proc.finish(0)
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.05,
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                old_marked.wait(2),
+                "Der alte Stoppversuch erreichte seinen stop_failed-Zustand nicht",
+            )
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=2,
+            )
+            self.assertEqual("timeout", failed.get("stop_reason"), failed)
+            result = {}
+            finished = threading.Event()
+
+            def run_cancel():
+                try:
+                    result["view"] = vibe_chat.cancel_job(self.sid)
+                except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                    result["error"] = error
+                finally:
+                    finished.set()
+
+            worker = threading.Thread(target=run_cancel, daemon=True)
+            worker_holder["thread"] = worker
+            worker.start()
+            stopping = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stopping"
+                and snapshot.get("stop_reason") == "cancel",
+                timeout=2,
+            )
+            self.assertEqual("cancel", stopping.get("stop_reason"), stopping)
+            release_old.set()
+            self.assertTrue(
+                new_started.wait(2),
+                "Der neue Stoppversuch wurde nach der Übernahme nicht gestartet",
+            )
+            self.assertFalse(
+                finished.wait(0.2),
+                "cancel_job kehrte durch die alte Stopp-Benachrichtigung zurück, "
+                "bevor das Ergebnis des neuen Versuchs sichtbar war",
+            )
+            release_new.set()
+            self.assertTrue(
+                finished.wait(2),
+                "cancel_job kehrte nach bestätigtem neuem Stopp nicht zurück",
+            )
+            worker.join(2)
+            self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+            self.assertNotIn("error", result, result)
+            view = result.get("view")
+            self.assertIsNotNone(view, result)
+            self.assertEqual("cancelled", view["state"], view)
+            self.assertEqual("job.cancelled", view["code"], view)
+
+    def test_failed_cancel_retry_keeps_previous_stop_reason_after_persistence_failure(self):
+        """Vorbedingung: Ein Timeout-Stopp scheiterte bereits signalisiert und
+        der Auftrag blockiert mit ``stop_failed``/``stop_reason="timeout"``.
+        Während eines erneuten Abbruchs scheitern die Schreibvorgänge der
+        Auftragsdatei.
+
+        Aktion: ``cancel_job`` aufrufen.
+
+        Erwartung: Der fehlgeschlagene Retry setzt ``stop_reason`` auf den
+        früheren Wert ``timeout`` zurück und bleibt blockierend
+        ``stop_failed`` mit Grund ``timeout``; es wird nicht still auf leer
+        oder auf ``cancel`` umgestellt. Ein späteres bestätigtes Führerende
+        schließt gemäß dem früheren signalisierten Grund als
+        ``error``/``job.timeout`` ab (T17).
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.15,
+            )
+            self.assertEqual("running", job["state"], job)
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=2,
+            )
+            self.assertEqual("timeout", failed.get("stop_reason"), failed)
+            with self.fail_job_file_writes():
                 view = vibe_chat.cancel_job(self.sid)
-                self.assertEqual("cancelled", view["state"], view)
-                self.assertEqual("job.cancelled", view["code"], view)
-            finally:
-                watcher_release.set()
-                self.assertTrue(
-                    watcher_done.wait(5),
-                    "Der Watcher-Thread wurde nicht beendet",
-                )
-            final = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(final)
-            self.assertEqual("cancelled", final["state"], final)
-            self.assertEqual("job.cancelled", final["code"], final)
+            retried = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed",
+                timeout=2,
+            )
+        self.assertEqual("timeout", retried.get("stop_reason"), retried)
+        self.assertEqual("job.stop_failed", retried.get("code"), retried)
+        self.assertEqual("timeout", retried["params"].get("reason"), retried)
+        self.assertEqual("running", view["state"], view)
+        self.assertEqual("job.stop_failed", view.get("code"), view)
+        self.assertEqual("timeout", view.get("params", {}).get("reason"), view)
+
+        proc.finish(0)
+        final = self.wait_job("error", "job.timeout", timeout=2)
+        self.assertEqual("error", final["state"], final)
+        self.assertEqual("job.timeout", final["code"], final)
+        terminal = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "error", timeout=2
+        )
+        self.assertEqual("", terminal.get("stop_reason"), terminal)
+        data = self.wait_persisted("error", "job.timeout")
+        self.assertEqual("", data.get("stop_reason"), data)
 
     def test_stop_persistence_failure_before_signal_does_not_signal_or_unblock(self):
         """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer; während
@@ -2179,8 +2578,12 @@ class ChatJobTest(unittest.TestCase):
         Schreibvorgänge wieder zulassen und den Führer aufräumen.
 
         Erwartung: Der Führer erhält weder SIGTERM noch SIGKILL; der Auftrag
-        bleibt blockierend ``running``/``job.stop_failed`` mit Grund ``cancel``
-        und lehnt einen Ersatzstart ohne Spawn ab.
+        bleibt intern ``stop_failed`` und öffentlich/persistiert blockierend
+        ``running``/``job.stop_failed`` mit Grund ``cancel`` im Code/Param und
+        lehnt einen Ersatzstart ohne Spawn ab. Weil der Stopp vor jedem Signal
+        an der Persistenz scheiterte, bleibt ``stop_reason`` lokal und
+        persistiert leer (früherer Wert), sodass ein späteres Führerende nicht
+        automatisch abschließt.
         """
         proc = ControlledLeader()
         self.procs.append(proc)
@@ -2191,6 +2594,18 @@ class ChatJobTest(unittest.TestCase):
 
         with self.fail_job_file_writes():
             view = vibe_chat.cancel_job(self.sid)
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed",
+                timeout=5,
+            )
+            self.assert_no_process_local_flags(failed)
+            self.assertEqual("stop_failed", failed["state"], failed)
+            self.assertEqual(
+                "",
+                failed.get("stop_reason"),
+                "Persistenzfehlgeschlagener Stopp vor jedem Signal muss seinen "
+                "früheren leeren stop_reason behalten: " + repr(failed),
+            )
             self.assertEqual(
                 [], proc.signals, "Trotz Persistenzfehler wurde der Führer signalisiert"
             )
@@ -2221,35 +2636,127 @@ class ChatJobTest(unittest.TestCase):
         data = json.loads(self.job_file().read_text(encoding="utf-8"))
         self.assertEqual("running", data.get("state"), data)
         self.assertNotEqual("job.cancelled", data.get("code"), data)
+        self.assertEqual(
+            "",
+            data.get("stop_reason"),
+            "Persistierter stop_reason darf nach gescheiterter Stopp-Persistenz "
+            "nicht gesetzt sein: " + repr(data),
+        )
         proc.finish(0)
         time.sleep(0.05)
         remaining = vibe_chat.job_view(self.runtime, self.sid)
         self.assertEqual("running", remaining["state"], remaining)
         self.assertEqual("job.stop_failed", remaining.get("code"), remaining)
+        with vibe_chat.JOBS_LOCK:
+            local = dict(vibe_chat.JOBS[self.sid])
+        self.assertEqual("stop_failed", local.get("state"), local)
+        self.assertEqual("", local.get("stop_reason"), local)
+
+    def test_persistence_failed_stop_stays_blocking_while_signaled_failed_stop_finalizes_after_leader_exit(self):
+        """Vorbedingung/Vergleich: Zwei ``stop_failed``-Fälle, deren Führer
+        später endet: (A) ein Stopp, der vor jedem Signal an der Persistenz
+        scheiterte (``stop_reason`` bleibt leer), und (B) ein persistierter,
+        signalisierter, aber unbestätigter Stopp (``stop_reason`` bleibt
+        gesetzt).
+
+        Aktion: Beide Führer nach dem blockierenden Zustand beenden.
+
+        Erwartung: Nur der signalisierte Fall (B) darf beim späteren
+        Führerende gemäß dem festgehaltenen Grund als
+        ``cancelled``/``job.cancelled`` abschließen. Fall (A) bleibt
+        blockierend ``stop_failed`` mit leerem ``stop_reason``.
+        """
+        proc_a = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc_a)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job_a = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc_a)
+            )
+            self.assertEqual("running", job_a["state"], job_a)
+            with self.fail_job_file_writes():
+                view_a = vibe_chat.cancel_job(self.sid)
+                self.assertEqual("job.stop_failed", view_a.get("code"), view_a)
+                failed_a = self.wait_local_job_condition(
+                    lambda snapshot: snapshot.get("state") == "stop_failed",
+                    timeout=2,
+                )
+            self.assertEqual(
+                "",
+                failed_a.get("stop_reason"),
+                "Stopp ohne Signal muss seinen früheren leeren stop_reason "
+                "behalten: " + repr(failed_a),
+            )
+        proc_a.finish(0)
+        deadline = time.monotonic() + 0.2
+        while time.monotonic() < deadline:
+            view_a = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(view_a)
+            self.assertEqual("running", view_a["state"], view_a)
+            self.assertEqual("job.stop_failed", view_a.get("code"), view_a)
+            time.sleep(0.01)
+        with vibe_chat.JOBS_LOCK:
+            local_a = dict(vibe_chat.JOBS[self.sid])
+        self.assertEqual("stop_failed", local_a.get("state"), local_a)
+        self.assertEqual("", local_a.get("stop_reason"), local_a)
+
+        self.sid = vibe_chat.new_session(self.runtime, title="Signalisiert")["id"]
+        proc_b = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc_b)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job_b = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc_b)
+            )
+            self.assertEqual("running", job_b["state"], job_b)
+            view_b = vibe_chat.cancel_job(self.sid)
+            self.assertEqual("job.stop_failed", view_b.get("code"), view_b)
+            failed_b = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "cancel",
+                timeout=2,
+            )
+            self.assertEqual("cancel", failed_b.get("stop_reason"), failed_b)
+            self.assertEqual(["terminate", "kill"], proc_b.signals, proc_b.signals)
+        proc_b.finish(0)
+        final = self.wait_job("cancelled", "job.cancelled", timeout=2)
+        self.assertEqual("cancelled", final["state"], final)
+        self.assertEqual("job.cancelled", final["code"], final)
+        data = self.wait_persisted("cancelled", "job.cancelled")
+        self.assertEqual("", data.get("stop_reason"), data)
 
     @unittest.skipUnless(
         os.name == "posix",
         "Signalbehandlung und Eskalation brauchen POSIX",
     )
-    def test_timeout_ignores_late_text_from_sigterm_ignoring_process(self):
+    def test_timeout_discards_late_text_session_and_progress_after_stop_request(self):
         """Vorbedingung: Ein realer Prozess ignoriert SIGTERM im Handler und
-        gibt dabei eine JSON-Textzeile aus (er bleibt am Leben); das Zeitlimit
-        ist kurz und die Stopp-Gnadenzeit lang genug für die Zeile.
+        gibt dabei späte JSON-Ereignisse für Text, Session und Werkzeug aus
+        (er bleibt am Leben); das Zeitlimit ist kurz und die Stopp-Gnadenzeit
+        lang genug für die Zeilen.
 
         Aktion: Auftrag starten, das Timeout-Ende abwarten und danach
-        Sitzungsverlauf und Prozesszustand prüfen.
+        Sitzungsverlauf, Sicht und Auftragsdatei prüfen.
 
-        Erwartung: Der Auftrag endet als ``error``/``job.timeout``, der späte
-        Text steht nicht im Sitzungsverlauf und der Prozess ist tot.
+        Erwartung: Der Auftrag endet als ``error``/``job.timeout``; die späten
+        Text-, Session- und Fortschrittsereignisse nach der Stopp-Anforderung
+        werden verworfen und landen weder im Verlauf noch in Sicht/Datei; der
+        Prozess ist tot.
         """
         late_text = "SPAET-SIGTERM-GH-474"
+        late_session = "ses_late"
+        late_tool = "spaetes-werkzeug"
         script = (
             "import json, pathlib, signal, sys, time\n"
             "ready = pathlib.Path(sys.argv[1])\n"
             "late = " + repr(late_text) + "\n"
             "def handler(signum, frame):\n"
+            "    print(json.dumps({'type': 'session', 'sessionID': "
+            + repr(late_session)
+            + "}), flush=True)\n"
             "    print(json.dumps({'type': 'text', 'part': {'text': late}, "
-            "'sessionID': 'ses_late'}), flush=True)\n"
+            "'sessionID': " + repr(late_session) + "}), flush=True)\n"
+            "    print(json.dumps({'type': 'tool_use', 'part': {'tool': "
+            + repr(late_tool)
+            + "}, 'sessionID': " + repr(late_session) + "}), flush=True)\n"
             "signal.signal(signal.SIGTERM, handler)\n"
             "ready.write_text('ready')\n"
             "while True:\n"
@@ -2274,9 +2781,1232 @@ class ChatJobTest(unittest.TestCase):
             stored,
             "Später Text des SIGTERM-trotzenden Prozesses wurde gespeichert",
         )
+        self.assertEqual(
+            "",
+            record.get("opencode_session"),
+            "Späte Session-Kennung wurde in der Sitzung gespeichert",
+        )
+        after = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual("", after.get("session"), after)
+        self.assertIsNone(after.get("progress"), after)
+        data = self.wait_persisted("error", "job.timeout")
+        self.assertEqual("", data.get("session"), data)
+        self.assertIsNone(data.get("progress"), data)
+        file_text = self.job_file().read_text(encoding="utf-8")
+        self.assertNotIn(late_tool, json.dumps(after, ensure_ascii=False))
+        self.assertNotIn(late_tool, file_text)
         self.assertIsNotNone(
             spawned[0].poll(),
             "Der SIGTERM-trotzende Prozess lief nach dem Timeout weiter",
+        )
+
+    def test_running_job_has_single_logical_state_and_no_process_flags(self):
+        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer und endet
+        natürlich mit Exit-Code 0.
+
+        Aktion: Den lokalen Auftrag während des Laufs und nach dem natürlichen
+        Ende unter ``JOBS_LOCK`` schnappschussen.
+
+        Erwartung: ``state`` ist die einzige Zustandsvariable (``running``,
+        danach ``done``) neben ``stop_reason``; die entfernten prozesslokalen
+        Statusfelder existieren nicht, und ``stop_reason`` ist auf beiden
+        Stufen leer.
+        """
+        proc = ControlledLeader()
+        self.procs.append(proc)
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+        )
+        self.assertEqual("running", job["state"], job)
+        running = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "running", timeout=5
+        )
+        self.assert_no_process_local_flags(running)
+        self.assertEqual("running", running["state"], running)
+        self.assertEqual("", running.get("stop_reason"), running)
+
+        proc.finish(0)
+        view = self.wait_job("done", "", timeout=5)
+        self.assertEqual("done", view["state"], view)
+        done = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "done", timeout=5
+        )
+        self.assert_no_process_local_flags(done)
+        self.assertEqual("done", done["state"], done)
+        self.assertEqual("", done.get("stop_reason"), done)
+        data = self.wait_persisted("done", "")
+        self.assertEqual("", data.get("stop_reason"), data)
+
+    def test_cancel_records_stopping_state_and_persists_reason_before_signal(self):
+        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, dessen
+        ``terminate`` den Zustand im Moment des Signals festhält.
+
+        Aktion: ``cancel_job`` im Hintergrund starten und prüfen, was lokal
+        und persistiert bereits vor dem Führersignal gilt; danach das
+        Führerende melden.
+
+        Erwartung: Im Signalzeitpunkt ist der lokale Zustand ``stopping`` mit
+        ``stop_reason="cancel"`` und ohne prozesslokale Statusfelder; die Datei
+        projiziert ``state="running"`` mit ``stop_reason="cancel"``. Die
+        öffentliche Sicht bleibt während des Stopps ``running``; nach dem
+        Führerende endet der Auftrag ``cancelled``/``job.cancelled`` mit
+        geleertem ``stop_reason``.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        observed = {}
+        real_terminate = proc.terminate
+
+        def inspect_then_terminate():
+            with vibe_chat.JOBS_LOCK:
+                local = vibe_chat.JOBS.get(str(self.sid))
+                observed["local"] = dict(local) if isinstance(local, dict) else None
+            try:
+                observed["persisted"] = json.loads(
+                    self.job_file().read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError) as error:
+                observed["error"] = error
+            real_terminate()
+
+        proc.terminate = inspect_then_terminate
+        results = {}
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+            )
+            self.assertEqual("running", job["state"], job)
+            worker = threading.Thread(
+                target=lambda: results.setdefault("view", vibe_chat.cancel_job(self.sid)),
+                daemon=True,
+            )
+            worker.start()
+            self.assertTrue(
+                proc.terminated.wait(5), "Der Führer erhielt kein SIGTERM"
+            )
+            stopping = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stopping"
+                and snapshot.get("stop_reason") == "cancel",
+                timeout=5,
+            )
+            self.assert_no_process_local_flags(stopping)
+            self.assertEqual("stopping", stopping["state"], stopping)
+            self.assertEqual("cancel", stopping["stop_reason"], stopping)
+            public = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(public)
+            self.assertEqual("running", public["state"], public)
+            self.assertNotEqual("cancelled", public.get("code"), public)
+            self.assertNotIn("error", observed, observed)
+            local_at_signal = observed.get("local")
+            self.assertIsNotNone(local_at_signal, observed)
+            self.assert_no_process_local_flags(local_at_signal)
+            self.assertEqual("stopping", local_at_signal.get("state"), local_at_signal)
+            self.assertEqual("cancel", local_at_signal.get("stop_reason"), local_at_signal)
+            persisted_at_signal = observed.get("persisted")
+            self.assertIsNotNone(persisted_at_signal, observed)
+            self.assertEqual(
+                "running", persisted_at_signal.get("state"), persisted_at_signal
+            )
+            self.assertEqual(
+                "cancel", persisted_at_signal.get("stop_reason"), persisted_at_signal
+            )
+            proc.finish(0)
+            worker.join(5)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        view = results.get("view")
+        self.assertIsNotNone(view)
+        self.assertEqual("cancelled", view["state"], view)
+        self.assertEqual("job.cancelled", view["code"], view)
+        terminal = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "cancelled", timeout=5
+        )
+        self.assert_no_process_local_flags(terminal)
+        self.assertEqual("", terminal.get("stop_reason"), terminal)
+        data = self.wait_persisted("cancelled", "job.cancelled")
+        self.assertEqual("", data.get("stop_reason"), data)
+
+    def test_timeout_records_stopping_state_and_persists_reason_before_signal(self):
+        """Vorbedingung: Ein Auftrag läuft mit kurzem Zeitlimit und einem
+        Ersatz-Führer, dessen ``terminate`` den Zustand im Signalzeitpunkt
+        festhält.
+
+        Aktion: Das Zeitlimit abwarten und danach das Führerende melden.
+
+        Erwartung: Im Signalzeitpunkt ist der lokale Zustand ``stopping`` mit
+        ``stop_reason="timeout"`` und ohne prozesslokale Statusfelder; die Datei
+        projiziert ``state="running"`` mit ``stop_reason="timeout"``. Die
+        öffentliche Sicht bleibt während des Stopps ``running``; nach dem
+        Führerende endet der Auftrag ``error``/``job.timeout`` mit geleertem
+        ``stop_reason``.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        observed = {}
+        real_terminate = proc.terminate
+
+        def inspect_then_terminate():
+            with vibe_chat.JOBS_LOCK:
+                local = vibe_chat.JOBS.get(str(self.sid))
+                observed["local"] = dict(local) if isinstance(local, dict) else None
+            try:
+                observed["persisted"] = json.loads(
+                    self.job_file().read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError) as error:
+                observed["error"] = error
+            real_terminate()
+
+        proc.terminate = inspect_then_terminate
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.1,
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                proc.terminated.wait(5),
+                "Das Zeitlimit sendete kein SIGTERM an den Führer",
+            )
+            stopping = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stopping"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=5,
+            )
+            self.assert_no_process_local_flags(stopping)
+            self.assertEqual("stopping", stopping["state"], stopping)
+            self.assertEqual("timeout", stopping["stop_reason"], stopping)
+            public = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(public)
+            self.assertEqual("running", public["state"], public)
+            self.assertNotEqual("job.timeout", public.get("code"), public)
+            self.assertNotIn("error", observed, observed)
+            local_at_signal = observed.get("local")
+            self.assertIsNotNone(local_at_signal, observed)
+            self.assert_no_process_local_flags(local_at_signal)
+            self.assertEqual("stopping", local_at_signal.get("state"), local_at_signal)
+            self.assertEqual(
+                "timeout", local_at_signal.get("stop_reason"), local_at_signal
+            )
+            persisted_at_signal = observed.get("persisted")
+            self.assertIsNotNone(persisted_at_signal, observed)
+            self.assertEqual(
+                "running", persisted_at_signal.get("state"), persisted_at_signal
+            )
+            self.assertEqual(
+                "timeout", persisted_at_signal.get("stop_reason"), persisted_at_signal
+            )
+            proc.finish(0)
+            final = self.wait_job("error", "job.timeout", timeout=5)
+        self.assertEqual("error", final["state"], final)
+        self.assertEqual("job.timeout", final["code"], final)
+        terminal = self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "error", timeout=5
+        )
+        self.assert_no_process_local_flags(terminal)
+        self.assertEqual("", terminal.get("stop_reason"), terminal)
+        data = self.wait_persisted("error", "job.timeout")
+        self.assertEqual("", data.get("stop_reason"), data)
+
+    def test_cancel_during_active_timeout_stop_keeps_timeout_outcome(self):
+        """Vorbedingung: Das Zeitlimit hat einen Timeout-Stopp gestartet; der
+        Ersatz-Führer lebt noch und der Stopp läuft aktiv (``stopping`` mit
+        Grund ``timeout``).
+
+        Aktion: Während des aktiven Stopps ``cancel_job`` aufrufen und danach
+        das Führerende melden.
+
+        Erwartung: Der Abbruch ändert den laufenden Stopp nicht: Zustand und
+        Grund bleiben ``stopping``/``timeout``, es wird kein zweites Signal
+        gesendet, und der Auftrag endet als ``error``/``job.timeout`` statt
+        ``cancelled``.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.1,
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                proc.terminated.wait(5),
+                "Das Zeitlimit sendete kein SIGTERM an den Führer",
+            )
+            stopping = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stopping"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=5,
+            )
+            self.assert_no_process_local_flags(stopping)
+            self.assertEqual(["terminate"], proc.signals, proc.signals)
+            view = vibe_chat.cancel_job(self.sid)
+            self.assertIsNotNone(view)
+            self.assertEqual("running", view["state"], view)
+            self.assertNotEqual("cancelled", view.get("code"), view)
+            still = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stopping", timeout=5
+            )
+            self.assert_no_process_local_flags(still)
+            self.assertEqual("timeout", still.get("stop_reason"), still)
+            self.assertEqual(
+                ["terminate"],
+                proc.signals,
+                "Cancel während des aktiven Timeout-Stopps signalisierte erneut",
+            )
+            persisted = json.loads(self.job_file().read_text(encoding="utf-8"))
+            self.assertEqual("running", persisted.get("state"), persisted)
+            self.assertEqual("timeout", persisted.get("stop_reason"), persisted)
+            proc.finish(0)
+            final = self.wait_job("error", "job.timeout", timeout=5)
+        self.assertEqual("error", final["state"], final)
+        self.assertEqual("job.timeout", final["code"], final)
+        data = self.wait_persisted("error", "job.timeout")
+        self.assertEqual("", data.get("stop_reason"), data)
+
+    def test_one_lifecycle_thread_per_job_without_failed_stop_watcher(self):
+        """Vorbedingung: Der dauerhafte Spawn-Thread läuft bereits; ein
+        Timeout-Stopp scheitert unbestätigt an einem lebenden Ersatz-Führer.
+
+        Aktion: Die Thread-Erzeugung deterministisch mitschneiden und den
+        Lebenszyklus-Handle des Auftrags bis zum blockierenden fehlgeschlagenen
+        Stopp beobachten; danach das Führerende melden.
+
+        Erwartung: Genau ein Lebenszyklus-Thread je Auftrag wird erzeugt und
+        am Auftrag geführt; ein fehlgeschlagener Stopp spawnt keinen
+        zusätzlichen Watcher-Thread und signalisiert nicht erneut. Nach dem
+        späteren Führerende schließt derselbe Thread den Auftrag ab und
+        beendet sich.
+        """
+        vibe_chat._spawn_worker()
+        real_thread = threading.Thread
+        created = []
+
+        def recording_thread(*args, **kwargs):
+            target = kwargs.get("target")
+            if target is None and args:
+                target = args[0]
+            thread = real_thread(*args, **kwargs)
+            created.append((thread, target))
+            return thread
+
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        with mock.patch.object(
+            vibe_chat.threading, "Thread", side_effect=recording_thread
+        ), mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.15,
+            )
+            self.assertEqual("running", job["state"], job)
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "stop_failed"
+                and snapshot.get("stop_reason") == "timeout",
+                timeout=5,
+            )
+        self.assert_no_process_local_flags(failed)
+        self.assertEqual("stop_failed", failed["state"], failed)
+        lifecycle_thread = failed.get("lifecycle")
+        self.assertIsNotNone(
+            lifecycle_thread,
+            "Der Auftrag führt keinen Lebenszyklus-Thread-Handle: " + repr(failed),
+        )
+        lifecycle_entries = [
+            thread
+            for thread, target in created
+            if target is vibe_chat._lifecycle
+        ]
+        self.assertEqual(
+            1,
+            len(lifecycle_entries),
+            "Je Auftrag darf genau ein Lebenszyklus-Thread erzeugt werden: "
+            + repr(created),
+        )
+        self.assertIs(
+            lifecycle_entries[0],
+            lifecycle_thread,
+            "Der Auftrag verweist nicht auf seinen erzeugten Lebenszyklus-Thread",
+        )
+        self.assertTrue(
+            lifecycle_thread.is_alive(),
+            "Der fehlgeschlagene Stopp ließ den Lebenszyklus-Thread nicht weiterleben",
+        )
+        forbidden_targets = {"_watch_failed_stop", "_monitor", "_watchdog"}
+        created_targets = {
+            getattr(target, "__name__", "") for _thread, target in created
+        }
+        self.assertEqual(
+            set(),
+            created_targets & forbidden_targets,
+            "Ein entfernter Watcher-/Monitor-Thread wurde erzeugt: "
+            + repr(created_targets),
+        )
+        self.assertEqual(
+            ["terminate", "kill"],
+            proc.signals,
+            "Ein fehlgeschlagener Stopp signalisierte erneut",
+        )
+        proc.finish(0)
+        self.wait_job("error", "job.timeout", timeout=5)
+        lifecycle_thread.join(5)
+        self.assertFalse(
+            lifecycle_thread.is_alive(),
+            "Der Lebenszyklus-Thread lief nach dem Ende des Auftrags weiter",
+        )
+
+    @unittest.skipUnless(
+        os.name == "posix" and Path(os.devnull).exists(),
+        "Dauerhaft bereiter Deskriptorstrom braucht POSIX",
+    )
+    def test_timeout_executes_while_output_stream_is_continuously_ready(self):
+        """Vorbedingung: Der Ersatzprozess blockiert und sein Ausgabestrom ist
+        dauerhaft lesbar (der Lebenszyklus-Thread würde ohne Batch-Grenze
+        endlos lesen). Das Zeitlimit ist kurz.
+
+        Aktion: Auftrag starten und das Zeitlimit mit begrenzter Wartezeit
+        abwarten.
+
+        Erwartung: Der Lebenszyklus-Thread reicht die Zustandsprüfung zwischen
+        Lesebatches durch: Das Zeitlimit greift, der Prozess wird beendet und
+        der Auftrag endet ``error``/``job.timeout``.
+        """
+        proc = FakeProcess(block=True)
+        self.procs.append(proc)
+        with self.continuous_output_stream(proc):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc), timeout=0.2
+            )
+            self.assertEqual("running", job["state"], job)
+            view = self.wait_job("error", "job.timeout", timeout=2)
+            self.assertEqual("error", view["state"], view)
+            self.assertEqual("job.timeout", view["code"], view)
+            self.assertTrue(
+                proc.terminated.is_set(),
+                "Das Zeitlimit beendete den Prozess bei dauerhaftem Strom nicht",
+            )
+
+    @unittest.skipUnless(
+        os.name == "posix" and Path(os.devnull).exists(),
+        "Dauerhaft bereiter Deskriptorstrom braucht POSIX",
+    )
+    def test_cancel_completes_while_output_stream_is_continuously_ready(self):
+        """Vorbedingung: Der Ersatzprozess blockiert und sein Ausgabestrom ist
+        dauerhaft lesbar. ``cancel_job`` läuft in einem Daemon-Thread mit
+        begrenzter Wartezeit, damit der Test nie hängt.
+
+        Aktion: ``cancel_job`` aufrufen und auf die Rückkehr warten.
+
+        Erwartung: Der Lebenszyklus-Thread verlässt die Leseschleife zwischen
+        Batches, führt den Stopp aus und ``cancel_job`` kehrt rechtzeitig mit
+        ``cancelled``/``job.cancelled`` zurück.
+        """
+        proc = FakeProcess(block=True)
+        self.procs.append(proc)
+        with self.continuous_output_stream(proc):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+            )
+            self.assertEqual("running", job["state"], job)
+            result = {}
+            finished = threading.Event()
+
+            def run_cancel():
+                try:
+                    result["view"] = vibe_chat.cancel_job(self.sid)
+                except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                    result["error"] = error
+                finally:
+                    finished.set()
+
+            worker = threading.Thread(target=run_cancel, daemon=True)
+            worker.start()
+            self.addCleanup(worker.join, 2)
+            self.assertTrue(
+                finished.wait(2),
+                "cancel_job kehrte bei dauerhaft bereitem Ausgabestrom nicht zurück",
+            )
+            worker.join(2)
+            self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+            self.assertNotIn("error", result, result)
+            view = result.get("view")
+            self.assertIsNotNone(view, result)
+            self.assertEqual("cancelled", view["state"], view)
+            self.assertEqual("job.cancelled", view["code"], view)
+            self.assertTrue(proc.terminated.is_set())
+
+    @unittest.skipUnless(
+        os.name == "posix" and Path(os.devnull).exists(),
+        "Deskriptorpuffer-Test braucht POSIX",
+    )
+    def test_buffered_lines_after_batch_cap_are_delivered_without_new_data(self):
+        """Vorbedingung: Mehr als ``STREAM_BATCH_ITEMS`` kleine gültige
+        Textzeilen kommen in einem Lesechunk; danach ist der Deskriptor für
+        einen längeren Zeitraum nicht bereit (keine neuen Daten, noch kein
+        EOF).
+
+        Aktion: Auftrag starten und warten, bis alle Zeilen verarbeitet sind,
+        noch bevor EOF oder neue Daten erlaubt werden; danach EOF und
+        natürliches Prozessende melden.
+
+        Erwartung: Alle Zeilen werden in Reihenfolge genau einmal verarbeitet,
+        auch die nach der Batch-Grenze bereits im Puffer liegenden; nichts
+        bleibt bis zu neuen Daten oder EOF liegen und am EOF wird nichts zu
+        einer ungültigen Sammelzeile verschmolzen.
+        """
+        count = vibe_chat.STREAM_BATCH_ITEMS + 50
+        expected = [f"B{index:03d}" for index in range(count)]
+        payload = "".join(
+            json.dumps(
+                {
+                    "type": "text",
+                    "part": {"text": text},
+                    "sessionID": "ses_batch",
+                }
+            )
+            + "\n"
+            for text in expected
+        ).encode("utf-8")
+        stream = DescriptorStream()
+        proc = ControlledLeader()
+        self.procs.append(proc)
+        previous = proc.stdout
+        proc.stdout = stream
+        chunk_sent = threading.Event()
+        eof_allowed = threading.Event()
+
+        def fake_select(readers, _writers, _errors, _timeout):
+            if eof_allowed.is_set() or not chunk_sent.is_set():
+                return (list(readers), [], [])
+            return ([], [], [])
+
+        def fake_read(_fd, _size):
+            if not chunk_sent.is_set():
+                chunk_sent.set()
+                return payload
+            if eof_allowed.is_set():
+                return b""
+            return b""
+
+        def transcript_texts():
+            record = vibe_chat.load_session(self.runtime, self.sid)
+            if not record:
+                return []
+            return [message["text"] for message in record["messages"]]
+
+        try:
+            with mock.patch.object(
+                vibe_chat.select, "select", side_effect=fake_select
+            ), mock.patch.object(
+                vibe_chat.os, "read", side_effect=fake_read
+            ):
+                job = vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+                )
+                self.assertEqual("running", job["state"], job)
+                deadline = time.monotonic() + 2
+                texts = []
+                while time.monotonic() < deadline:
+                    texts = transcript_texts()
+                    if len(texts) >= len(expected):
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(
+                    expected,
+                    texts,
+                    "Zeilen nach der Batch-Grenze blieben im Puffer zurück oder "
+                    "wurden nicht in Reihenfolge verarbeitet",
+                )
+                view = vibe_chat.job_view(self.runtime, self.sid)
+                self.assertEqual("ses_batch", view.get("session"), view)
+                eof_allowed.set()
+                proc.finish(0)
+                done = self.wait_job("done", "", timeout=2)
+                self.assertEqual("done", done["state"], done)
+                self.assertEqual(
+                    expected,
+                    transcript_texts(),
+                    "Am EOF wurden gepufferte Zeilen verschmolzen oder doppelt "
+                    "verarbeitet",
+                )
+        finally:
+            eof_allowed.set()
+            with vibe_chat.JOBS_LOCK:
+                local = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                thread = None
+                if isinstance(local, dict):
+                    if local.get("state") not in ("done", "error", "cancelled"):
+                        local["state"] = "cancelled"
+                        local["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in local.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    thread = local.get("lifecycle")
+            for event in events:
+                event.set()
+            if thread is not None:
+                thread.join(2)
+            proc.stdout = previous
+            stream.close()
+
+    @unittest.skipUnless(
+        os.name == "posix" and Path(os.devnull).exists(),
+        "Deskriptorgrenztest braucht POSIX",
+    )
+    def test_job_stream_descriptor_enforces_max_line_bytes_boundaries(self):
+        """Vorbedingung: Ein Deskriptorstrom liefert je eine einzelne
+        Textzeile knapp unter, genau an und knapp über
+        ``STREAM_MAX_LINE_BYTES``.
+
+        Aktion: ``_JobStream.read_lines`` bis EOF/Fehler leeren.
+
+        Erwartung: Zeilen unterhalb und genau am Limit werden akzeptiert;
+        eine Zeile über dem Limit setzt einen Stromfehler und wird nicht als
+        Ereigniszeile geliefert.
+        """
+        limit = vibe_chat.STREAM_MAX_LINE_BYTES
+        cases = (
+            ("below", limit - 1, False),
+            ("at", limit, False),
+            ("above", limit + 1, True),
+        )
+        for label, length, expect_error in cases:
+            with self.subTest(case=label):
+                line = text_event_line_of_length(length)
+                payload = (line + "\n").encode("utf-8")
+                stream = DescriptorStream()
+                try:
+                    proc = FakeProcess()
+                    proc.stdout = stream
+                    consumed = {"pos": 0}
+
+                    def fake_select(readers, _writers, _errors, _timeout):
+                        return (list(readers), [], [])
+
+                    def fake_read(_fd, size):
+                        pos = consumed["pos"]
+                        if pos >= len(payload):
+                            return b""
+                        end = min(len(payload), pos + max(1, size))
+                        consumed["pos"] = end
+                        return payload[pos:end]
+
+                    with mock.patch.object(
+                        vibe_chat.select, "select", side_effect=fake_select
+                    ), mock.patch.object(
+                        vibe_chat.os, "read", side_effect=fake_read
+                    ):
+                        job_stream = vibe_chat._JobStream(proc)
+                        collected = []
+                        deadline = time.monotonic() + 2
+                        while time.monotonic() < deadline:
+                            collected.extend(job_stream.read_lines())
+                            if job_stream.eof or job_stream.error is not None:
+                                break
+                        if expect_error:
+                            self.assertIsNotNone(
+                                job_stream.error,
+                                "Zeile über STREAM_MAX_LINE_BYTES wurde akzeptiert",
+                            )
+                            self.assertEqual(
+                                [],
+                                [item for item in collected if len(item) > limit],
+                                "Übergroße Zeile wurde weitergegeben: "
+                                + repr([len(item) for item in collected]),
+                            )
+                        else:
+                            self.assertIsNone(job_stream.error, job_stream.error)
+                            self.assertIn(
+                                line,
+                                collected,
+                                "Zeile innerhalb des Limits wurde verworfen",
+                            )
+                            self.assertEqual(
+                                1,
+                                len([item for item in collected if len(item) == length]),
+                                "Zeile am Limit wurde nicht genau einmal geliefert",
+                            )
+                finally:
+                    stream.close()
+
+    def test_job_stream_queue_enforces_max_line_bytes_boundaries(self):
+        """Vorbedingung: Ein nicht-deskriptorbasierter Zeileniterator (Queue-
+        Pfad) liefert je eine einzelne Textzeile knapp unter, genau an und
+        knapp über ``STREAM_MAX_LINE_BYTES``.
+
+        Aktion: ``_JobStream.read_lines`` bis EOF/Fehler leeren.
+
+        Erwartung: Auch auf dem Queue-Pfad werden Zeilen unterhalb und genau
+        am Limit akzeptiert; eine Zeile über dem Limit setzt einen Stromfehler
+        und wird nicht als Ereigniszeile geliefert.
+        """
+        limit = vibe_chat.STREAM_MAX_LINE_BYTES
+        cases = (
+            ("below", limit - 1, False),
+            ("at", limit, False),
+            ("above", limit + 1, True),
+        )
+        for label, length, expect_error in cases:
+            with self.subTest(case=label):
+                line = text_event_line_of_length(length)
+                proc = FakeProcess(lines=[line])
+                job_stream = vibe_chat._JobStream(proc)
+                collected = []
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    collected.extend(job_stream.read_lines())
+                    if job_stream.eof or job_stream.error is not None:
+                        break
+                    time.sleep(0.005)
+                if expect_error:
+                    self.assertIsNotNone(
+                        job_stream.error,
+                        "Queue-Pfad akzeptierte eine Zeile über STREAM_MAX_LINE_BYTES",
+                    )
+                    self.assertEqual(
+                        [],
+                        [item for item in collected if len(item) > limit],
+                        "Übergroße Zeile wurde auf dem Queue-Pfad weitergegeben: "
+                        + repr([len(item) for item in collected]),
+                    )
+                else:
+                    self.assertIsNone(job_stream.error, job_stream.error)
+                    self.assertIn(
+                        line,
+                        collected,
+                        "Queue-Zeile innerhalb des Limits wurde verworfen",
+                    )
+                    self.assertEqual(
+                        1,
+                        len([item for item in collected if len(item) == length]),
+                        "Queue-Zeile am Limit wurde nicht genau einmal geliefert",
+                    )
+
+    def test_job_stream_crlf_line_limit_is_consistent_for_descriptor_and_queue(self):
+        """Vorbedingung: Textzeilen mit CRLF-Terminator liegen knapp unter und
+        genau an ``STREAM_MAX_LINE_BYTES`` (gemessen ohne das eine CRLF).
+
+        Aktion: Denselben Zeileninhalt über den Deskriptor- und den Queue-Pfad
+        lesen; zusätzlich eine CRLF-Zeile mit einem Byte über dem Limit.
+
+        Erwartung: Zeilen unterhalb und genau am Limit werden auf beiden
+        Pfaden akzeptiert und mit unverändertem Inhalt geliefert; eine CRLF-
+        Zeile über dem Limit setzt auf beiden Pfaden einen Stromfehler und
+        wird nicht ausgeliefert.
+        """
+        limit = vibe_chat.STREAM_MAX_LINE_BYTES
+        for label, content_length, accept in (
+            ("below", limit - 1, True),
+            ("at", limit, True),
+            ("above", limit + 1, False),
+        ):
+            with self.subTest(case=label):
+                content = text_event_line_of_length(content_length)
+                wire = content + "\r\n"
+                descriptor_stream, descriptor_lines = self.read_descriptor_job_stream(
+                    wire.encode("utf-8")
+                )
+                queue_stream, queue_lines = self.read_queue_job_stream(wire)
+                if accept:
+                    self.assertIsNone(descriptor_stream.error, descriptor_stream.error)
+                    self.assertIsNone(queue_stream.error, queue_stream.error)
+                    self.assertEqual(1, len(descriptor_lines), descriptor_lines)
+                    self.assertEqual(1, len(queue_lines), queue_lines)
+                    self.assertEqual(
+                        content, descriptor_lines[0].rstrip("\r\n")
+                    )
+                    self.assertEqual(content, queue_lines[0].rstrip("\r\n"))
+                else:
+                    self.assertIsNotNone(
+                        descriptor_stream.error,
+                        "Deskriptor-Pfad akzeptierte eine CRLF-Zeile über dem Limit",
+                    )
+                    self.assertIsNotNone(
+                        queue_stream.error,
+                        "Queue-Pfad akzeptierte eine CRLF-Zeile über dem Limit",
+                    )
+                    self.assertEqual([], descriptor_lines, descriptor_lines)
+                    self.assertEqual([], queue_lines, queue_lines)
+
+    def test_job_stream_rejects_over_limit_line_with_multiple_trailing_carriage_returns(self):
+        """Vorbedingung: Eine gültige JSON-Textzeile knapp unter dem Limit
+        wird vor dem ``\\n`` mit vielen zusätzlichen ``\\r`` aufgefüllt, so
+        dass sie insgesamt über ``STREAM_MAX_LINE_BYTES`` liegt.
+
+        Aktion: Die Zeile über den Deskriptor- und den Queue-Pfad lesen.
+
+        Erwartung: Nur das eigentliche Zeilenende (ein ``\\n`` und höchstens
+        ein ``\\r``) wird abgezogen; die übrigen Bytes zählen. Beide Pfade
+        melden einen Stromfehler und liefern die übergroße Zeile nicht aus.
+        """
+        limit = vibe_chat.STREAM_MAX_LINE_BYTES
+        content = text_event_line_of_length(limit - 100)
+        wire = content + "\r" * 200 + "\n"
+        self.assertGreater(len(wire[:-1].encode("utf-8")), limit)
+        self.assertGreater(len(wire[:-1][:-1].encode("utf-8")), limit)
+        descriptor_stream, descriptor_lines = self.read_descriptor_job_stream(
+            wire.encode("utf-8")
+        )
+        queue_stream, queue_lines = self.read_queue_job_stream(wire)
+        self.assertIsNotNone(
+            descriptor_stream.error,
+            "Deskriptor-Pfad akzeptierte die mit CR aufgeblähte Zeile",
+        )
+        self.assertIsNotNone(
+            queue_stream.error,
+            "Queue-Pfad entfernte beliebig viele CRs und akzeptierte die "
+            "übergroße Zeile",
+        )
+        self.assertEqual([], descriptor_lines, descriptor_lines)
+        self.assertEqual([], queue_lines, queue_lines)
+
+    def test_oversized_queue_event_fails_job_without_processing_line(self):
+        """Vorbedingung: Der Queue-Pfad liefert eine gültige Textzeile, die
+        eine Byte über ``STREAM_MAX_LINE_BYTES`` lang ist und einen Sentinel
+        trägt; der Prozess endet mit Code 0.
+
+        Aktion: Auftrag starten und das Ergebnis abwarten.
+
+        Erwartung: Der Stromfehler beendet den Auftrag fail-closed als
+        ``error``/``job.failed``; die übergroße Zeile erreicht die
+        Ereignisverarbeitung nicht und der Sentinel landet nicht im
+        Sitzungsverlauf.
+        """
+        sentinel = "RIESIGES-EREIGNIS"
+        oversized = text_event_line_of_length(
+            vibe_chat.STREAM_MAX_LINE_BYTES + 1, sentinel
+        )
+        proc = FakeProcess(lines=[oversized + "\n"], code=0)
+        self.procs.append(proc)
+        spawn = FakePopen(proc)
+        vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+        view = self.wait_job("error", "job.failed", timeout=2)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
+        record = vibe_chat.load_session(self.runtime, self.sid)
+        stored = json.dumps(record or {}, ensure_ascii=False)
+        self.assertNotIn(
+            sentinel,
+            stored,
+            "Übergroße Zeile wurde trotz Stromfehler verarbeitet",
+        )
+
+    def test_continuous_queue_production_stays_bounded_and_allows_timeout(self):
+        """Vorbedingung: Ein nicht-deskriptorbasierter Ausgabestrom liefert
+        endlos kleine Zeilen; das Zeitlimit ist kurz.
+
+        Aktion: ``_JobStream`` und den Lebenszyklus-Thread beobachten, das
+        Zeitlimit abwarten und danach den Pump-Thread prüfen.
+
+        Erwartung: Die Pump-Warteschlange ist auf ``STREAM_QUEUE_MAX=100``
+        begrenzt (``maxsize`` gesetzt, ``qsize`` nie darüber); das Zeitlimit
+        greift trotz Endlosausgabe rechtzeitig, der Auftrag endet
+        ``error``/``job.timeout`` und der Pump-Thread stoppt danach.
+        """
+        vibe_chat._spawn_worker()
+        iterator_stream = InfiniteLineStream(delay=0.001)
+        self.addCleanup(iterator_stream.stop.set)
+        proc = FakeProcess(block=True)
+        proc.stdout = iterator_stream
+        self.procs.append(proc)
+        holders = {"stream": None, "lifecycle": None, "pump": None}
+        created_streams = []
+        pump_ready = threading.Event()
+        real_job_stream = vibe_chat._JobStream
+        real_thread = threading.Thread
+
+        def recording_job_stream(proc_arg):
+            stream_obj = real_job_stream(proc_arg)
+            created_streams.append(stream_obj)
+            holders["stream"] = stream_obj
+            return stream_obj
+
+        def recording_thread(*args, **kwargs):
+            target = kwargs.get("target")
+            if target is None and args:
+                target = args[0]
+            thread = real_thread(*args, **kwargs)
+            if getattr(target, "__name__", "") != "_lifecycle":
+                holders["pump"] = thread
+                pump_ready.set()
+            return thread
+
+        def cleanup():
+            iterator_stream.stop.set()
+            stream_obj = holders.get("stream")
+            if stream_obj is not None:
+                close = getattr(stream_obj, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - Test-Cleanup
+                        pass
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                lifecycle = holders.get("lifecycle")
+                if isinstance(job, dict):
+                    if job.get("state") not in ("done", "error", "cancelled"):
+                        job["state"] = "cancelled"
+                        job["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in job.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    if lifecycle is None:
+                        lifecycle = job.get("lifecycle")
+            for event in events:
+                event.set()
+            if lifecycle is not None:
+                lifecycle.join(2)
+            pump = holders.get("pump")
+            if pump is not None:
+                pump.join(2)
+
+        self.addCleanup(cleanup)
+        with mock.patch.object(
+            vibe_chat, "_JobStream", side_effect=recording_job_stream
+        ), mock.patch.object(
+            vibe_chat.threading, "Thread", side_effect=recording_thread
+        ):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.2,
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                pump_ready.wait(2), "Der Queue-Pump-Thread wurde nicht gestartet"
+            )
+            with vibe_chat.JOBS_LOCK:
+                holders["lifecycle"] = (
+                    vibe_chat.JOBS.get(str(self.sid)) or {}
+                ).get("lifecycle")
+            self.assertEqual(
+                100,
+                getattr(vibe_chat, "STREAM_QUEUE_MAX", None),
+                "Modulkonstante STREAM_QUEUE_MAX fehlt oder ist nicht 100",
+            )
+            stream_obj = holders["stream"]
+            self.assertIsNotNone(stream_obj, "Der Auftrag legte keinen JobStream an")
+            self.assertEqual(
+                vibe_chat.STREAM_QUEUE_MAX,
+                stream_obj.queue.maxsize,
+                "Die Queue des Nicht-Deskriptor-Pfads ist nicht begrenzt",
+            )
+            self.assertLessEqual(
+                stream_obj.queue.qsize(),
+                vibe_chat.STREAM_QUEUE_MAX,
+                "Die Queue überschreitet ihre Kapazität",
+            )
+        view = self.wait_job("error", "job.timeout", timeout=2)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.timeout", view["code"], view)
+        pump = holders.get("pump")
+        self.assertIsNotNone(pump, "Der Pump-Thread wurde nicht beobachtet")
+        deadline = time.monotonic() + 2
+        while pump.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(
+            pump.is_alive(),
+            "Der Pump-Thread lief nach dem Timeout-Ende weiter",
+        )
+        self.assertLessEqual(
+            holders["stream"].queue.qsize(),
+            vibe_chat.STREAM_QUEUE_MAX,
+        )
+
+    def test_continuous_queue_production_stays_bounded_and_allows_cancel(self):
+        """Vorbedingung: Ein nicht-deskriptorbasierter Ausgabestrom liefert
+        endlos kleine Zeilen.
+
+        Aktion: ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
+        aufrufen und danach den Pump-Thread prüfen.
+
+        Erwartung: Die Queue bleibt auf ``STREAM_QUEUE_MAX=100`` begrenzt,
+        ``cancel_job`` kehrt rechtzeitig mit ``cancelled``/``job.cancelled``
+        zurück und der Pump-Thread stoppt danach.
+        """
+        vibe_chat._spawn_worker()
+        iterator_stream = InfiniteLineStream(delay=0.001)
+        self.addCleanup(iterator_stream.stop.set)
+        proc = FakeProcess(block=True)
+        proc.stdout = iterator_stream
+        self.procs.append(proc)
+        holders = {"stream": None, "lifecycle": None, "pump": None}
+        pump_ready = threading.Event()
+        real_job_stream = vibe_chat._JobStream
+        real_thread = threading.Thread
+
+        def recording_job_stream(proc_arg):
+            stream_obj = real_job_stream(proc_arg)
+            holders["stream"] = stream_obj
+            return stream_obj
+
+        def recording_thread(*args, **kwargs):
+            target = kwargs.get("target")
+            if target is None and args:
+                target = args[0]
+            thread = real_thread(*args, **kwargs)
+            if getattr(target, "__name__", "") != "_lifecycle":
+                holders["pump"] = thread
+                pump_ready.set()
+            return thread
+
+        def cleanup():
+            iterator_stream.stop.set()
+            stream_obj = holders.get("stream")
+            if stream_obj is not None:
+                close = getattr(stream_obj, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - Test-Cleanup
+                        pass
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                lifecycle = holders.get("lifecycle")
+                if isinstance(job, dict):
+                    if job.get("state") not in ("done", "error", "cancelled"):
+                        job["state"] = "cancelled"
+                        job["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in job.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    if lifecycle is None:
+                        lifecycle = job.get("lifecycle")
+            for event in events:
+                event.set()
+            if lifecycle is not None:
+                lifecycle.join(2)
+            pump = holders.get("pump")
+            if pump is not None:
+                pump.join(2)
+
+        self.addCleanup(cleanup)
+        with mock.patch.object(
+            vibe_chat, "_JobStream", side_effect=recording_job_stream
+        ), mock.patch.object(
+            vibe_chat.threading, "Thread", side_effect=recording_thread
+        ):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                pump_ready.wait(2), "Der Queue-Pump-Thread wurde nicht gestartet"
+            )
+            with vibe_chat.JOBS_LOCK:
+                holders["lifecycle"] = (
+                    vibe_chat.JOBS.get(str(self.sid)) or {}
+                ).get("lifecycle")
+            self.assertEqual(
+                100,
+                getattr(vibe_chat, "STREAM_QUEUE_MAX", None),
+                "Modulkonstante STREAM_QUEUE_MAX fehlt oder ist nicht 100",
+            )
+            stream_obj = holders["stream"]
+            self.assertIsNotNone(stream_obj, "Der Auftrag legte keinen JobStream an")
+            self.assertEqual(
+                vibe_chat.STREAM_QUEUE_MAX,
+                stream_obj.queue.maxsize,
+                "Die Queue des Nicht-Deskriptor-Pfads ist nicht begrenzt",
+            )
+            self.assertLessEqual(
+                stream_obj.queue.qsize(),
+                vibe_chat.STREAM_QUEUE_MAX,
+                "Die Queue überschreitet ihre Kapazität",
+            )
+        result = {}
+        finished = threading.Event()
+
+        def run_cancel():
+            try:
+                result["view"] = vibe_chat.cancel_job(self.sid)
+            except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                result["error"] = error
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=run_cancel, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.assertTrue(
+            finished.wait(2),
+            "cancel_job wurde durch die endlose Queue-Produktion blockiert",
+        )
+        worker.join(2)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        self.assertNotIn("error", result, result)
+        view = result.get("view")
+        self.assertIsNotNone(view, result)
+        self.assertEqual("cancelled", view["state"], view)
+        self.assertEqual("job.cancelled", view["code"], view)
+        pump = holders.get("pump")
+        self.assertIsNotNone(pump, "Der Pump-Thread wurde nicht beobachtet")
+        deadline = time.monotonic() + 2
+        while pump.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(
+            pump.is_alive(),
+            "Der Pump-Thread lief nach dem Abbruch weiter",
+        )
+
+    def test_oversized_queue_line_stops_pump_and_keeps_queue_bounded(self):
+        """Vorbedingung: Ein nicht-deskriptorbasierter Strom liefert zuerst
+        eine übergroße Zeile und danach endlos kleine Zeilen; der Prozess ist
+        beendet.
+
+        Aktion: Auftrag starten, der Queue-Pump- und der Lebenszyklus-Thread
+        beobachten und bis zum Terminalzustand warten.
+
+        Erwartung: Der Consumer meldet einen Stromfehler/EOF, die übergroße
+        Zeile wird nicht ausgeliefert oder verarbeitet, der Auftrag endet
+        ``error``/``job.failed``, die Queue bleibt auf
+        ``STREAM_QUEUE_MAX`` begrenzt und der Pump-Thread beendet sich; der
+        Generator-Zähler steigt danach nicht mehr.
+        """
+        vibe_chat._spawn_worker()
+        sentinel = "RIESIGES-QUEUE-EREIGNIS"
+        oversized = text_event_line_of_length(
+            vibe_chat.STREAM_MAX_LINE_BYTES + 1, sentinel
+        )
+        iterator_stream = InfiniteLineStream(first=oversized, delay=0.001)
+        self.addCleanup(iterator_stream.stop.set)
+        proc = FakeProcess(code=0)
+        proc.stdout = iterator_stream
+        self.procs.append(proc)
+        holders = {"stream": None, "lifecycle": None, "pump": None}
+        pump_ready = threading.Event()
+        real_job_stream = vibe_chat._JobStream
+        real_thread = threading.Thread
+
+        def recording_job_stream(proc_arg):
+            stream_obj = real_job_stream(proc_arg)
+            holders["stream"] = stream_obj
+            return stream_obj
+
+        def recording_thread(*args, **kwargs):
+            target = kwargs.get("target")
+            if target is None and args:
+                target = args[0]
+            thread = real_thread(*args, **kwargs)
+            if getattr(target, "__name__", "") != "_lifecycle":
+                holders["pump"] = thread
+                pump_ready.set()
+            return thread
+
+        def cleanup():
+            iterator_stream.stop.set()
+            stream_obj = holders.get("stream")
+            if stream_obj is not None:
+                close = getattr(stream_obj, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - Test-Cleanup
+                        pass
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                lifecycle = holders.get("lifecycle")
+                if isinstance(job, dict):
+                    if job.get("state") not in ("done", "error", "cancelled"):
+                        job["state"] = "cancelled"
+                        job["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in job.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    if lifecycle is None:
+                        lifecycle = job.get("lifecycle")
+            for event in events:
+                event.set()
+            if lifecycle is not None:
+                lifecycle.join(2)
+            pump = holders.get("pump")
+            if pump is not None:
+                pump.join(2)
+
+        self.addCleanup(cleanup)
+        with mock.patch.object(
+            vibe_chat, "_JobStream", side_effect=recording_job_stream
+        ), mock.patch.object(
+            vibe_chat.threading, "Thread", side_effect=recording_thread
+        ):
+            vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+            )
+            self.assertTrue(
+                pump_ready.wait(2), "Der Queue-Pump-Thread wurde nicht gestartet"
+            )
+            with vibe_chat.JOBS_LOCK:
+                holders["lifecycle"] = (
+                    vibe_chat.JOBS.get(str(self.sid)) or {}
+                ).get("lifecycle")
+        view = self.wait_job("error", "job.failed", timeout=2)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
+        stream_obj = holders["stream"]
+        self.assertIsNotNone(stream_obj)
+        self.assertIsNotNone(
+            stream_obj.error,
+            "Der Consumer meldete keinen Stromfehler für die übergroße Zeile",
+        )
+        self.assertTrue(stream_obj.eof, "Der Consumer setzte kein EOF")
+        record = vibe_chat.load_session(self.runtime, self.sid)
+        stored = json.dumps(record or {}, ensure_ascii=False)
+        self.assertNotIn(
+            sentinel,
+            stored,
+            "Die übergroße Zeile wurde trotz Stromfehler verarbeitet",
+        )
+        pump = holders.get("pump")
+        self.assertIsNotNone(pump, "Der Pump-Thread wurde nicht beobachtet")
+        pump.join(2)
+        self.assertFalse(
+            pump.is_alive(),
+            "Der Pump-Thread lief nach dem Consumer-Stromfehler weiter",
+        )
+        calls_after = iterator_stream.calls
+        time.sleep(0.05)
+        self.assertEqual(
+            calls_after,
+            iterator_stream.calls,
+            "Der Generator wurde nach dem Consumer-Stromfehler weiter ausgelesen",
+        )
+        self.assertEqual(
+            100,
+            getattr(vibe_chat, "STREAM_QUEUE_MAX", None),
+            "Modulkonstante STREAM_QUEUE_MAX fehlt oder ist nicht 100",
+        )
+        self.assertEqual(
+            vibe_chat.STREAM_QUEUE_MAX,
+            stream_obj.queue.maxsize,
+            "Die Queue des Nicht-Deskriptor-Pfads ist nicht begrenzt",
+        )
+        self.assertLessEqual(
+            stream_obj.queue.qsize(),
+            vibe_chat.STREAM_QUEUE_MAX,
+            "Die Queue wuchs über ihre Kapazität",
         )
 
     @unittest.skipUnless(
@@ -3368,8 +5098,10 @@ class ChatJobTest(unittest.TestCase):
                     "agent_pid",
                     "agent_pgid",
                     "progress",
+                    "stop_reason",
                 ):
                     self.assertIn(field, data, "Feld fehlt in der Auftragsdatei: " + field)
+                self.assertEqual("", data.get("stop_reason"), data)
                 self.assertNotIn("proc", data, "Das Prozessobjekt wurde persistiert")
                 self.assertEqual(2, data.get("schema_version"), data)
                 self.assertEqual("default", data["timeout_source"])
@@ -5024,6 +6756,637 @@ class ChatJobTest(unittest.TestCase):
                 "Trotz unbestätigtem Prozessende wurde ein Ersatz gestartet",
             )
 
+    def test_cancel_without_lifecycle_thread_after_unpersisted_start_does_not_hang(self):
+        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
+        scheitert nach dem Spawn eines unbestätigbaren Prozesses; der Auftrag
+        bleibt lokal blockierend ``running`` ohne Lebenszyklus-Thread. Danach
+        sind Schreibvorgänge wieder möglich.
+
+        Aktion: ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
+        aufrufen, ohne den Test hängen zu lassen.
+
+        Erwartung: ``cancel_job`` kehrt rechtzeitig zurück und meldet den
+        fehlgeschlagenen Stopp (öffentlich ``running``, ``job.stop_failed``,
+        Grund ``cancel``) statt auf ein nie gesetztes Stopp-Ende zu warten.
+        """
+        def release_job_events():
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = [
+                    value
+                    for value in (job or {}).values()
+                    if isinstance(value, threading.Event)
+                ]
+            for event in events:
+                event.set()
+
+        self.addCleanup(release_job_events)
+        proc = UnconfirmableProcess()
+        spawn = FakePopen(proc)
+        with self.fail_job_file_writes(), mock.patch.object(
+            vibe_chat, "STOP_GRACE", 0.05
+        ):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+            self.assertEqual(1, len(spawn.calls), "Der Start erreichte den Spawn nicht")
+            self.assertTrue(
+                proc.terminated.is_set(),
+                "Der Prozess wurde beim Persistenzfehler nicht beendet",
+            )
+            self.assertTrue(
+                proc.killed.is_set(),
+                "Die fehlgeschlagene Beendigung wurde nicht eskaliert",
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertNotEqual("job.failed", job.get("code"), job)
+            local = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(local)
+            self.assertEqual("running", local["state"], local)
+            self.assertNotEqual("job.failed", local.get("code"), local)
+
+        result = {}
+        finished = threading.Event()
+
+        def run_cancel():
+            try:
+                result["view"] = vibe_chat.cancel_job(self.sid)
+            except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                result["error"] = error
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=run_cancel, daemon=True)
+        worker.start()
+        self.assertTrue(
+            finished.wait(2),
+            "cancel_job wartete ohne Lebenszyklus-Thread auf ein nie gesetztes "
+            "Stopp-Ende",
+        )
+        worker.join(2)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        self.assertNotIn("error", result, result)
+        view = result.get("view")
+        self.assertIsNotNone(view, result)
+        self.assertEqual("running", view["state"], view)
+        self.assertEqual("job.stop_failed", view.get("code"), view)
+        self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
+
+    def test_lifecycle_thread_start_failure_fails_closed_without_hanging_cancel(self):
+        """Vorbedingung: Der dauerhafte Spawn-Thread läuft; ``Thread.start``
+        des Lebenszyklus-Threads wirft beim Start einen Betriebsfehler.
+
+        Aktion: ``start_job`` mit einem bestätigbaren Ersatzprozess starten und
+        danach ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
+        aufrufen.
+
+        Erwartung: Der Start schließt fail-closed ab: Der Prozess wird beendet
+        und der Auftrag endet terminal ``error``/``job.failed`` (oder wird
+        vollständig verworfen), ohne einen aktiven Lebenszyklus-Handle
+        vorzutäuschen. Ein anschließendes ``cancel_job`` kehrt rechtzeitig
+        zurück und meldet keinen laufenden Auftrag.
+        """
+        vibe_chat._spawn_worker()
+
+        class FailingThread:
+            def __init__(self, target=None, args=(), kwargs=None, daemon=None, name=None):
+                self.target = target
+                self.args = args
+                self.kwargs = kwargs or {}
+                self.daemon = daemon
+                self.name = name or ""
+
+            def start(self):
+                raise RuntimeError("Threadstart fehlgeschlagen")
+
+            def is_alive(self):
+                return False
+
+            def join(self, timeout=None):
+                return None
+
+        proc = FakeProcess(block=True)
+        self.procs.append(proc)
+        spawn = FakePopen(proc)
+        result = None
+        raised = None
+        with mock.patch.object(
+            vibe_chat.threading, "Thread", FailingThread
+        ), mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            try:
+                result = vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=spawn
+                )
+            except Exception as error:  # noqa: BLE001 - Startfehler wird geprüft
+                raised = error
+        self.assertTrue(
+            proc.terminated.is_set(),
+            "Der Prozess lief nach fehlgeschlagenem Threadstart weiter ("
+            + repr(raised)
+            + ")",
+        )
+        with vibe_chat.JOBS_LOCK:
+            local = dict(vibe_chat.JOBS.get(str(self.sid)) or {})
+        if local:
+            self.assertEqual("error", local.get("state"), local)
+            self.assertEqual("job.failed", local.get("code"), local)
+            handle = local.get("lifecycle")
+            if handle is not None:
+                self.assertFalse(
+                    handle.is_alive(), "Lebenszyklus-Handle täuscht einen Lauf vor"
+                )
+        if result is not None:
+            self.assertEqual("error", result.get("state"), result)
+            self.assertEqual("job.failed", result.get("code"), result)
+
+        cancel_result = {}
+        finished = threading.Event()
+
+        def run_cancel():
+            try:
+                cancel_result["view"] = vibe_chat.cancel_job(self.sid)
+            except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                cancel_result["error"] = error
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=run_cancel, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.assertTrue(
+            finished.wait(2),
+            "cancel_job hing nach fehlgeschlagenem Threadstart",
+        )
+        worker.join(2)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        self.assertNotIn("error", cancel_result, cancel_result)
+        cancel_view = cancel_result.get("view")
+        if cancel_view is not None:
+            self.assertNotIn(
+                cancel_view.get("state"),
+                ("running", "stopping", "stop_failed"),
+                cancel_view,
+            )
+
+    def test_unexpected_lifecycle_exception_fails_closed_without_hanging_cancel(self):
+        """Vorbedingung: Ein bestätigbarer Ersatzprozess mit echtem
+        Ausgabedeskriptor; das Lesen der Ausgabe wirft eine unerwartete
+        Ausnahme (kein ``OSError``), die der Lebenszyklus-Thread behandeln
+        muss.
+
+        Aktion: Auftrag starten, die Ausnahme auslösen lassen und danach
+        ``cancel_job`` in einem Daemon-Thread mit begrenzter Wartezeit
+        aufrufen.
+
+        Erwartung: Der Auftrag bleibt nicht ohne funktionierenden Lebenszyklus
+        hängen. Da der Prozess bestätigt beendet werden kann, schließt der
+        fail-closed-Pfad ihn terminal als ``error``/``job.failed`` ab; ein
+        späteres ``cancel_job`` kehrt rechtzeitig mit diesem Endzustand zurück.
+        """
+        vibe_chat._spawn_worker()
+        stream = DescriptorStream()
+        self.addCleanup(stream.close)
+        proc = FakeProcess(block=True)
+        proc.stdout = stream
+        self.procs.append(proc)
+        spawn = FakePopen(proc)
+        read_failed = threading.Event()
+        thread_errors = []
+        worker_holder = {"thread": None}
+
+        def failing_read(_fd, _size):
+            read_failed.set()
+            raise RuntimeError("unerwarteter Lesefehler")
+
+        def record_thread_error(args):
+            thread_errors.append(args.exc_value)
+
+        def cleanup():
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                lifecycle = None
+                if isinstance(job, dict):
+                    if job.get("state") not in ("done", "error", "cancelled"):
+                        job["state"] = "cancelled"
+                        job["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in job.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    lifecycle = job.get("lifecycle")
+            for event in events:
+                event.set()
+            if lifecycle is not None:
+                lifecycle.join(2)
+            worker = worker_holder.get("thread")
+            if worker is not None:
+                worker.join(2)
+
+        self.addCleanup(cleanup)
+        with mock.patch.object(threading, "excepthook", record_thread_error), \
+                mock.patch.object(
+                    vibe_chat.select,
+                    "select",
+                    return_value=([stream.fd], [], []),
+                ), \
+                mock.patch.object(
+                    vibe_chat.os, "read", side_effect=failing_read
+                ), mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                read_failed.wait(2),
+                "Der Lebenszyklus-Thread begann das Lesen nicht",
+            )
+            result = {}
+            finished = threading.Event()
+
+            def run_cancel():
+                try:
+                    result["view"] = vibe_chat.cancel_job(self.sid)
+                except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                    result["error"] = error
+                finally:
+                    finished.set()
+
+            worker = threading.Thread(target=run_cancel, daemon=True)
+            worker_holder["thread"] = worker
+            worker.start()
+            self.assertTrue(
+                finished.wait(2),
+                "cancel_job hing nach unerwarteter Lebenszyklus-Ausnahme",
+            )
+            worker.join(2)
+            self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+            self.assertNotIn("error", result, result)
+            view = result.get("view")
+            self.assertIsNotNone(view, result)
+            self.assertEqual("error", view.get("state"), view)
+            self.assertEqual("job.failed", view.get("code"), view)
+            self.assertTrue(
+                proc.terminated.is_set(),
+                "Fail-closed nach Lebenszyklus-Ausnahme beendete den Prozess nicht",
+            )
+
+    def test_unconfirmed_fail_closed_retires_attempt_without_clobbering_cancel_takeover(self):
+        """Vorbedingung: Der Lebenszyklus-Thread stirbt an einer unerwarteten
+        Leseausnahme (unbestätigbarer Prozess, ``_stop_confirmed`` im
+        fail-closed-Stopp wird angehalten und liefert ``False``). Während
+        dieses Stoppversuchs übernimmt ein ``cancel_job`` den Auftrag.
+
+        Aktion: Den fail-closed-Stopp freigeben und danach einen weiteren
+        ``cancel_job``-Aufruf ausführen.
+
+        Erwartung: Fail-closed behindert den Takeover nicht: Es überschreibt
+        weder den neuen ``stop_reason="cancel"`` noch den Stoppzustand mit
+        einem veralteten Grund; der Takeover endet konkret blockierend
+        ``stop_failed`` mit Grund ``cancel`` (oder bereits terminal
+        ``cancelled``, falls ``cancel_job`` den Lebenszyklus-Handle schon als
+        beendet sieht und synchron stoppt), ohne ``stopping`` zu stranden und
+        ohne toten Lebenszyklus-Handle. Ein anschließender ``cancel_job``
+        funktioniert (synchroner Fallback) und endet ``cancelled``.
+        """
+        vibe_chat._spawn_worker()
+        stream = DescriptorStream()
+        self.addCleanup(stream.close)
+        proc = FakeProcess(block=True)
+        proc.stdout = stream
+        self.procs.append(proc)
+        spawn = FakePopen(proc)
+        read_failed = threading.Event()
+        fail_closed_stop_started = threading.Event()
+        release_fail_closed_stop = threading.Event()
+        stop_calls = {"count": 0}
+        thread_errors = []
+        worker_holder = {"thread": None}
+        lifecycle_holder = {"thread": None}
+
+        def failing_read(_fd, _size):
+            read_failed.set()
+            raise RuntimeError("unerwarteter Lesefehler")
+
+        def gated_stop_confirmed(_proc, grace=None, pgid=0, job=None):
+            stop_calls["count"] += 1
+            if stop_calls["count"] == 1:
+                fail_closed_stop_started.set()
+                release_fail_closed_stop.wait(5)
+                return False
+            return True
+
+        def record_thread_error(args):
+            thread_errors.append(args.exc_value)
+
+        def cleanup():
+            release_fail_closed_stop.set()
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                events = []
+                lifecycle = lifecycle_holder.get("thread")
+                if isinstance(job, dict):
+                    if job.get("state") not in ("done", "error", "cancelled"):
+                        job["state"] = "cancelled"
+                        job["stop_reason"] = ""
+                    events = [
+                        value
+                        for value in job.values()
+                        if isinstance(value, threading.Event)
+                    ]
+                    if lifecycle is None:
+                        lifecycle = job.get("lifecycle")
+            for event in events:
+                event.set()
+            worker = worker_holder.get("thread")
+            if worker is not None:
+                worker.join(2)
+            if lifecycle is not None:
+                lifecycle.join(2)
+
+        self.addCleanup(cleanup)
+        with mock.patch.object(
+            threading, "excepthook", record_thread_error
+        ), mock.patch.object(
+            vibe_chat.select,
+            "select",
+            return_value=([stream.fd], [], []),
+        ), mock.patch.object(
+            vibe_chat.os, "read", side_effect=failing_read
+        ), mock.patch.object(
+            vibe_chat, "_stop_confirmed", side_effect=gated_stop_confirmed
+        ), mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=spawn
+            )
+            self.assertEqual("running", job["state"], job)
+            with vibe_chat.JOBS_LOCK:
+                local = dict(vibe_chat.JOBS[str(self.sid)])
+            lifecycle_holder["thread"] = local.get("lifecycle")
+            self.assertIsNotNone(lifecycle_holder["thread"])
+            self.assertTrue(
+                read_failed.wait(2),
+                "Der Lebenszyklus-Thread begann das Lesen nicht",
+            )
+            self.assertTrue(
+                fail_closed_stop_started.wait(2),
+                "Der fail-closed-Stopp wurde nicht unbestätigt versucht",
+            )
+            result = {}
+            finished = threading.Event()
+
+            def run_cancel():
+                try:
+                    result["view"] = vibe_chat.cancel_job(self.sid)
+                except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                    result["error"] = error
+                finally:
+                    finished.set()
+
+            worker = threading.Thread(target=run_cancel, daemon=True)
+            worker_holder["thread"] = worker
+            worker.start()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with vibe_chat.JOBS_LOCK:
+                    current = dict(vibe_chat.JOBS.get(str(self.sid)) or {})
+                if (
+                    current.get("state") == "stopping"
+                    and current.get("stop_reason") == "cancel"
+                ) or finished.is_set():
+                    break
+                time.sleep(0.01)
+            release_fail_closed_stop.set()
+            self.assertTrue(
+                finished.wait(2),
+                "cancel_job kehrte nach fail-closed-Retirement nicht zurück",
+            )
+            worker.join(2)
+            self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+            self.assertNotIn("error", result, result)
+            view = result.get("view")
+            self.assertIsNotNone(view, result)
+            with vibe_chat.JOBS_LOCK:
+                after_cancel = dict(vibe_chat.JOBS.get(str(self.sid)) or {})
+            if view.get("code") == "job.cancelled":
+                self.assertEqual("cancelled", view["state"], view)
+                self.assertEqual("cancelled", after_cancel.get("state"), after_cancel)
+            else:
+                self.assertEqual("running", view["state"], view)
+                self.assertEqual("job.stop_failed", view.get("code"), view)
+                self.assertEqual(
+                    "cancel",
+                    view.get("params", {}).get("reason"),
+                    "Fail-closed überschrieb den Takeover-Grund: " + repr(view),
+                )
+                self.assertEqual("stop_failed", after_cancel.get("state"), after_cancel)
+                self.assertEqual("cancel", after_cancel.get("stop_reason"), after_cancel)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with vibe_chat.JOBS_LOCK:
+                    handle = (vibe_chat.JOBS.get(str(self.sid)) or {}).get(
+                        "lifecycle"
+                    )
+                if handle is None:
+                    break
+                time.sleep(0.01)
+            with vibe_chat.JOBS_LOCK:
+                handle = (vibe_chat.JOBS.get(str(self.sid)) or {}).get("lifecycle")
+            self.assertIsNone(
+                handle, "Toter Lebenszyklus-Handle blieb am Auftrag installiert"
+            )
+
+            follow_result = {}
+            follow_finished = threading.Event()
+
+            def run_follow_cancel():
+                try:
+                    follow_result["view"] = vibe_chat.cancel_job(self.sid)
+                except BaseException as error:  # noqa: BLE001 - im Test sichtbar
+                    follow_result["error"] = error
+                finally:
+                    follow_finished.set()
+
+            follow = threading.Thread(target=run_follow_cancel, daemon=True)
+            worker_holder["thread"] = follow
+            follow.start()
+            self.assertTrue(
+                follow_finished.wait(2),
+                "Ein anschließender cancel_job hing nach fail-closed-Takeover",
+            )
+            follow.join(2)
+            self.assertFalse(follow.is_alive(), "cancel_job kehrte nicht zurück")
+            self.assertNotIn("error", follow_result, follow_result)
+            follow_view = follow_result.get("view")
+            self.assertIsNotNone(follow_view, follow_result)
+            self.assertEqual("cancelled", follow_view["state"], follow_view)
+            self.assertEqual("job.cancelled", follow_view["code"], follow_view)
+
+    def test_fail_closed_during_active_stop_preserves_reason_specific_outcome(self):
+        """Vorbedingung: Eine unerwartete Ausnahme trifft den Lebenszyklus,
+        während bereits ein aktiver Stopp läuft (Zustand ``stopping`` mit
+        Grund ``cancel`` bzw. ``timeout``); der fail-closed-Stopp wird über
+        ein Gate bestätigt oder unbestätigt beendet.
+
+        Aktion: Je Fall den aktiven Stopp starten, die Ausnahme im ersten
+        Stoppversuch auslösen und den fail-closed-Zweitversuch mit dem Gate
+        bestätigen bzw. ablehnen.
+
+        Erwartung (ADR): Ein bestätigter fail-closed-Stopp aus
+        ``stopping``/``cancel`` endet als T10 ``cancelled``/``job.cancelled``;
+        aus ``stopping``/``timeout`` als T11 ``error``/``job.timeout`` mit
+        ``params.seconds``. Ein unbestätigter fail-closed-Stopp endet als T12
+        blockierend ``stop_failed`` mit demselben ``stop_reason`` und
+        ``code=job.stop_failed``.
+        """
+        cases = (
+            ("cancel", True),
+            ("timeout", True),
+            ("cancel", False),
+            ("timeout", False),
+        )
+        for reason, confirmed in cases:
+            with self.subTest(reason=reason, confirmed=confirmed):
+                self.sid = vibe_chat.new_session(
+                    self.runtime, title="FailClosed"
+                )["id"]
+                sid = self.sid
+                proc = ControlledLeader(
+                    exit_on_terminate=False, exit_on_kill=False
+                )
+                self.procs.append(proc)
+                calls = {"count": 0}
+                stop_raised = threading.Event()
+                worker_holder = {"thread": None}
+
+                def gated_confirmed(_proc, grace=None, pgid=0, job=None):
+                    calls["count"] += 1
+                    if calls["count"] == 1:
+                        stop_raised.set()
+                        raise RuntimeError("unerwarteter Stoppfehler")
+                    return confirmed
+
+                def cleanup_sub():
+                    with vibe_chat.JOBS_LOCK:
+                        job_local = vibe_chat.JOBS.get(str(sid))
+                        events = []
+                        if isinstance(job_local, dict):
+                            events = [
+                                value
+                                for value in job_local.values()
+                                if isinstance(value, threading.Event)
+                            ]
+                    for event in events:
+                        event.set()
+                    worker = worker_holder.get("thread")
+                    if worker is not None:
+                        worker.join(2)
+
+                self.addCleanup(cleanup_sub)
+                with mock.patch.object(
+                    vibe_chat,
+                    "_stop_confirmed",
+                    side_effect=gated_confirmed,
+                ), mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+                    if reason == "timeout":
+                        job = vibe_chat.start_job(
+                            self.runtime,
+                            sid,
+                            "Hallo",
+                            popen=FakePopen(proc),
+                            timeout=0.1,
+                        )
+                    else:
+                        job = vibe_chat.start_job(
+                            self.runtime, sid, "Hallo", popen=FakePopen(proc)
+                        )
+                    self.assertEqual("running", job["state"], job)
+                    if reason == "cancel":
+                        worker_result = {}
+                        worker_done = threading.Event()
+
+                        def run_cancel():
+                            try:
+                                worker_result["view"] = vibe_chat.cancel_job(sid)
+                            except BaseException as error:  # noqa: BLE001
+                                worker_result["error"] = error
+                            finally:
+                                worker_done.set()
+
+                        worker = threading.Thread(target=run_cancel, daemon=True)
+                        worker_holder["thread"] = worker
+                        worker.start()
+                        self.assertTrue(
+                            stop_raised.wait(2),
+                            "Der aktive Abbruch-Stopp wurde nicht angefasst",
+                        )
+                        self.assertTrue(
+                            worker_done.wait(2),
+                            "cancel_job kehrte während des aktiven Stopps nicht zurück",
+                        )
+                        worker.join(2)
+                        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+                        self.assertNotIn("error", worker_result, worker_result)
+                    else:
+                        self.assertTrue(
+                            stop_raised.wait(2),
+                            "Der aktive Timeout-Stopp wurde nicht angefasst",
+                        )
+                    if confirmed:
+                        if reason == "cancel":
+                            view = self.wait_job_condition(
+                                lambda snapshot: snapshot["state"] == "cancelled"
+                                and snapshot.get("code") == "job.cancelled",
+                                timeout=2,
+                            )
+                            expected_state = "cancelled"
+                            expected_code = "job.cancelled"
+                        else:
+                            view = self.wait_job_condition(
+                                lambda snapshot: snapshot["state"] == "error"
+                                and snapshot.get("code") == "job.timeout"
+                                and "seconds" in snapshot.get("params", {}),
+                                timeout=2,
+                            )
+                            expected_state = "error"
+                            expected_code = "job.timeout"
+                        self.assertEqual(expected_state, view["state"], view)
+                        self.assertEqual(expected_code, view["code"], view)
+                        terminal = self.wait_local_job_condition(
+                            lambda snapshot: snapshot.get("state") == expected_state,
+                            timeout=2,
+                        )
+                        self.assertEqual("", terminal.get("stop_reason"), terminal)
+                        data = self.wait_persisted(expected_state, expected_code)
+                        self.assertEqual("", data.get("stop_reason"), data)
+                    else:
+                        view = self.wait_job_condition(
+                            lambda snapshot: snapshot["state"] == "running"
+                            and snapshot.get("code") == "job.stop_failed"
+                            and snapshot.get("params", {}).get("reason") == reason,
+                            timeout=2,
+                        )
+                        self.assertEqual("running", view["state"], view)
+                        self.assertEqual("job.stop_failed", view.get("code"), view)
+                        self.assertEqual(
+                            reason, view.get("params", {}).get("reason"), view
+                        )
+                        failed = self.wait_local_job_condition(
+                            lambda snapshot: snapshot.get("state") == "stop_failed"
+                            and snapshot.get("stop_reason") == reason,
+                            timeout=2,
+                        )
+                        self.assertEqual("stop_failed", failed.get("state"), failed)
+                        self.assertEqual(reason, failed.get("stop_reason"), failed)
+                        data = self.wait_persisted("running", "job.stop_failed")
+                        self.assertEqual(reason, data.get("stop_reason"), data)
+                    self.assertEqual(
+                        2,
+                        calls["count"],
+                        "Fail-closed bestätigte den Stopp nicht genau einmal",
+                    )
+
     def test_concurrent_starts_for_one_session_spawn_only_once(self):
         """Vorbedingung: Leerer lokaler Speicher, kein persistierter Auftrag;
         der erste Ersatz-Spawn hält an, bis zwei Startversuche begonnen haben.
@@ -5741,6 +8104,110 @@ class ChatJobSourceContractTest(unittest.TestCase):
                 text,
                 name + " enthält noch die entfernte Job-Token-Übergabe",
             )
+
+    def test_job_status_stays_in_state_without_removed_flags_or_watcher(self):
+        """Vorbedingung: Der aktuelle Quellstand von ``vibe_chat.py``.
+
+        Aktion: Den Code ohne Kommentarzeilen auf die entfernten
+        prozesslokalen Statusfelder und den Watcher-Thread prüfen.
+
+        Erwartung: ``stop_active``, ``stop_token``, ``stop_persist_failed``,
+        ``cancel_pending``, ein ``cancelled``-Statusfeld und
+        ``_watch_failed_stop`` kommen nicht mehr vor.
+        """
+        text = (SRC / "vibe" / "vibe_chat.py").read_text(encoding="utf-8")
+        code = "\n".join(
+            line for line in text.splitlines() if not line.strip().startswith("#")
+        )
+        for name in (
+            "stop_active",
+            "stop_token",
+            "stop_persist_failed",
+            "cancel_pending",
+        ):
+            self.assertNotIn(
+                name,
+                code,
+                "Entferntes prozesslokales Statusfeld kommt noch vor: " + name,
+            )
+        self.assertNotIn(
+            "_watch_failed_stop",
+            code,
+            "Der entfernte Watcher-Thread für fehlgeschlagene Stopps existiert noch",
+        )
+        self.assertNotRegex(
+            code,
+            r"job\s*\[[\"']cancelled[\"']\s*\]|job\.get\(\s*[\"']cancelled[\"']",
+            "Das entfernte lokale Feld cancelled wird noch am Auftrag verwendet",
+        )
+        self.assertNotIn('"cancelled":', code)
+        self.assertNotIn("'cancelled':", code)
+
+    def test_lock_order_is_documented_at_the_module_head(self):
+        """Vorbedingung: Der aktuelle Quellstand von ``vibe_chat.py``.
+
+        Aktion: Den Modulkopf vor der ersten Definition samt Modul-Docstring
+        auf eine Kommentardokumentation der Sperrreihenfolge prüfen.
+
+        Erwartung: Der Modulkopf dokumentiert die Reihenfolge ``JOBS_LOCK``
+        vor ``STORE_LOCK`` vor den Sitzungs-/Dateisperren (Lock-Reihenfolge
+        auch für den Spawn-/Start-Pfad, soweit relevant).
+        """
+        text = (SRC / "vibe" / "vibe_chat.py").read_text(encoding="utf-8")
+        lines = text.splitlines()
+        first_def = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if line.startswith("def ") or line.startswith("class ")
+            ),
+            len(lines),
+        )
+        blocks = []
+        module_doc = ast.get_docstring(ast.parse(text)) or ""
+        if module_doc:
+            blocks.append(module_doc)
+        current = []
+        for line in lines[:first_def]:
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                current.append(stripped.lstrip("#").strip())
+            elif current:
+                blocks.append(" ".join(current))
+                current = []
+        if current:
+            blocks.append(" ".join(current))
+        documented = [
+            block for block in blocks if "JOBS_LOCK" in block and "STORE_LOCK" in block
+        ]
+        self.assertTrue(
+            documented,
+            "Am Modulkopf fehlt ein Kommentar zur Sperrreihenfolge "
+            "JOBS_LOCK/STORE_LOCK",
+        )
+        order_pattern = re.compile(
+            r"(JOBS_LOCK[^.;\n]{0,80}?(?:vor|bevor|before|->|→|<)"
+            r"[^.;\n]{0,80}?STORE_LOCK"
+            r"|STORE_LOCK[^.;\n]{0,80}?(?:nach|after)"
+            r"[^.;\n]{0,80}?JOBS_LOCK)",
+            re.IGNORECASE,
+        )
+        ordered = [block for block in documented if order_pattern.search(block)]
+        self.assertTrue(
+            ordered,
+            "Die Sperrreihenfolge JOBS_LOCK vor STORE_LOCK ist am Modulkopf "
+            "nicht eindeutig dokumentiert: " + repr(documented),
+        )
+        session_locks = re.compile(
+            r"(Sitzung|session|Datei|file|vibe_storage\.locked|write\.lock"
+            r"|start\.lock|Schreibsperre|Sitzungssperre)",
+            re.IGNORECASE,
+        )
+        self.assertTrue(
+            any(session_locks.search(block) for block in ordered),
+            "Der Kommentar am Modulkopf nennt die nachgeordneten "
+            "Sitzungs-/Dateisperren nicht: " + repr(ordered),
+        )
 
 
 class ChatAvailabilityTest(unittest.TestCase):
