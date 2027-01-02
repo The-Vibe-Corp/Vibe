@@ -470,18 +470,20 @@ an accepted signature only for the named environment.
 
 - **Observation:** GH-472 asks for a chat job started on dashboard A to be
   visible on dashboard B through `GET /api/chat?session=...` and for parallel
-  dashboard tests. The binding contract (`SPEC.md` start menu, GH-479) allows
-  only one dashboard per runtime and `vibe_web.prepare_runtime()` refuses a
-  direct second dashboard with an active owner.
+  dashboard tests. The binding contract (`SPEC.md` start menu, GH-479;
+  GH-568 D2, implemented as runtime lock in GH-571) allows only one dashboard
+  per runtime and `vibe_web.prepare_runtime()` refuses a direct second
+  dashboard via the process-lifetime runtime lock (`<runtime>/runtime.lock`,
+  `flock`; without `fcntl` via the previous live-owner check).
 - **Impact:** A concurrent second dashboard cannot read persisted job state
   until the single-dashboard rule is revised. The orchestrator scope decision
   recorded in the ticket working copy and `docs/features/GH-472.md` revises the
   acceptance evidence to restart/fresh-process persistence on the same runtime.
 - **Evidence:** `docs/features/GH-472.md` scope decision,
-  `docs/features/current/support-chat.md`, GH-479 owner guard in
-  `src/vibe/vibe_web.py`, and the restart test
-  `ChatApiEnvelopeTest.test_terminal_job_survives_a_dashboard_restart` in
+  `docs/features/current/support-chat.md`, the runtime lock in
+  `src/vibe/vibe_web.py`/`src/vibe/vibe_storage.py` (`GH-571`), and the restart
+  test `ChatApiEnvelopeTest.test_terminal_job_survives_a_dashboard_restart` in
   `tests/unit/test_chat.py`.
 - **Next step:** If parallel dashboards become a product requirement, revise
-  the single-dashboard contract and owner guard in its own package and add a
+  the single-dashboard contract and runtime lock (with a lease model) in its own package and add a
   real two-process dashboard visibility test.

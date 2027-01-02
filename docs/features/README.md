@@ -307,6 +307,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-568.md](GH-568.md) — ADR for the chat job lifecycle: state machine, transitions, job-file schema and operating assumptions
 - [GH-569.md](GH-569.md) — kernel-based chat job stop via the bwrap leader and PID namespace instead of the `/proc` process-tree tracker
 - [GH-570.md](GH-570.md) — unsandboxed chat job fallback: process-group stop, empty-group confirmation, best-effort child subreaper, documented guarantees and limits
+- [GH-571.md](GH-571.md) — chat job file schema v2 with one migration, runtime flock owner lock and one-rule orphan reconciliation
 
 ### Cross-cutting and internal work
 

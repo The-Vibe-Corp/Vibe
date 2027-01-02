@@ -178,65 +178,86 @@ def ticket_set_state(name, tid, state):
     vibe.vibe_tickets.update(project, tid, state=state)
 
 
+def _runtime_conflict_error(paths, owner):
+    """Baut die bestehende Ablehnung für eine zweite Dashboard-Instanz."""
+    owner = owner if isinstance(owner, dict) else {}
+    owner_instance = str(owner.get("instance") or "?").strip() or "?"
+    owner_bind = str(owner.get("bind") or paths.ui_bind)
+    owner_port = owner.get("port", paths.ui_port)
+    return SystemExit(
+        f"Dashboard läuft bereits (Instanz {owner_instance}, "
+        f"http://{owner_bind}:{owner_port}/); keine zweite Instanz für "
+        "dieselbe Laufzeit gestartet. Beenden: vibe ui stop"
+    )
+
+
 def prepare_runtime(paths=None):
     """Legt Laufzeitordner und Kennungen erst beim Start an.
 
     Der Import dieses Moduls bleibt damit ohne Nebenwirkungen: keine
     Verzeichnisse, keine Tokendateien, kein Serverprozess. Die Kennungen
     werden als Paar zurückgegeben. ``paths`` übergibt die im Start bereits
-    aufgelösten Pfade; ohne Angabe gilt der gemeinsame Accessor. Eine lebende
-    fremde Bindung derselben Laufzeit wird abgelehnt, ohne Token oder Instanz
-    zu verändern.
+    aufgelösten Pfade; ohne Angabe gilt der gemeinsame Accessor. Der
+    Runtime-Lock (``runtime.lock``, flock) verhindert deterministisch eine
+    zweite Dashboard-Instanz für dieselbe Laufzeit, ohne Token, Instanz oder
+    Besitzerbindung zu verändern. Ohne ``fcntl`` greift zusätzlich die
+    Lebend-Besitzer-Prüfung. Derselbe Prozess darf ``prepare_runtime``
+    wiederholt aufrufen.
     """
     paths = paths or vibe_paths.current()
     try:
         vibe_paths.ensure(paths, "runtime")
     except vibe_paths.ConfigError as error:
         raise SystemExit("Pfadkonfiguration: " + str(error)) from error
-    with vibe_runs._registry_lock(  # pylint: disable=protected-access
-        paths.runtime, os.path.join(paths.runtime, "web.lock")
-    ):
-        owner = vibe_services.active_web_owner(paths, ignore_pid=os.getpid())
-        if owner:
-            owner_instance = str(owner.get("instance") or "?").strip() or "?"
-            owner_bind = str(owner.get("bind") or paths.ui_bind)
-            owner_port = owner.get("port", paths.ui_port)
-            raise SystemExit(
-                f"Dashboard läuft bereits (Instanz {owner_instance}, "
-                f"http://{owner_bind}:{owner_port}/); keine zweite Instanz für "
-                "dieselbe Laufzeit gestartet. Beenden: vibe ui stop"
+    lock_path = vibe_storage.runtime_lock_path(paths.runtime)
+    already_held = vibe_storage._held_lock_owned(  # pylint: disable=protected-access
+        lock_path
+    )
+    if not vibe_storage.acquire_held_lock(lock_path):
+        raise _runtime_conflict_error(paths, vibe_services.read_web_owner(paths))
+    try:
+        with vibe_runs._registry_lock(  # pylint: disable=protected-access
+            paths.runtime, os.path.join(paths.runtime, "web.lock")
+        ):
+            if getattr(vibe_storage, "fcntl", None) is None:
+                owner = vibe_services.active_web_owner(paths, ignore_pid=os.getpid())
+                if owner:
+                    raise _runtime_conflict_error(paths, owner)
+            token = ""
+            if os.environ.get("VIBE_WEB_KEEP_TOKEN") == "1":
+                # GH-57: Beim Neustart per os.execv bleibt die Sitzung gültig.
+                try:
+                    with open(paths.web_token, encoding="utf-8") as handle:
+                        token = handle.read().strip()
+                except OSError:
+                    token = ""
+            if not token:
+                token = secrets.token_urlsafe(24)
+                write_private(paths.web_token, token)
+            # GH-478: Ein vom Start uebergebenes VIBE_WEB_INSTANCE gewinnt, damit
+            # Register, web.instance und /api/health dieselbe Kennung tragen. Ohne
+            # Vorgabe bleibt die bisherige Zufallskennung.
+            instance = str(os.environ.get("VIBE_WEB_INSTANCE") or "").strip()
+            if not instance:
+                instance = secrets.token_hex(8)
+            write_private(paths.web_instance, instance)
+            write_private(
+                vibe_services.web_owner_path(paths),
+                json.dumps(
+                    {
+                        "pid": os.getpid(),
+                        "instance": instance,
+                        "bind": paths.ui_bind,
+                        "port": paths.ui_port,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n",
             )
-        token = ""
-        if os.environ.get("VIBE_WEB_KEEP_TOKEN") == "1":
-            # GH-57: Beim Neustart per os.execv bleibt die Sitzung gültig.
-            try:
-                with open(paths.web_token, encoding="utf-8") as handle:
-                    token = handle.read().strip()
-            except OSError:
-                token = ""
-        if not token:
-            token = secrets.token_urlsafe(24)
-            write_private(paths.web_token, token)
-        # GH-478: Ein vom Start uebergebenes VIBE_WEB_INSTANCE gewinnt, damit
-        # Register, web.instance und /api/health dieselbe Kennung tragen. Ohne
-        # Vorgabe bleibt die bisherige Zufallskennung.
-        instance = str(os.environ.get("VIBE_WEB_INSTANCE") or "").strip()
-        if not instance:
-            instance = secrets.token_hex(8)
-        write_private(paths.web_instance, instance)
-        write_private(
-            vibe_services.web_owner_path(paths),
-            json.dumps(
-                {
-                    "pid": os.getpid(),
-                    "instance": instance,
-                    "bind": paths.ui_bind,
-                    "port": paths.ui_port,
-                },
-                ensure_ascii=False,
-            )
-            + "\n",
-        )
+    except BaseException:
+        if not already_held:
+            vibe_storage.release_held_lock(lock_path)
+        raise
     return token, instance
 
 
@@ -247,6 +268,10 @@ def release_runtime_owner(paths, instance):
             paths.runtime, os.path.join(paths.runtime, "web.lock")
         ):
             vibe_services.release_web_owner(paths, os.getpid(), instance)
+    except OSError:
+        pass
+    try:
+        vibe_storage.release_held_lock(vibe_storage.runtime_lock_path(paths.runtime))
     except OSError:
         pass
 

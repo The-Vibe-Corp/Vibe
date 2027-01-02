@@ -182,10 +182,11 @@ versioned job-file schema are documented in the ADR
   whitespace normalized and is truncated to at most 80 characters. Tool
   arguments, descriptions, paths, results and status details are never copied
   into `progress`; the separate audit log still records redacted tool events.
-- Job metadata (`id`, `chat`, `state`, `session`, `message`, `code`, `params`,
-  `timeout`, `timeout_source`, `started`, `ended`, `generation`, `owner_pid`,
-  `owner_instance`, `agent_pid`, `agent_pgid`, `progress`, `stop_reason`,
-  without process or runtime objects) is written
+- Job metadata (schema version 2: `schema_version`, `id`, `chat`, `state`,
+  `session`, `message`, `code`, `params`, `timeout`, `timeout_source`,
+  `started`, `ended`, `generation`, `owner_pid`, `owner_instance`,
+  `agent_pid`, `agent_pgid`, `progress`, `stop_reason`, without process or
+  runtime objects) is written
   through the shared storage layer
   (`vibe_storage.write_text(..., mode=0o600)`) to
   `<runtime>/chat/jobs/<id>.json`. `timeout_source` is `default`, `env` or
@@ -194,10 +195,22 @@ versioned job-file schema are documented in the ADR
   `started`, `progress` and the boolean `can_cancel` in addition to the
   existing fields. `can_cancel` is `true` only for a `running` job with a local
   `JOBS` entry of the current process; persisted/recovered running jobs without
-  a local entry and all non-running states report `false`. Legacy or partial
-  job files without these fields get safe defaults
-  (`timeout_source="default"`, `progress=None`, numeric `timeout`/`started`,
-  `can_cancel=false`).
+  a local entry and all non-running states report `false`. All historical or
+  partial job files (missing `schema_version` means legacy version 1, explicit
+  version 1, or partial records) pass through the single migration function
+  `_migrate_job_record(record, sid)`, which always yields exactly the schema-v2
+  fields with safe defaults (`timeout_source="default"`, `progress=None`,
+  numeric `timeout`/`started`/`ended`, zero owner/agent PIDs, empty
+  `owner_instance`/`stop_reason`, `chat` from the session ID when missing),
+  drops unknown legacy fields such as `agent_tree`, and treats unsupported or
+  invalid `schema_version` values as unreadable (`None`). Numeric defaults are
+  safe for NaN, infinity and huge JSON integers (`OverflowError` -> `0`, with a
+  valid `progress.tool` kept at `at=0`). An existing file with an unsupported
+  or invalid schema is preserved byte-for-byte: `_read_job`/`job_view` return
+  `None`, `start_job` refuses with `ValueError` without spawning, and
+  `_persist_record`/`_persist_job` return `False` without overwriting or
+  resetting its generation. Writers normalize before ordering and always emit
+  `schema_version=2` with only those fields.
   Writing requests atomic replacement via a temporary file in the directory
   and owner-only mode; actual atomicity,
   `flock` mutual exclusion and permission enforcement depend on filesystem
@@ -233,9 +246,16 @@ versioned job-file schema are documented in the ADR
   partial files fall back to empty defaults for missing fields. Persistence is
   shared through the runtime directory and survives a dashboard restart or a
   fresh process reading the same runtime. The current binding contract allows
-  only one dashboard owner per runtime and refuses a second dashboard (`SPEC.md`
-  start menu, `GH-479`); cross-process reading works at storage level, but a
-  concurrent second dashboard is not supported.
+  only one dashboard owner per runtime and refuses a second dashboard
+  deterministically via the process-lifetime runtime lock (`runtime.lock`,
+  `flock`; `SPEC.md` start menu, `GH-479`, `GH-568` D2, `GH-571`); where
+  `fcntl` is unavailable the previous live-owner check
+  (`vibe_services.active_web_owner(..., ignore_pid=os.getpid())`) refuses a
+  second dashboard before modifying the binding, and orphan recovery fails
+  closed. Cross-process reading works at storage level, but a concurrent second
+  dashboard is not supported, and the single-dashboard path was chosen without
+  a multi-dashboard lease (parallel dashboards require a separate decision and
+  ticket).
 - Concurrent job starts for one session (threads or processes sharing a runtime)
   are serialized through `vibe_storage.locked` on the dedicated lock path
   `<runtime>/chat/jobs/<id>.start.lock`, held across the running-state check,
@@ -283,32 +303,36 @@ versioned job-file schema are documented in the ADR
   without a retryable `job.failed`), and a subsequent start is rejected. On
   filesystems without working `flock`, this serialization is best effort like
   the rest of `vibe_storage`.
-- Orphan recovery uses both the owner identity and the agent child. A persisted
-  `running` job whose `owner_instance` equals the current process image is
-  never reconciled and keeps blocking. A different nonempty `owner_instance`
-  (including the same PID after an `execv` restart) counts as a gone owner
-  image; a legacy record without `owner_instance` counts as unknown owner and is
-  only considered gone when `owner_pid` is known and dead. In those gone-owner
-  cases, reading the job via the effective lookup or starting a job reconciles
-  it to terminal `error` with code `job.failed`, a nonempty fallback message,
-  parameters (`owner exited`) and an end timestamp, persisted at the same
-  generation, only when the agent is not alive (`agent_pid` is 0, or both its
-  leader and its POSIX process group `agent_pgid` are gone). Agent liveness is
-  zombie-aware: an exited but unreaped leader does not count as alive; on POSIX
-  it is reaped with `waitpid(..., WNOHANG)` when it is our child, and an
-  unreaped zombie is detected via `/proc/<pid>/stat` state `Z` even when it is
-  not our child. Even after the leader is reaped or dead, a surviving group
+- Orphan recovery has exactly one decision path for a persisted `running`
+  record. Reading the job via the effective lookup or starting a job leaves the
+  record unchanged while a **foreign** process holds the runtime lock
+  (`<runtime>/runtime.lock`, an exclusive non-blocking `flock`;
+  `held_lock_foreign`), while the current process tracks a matching local job
+  in `JOBS` (same session and job id; a just-finished local result is protected
+  too so a stale `running` read cannot overwrite it), or while the agent is
+  alive (`agent_pid` is 0 or both its leader and its POSIX process group
+  `agent_pgid` are gone counts as dead). The replacement dashboard's own newly
+  acquired runtime lock does **not** protect a non-local old record: after a
+  crash or restart, the new dashboard reconciles dead old jobs and later
+  reconciles a surviving agent once it dies. `owner_pid` and `owner_instance`
+  do not decide. Without `fcntl`, lock ownership cannot be determined, so
+  orphan reconciliation fails closed (`held_lock_foreign` is `True`, no
+  automatic reconciliation). Otherwise the record becomes terminal `error`
+  with code `job.failed`, a nonempty fallback message, parameters
+  (`owner exited`) and an end timestamp, persisted at the same generation; a
+  read `stop_reason` (T15) is preserved. Agent liveness is zombie-aware: an
+  exited but unreaped leader does not count as alive; on POSIX it is reaped
+  with `waitpid(..., WNOHANG)` when it is our child, and an unreaped zombie is
+  detected via `/proc/<pid>/stat` state `Z` even when it is not our child.
+  Even after the leader is reaped or dead, a surviving group
   (`os.killpg(agent_pgid, 0)`) keeps the agent alive, such as a grandchild
-  ignoring SIGTERM in the session's process group. Thus an `exec` restart with
-  the same owner PID reconciles an exited agent child even if no one called
-  `wait()`, while a surviving group member blocks replacement until it exits.
-  `job_view` never terminates a surviving child. A legacy `running` job with
-  missing/unknown owner (`owner_pid` 0 or still alive) also remains `running`
-  and blocking. New job records carry `stop_reason`; there is no persisted
-  `agent_tree`. Orphan recovery therefore uses the owner identity and the
-  leader/group liveness check (`_agent_alive`) only: a running record of a gone
-  owner is reconciled only when `agent_pid`/`agent_pgid` no longer show a live
-  agent. This is bounded by PID/PGID reuse, as noted above.
+  ignoring SIGTERM in the session's process group. `job_view` never terminates
+  a surviving child, and terminal states (`done`, `error`, `cancelled`) remain
+  unchanged. A stale `running` record blocks replacement starts without a spawn
+  while a foreign lock is held, a matching local job exists, or the agent is
+  alive. New job records carry `schema_version=2`, `stop_reason`, and no
+  `agent_tree`; `owner_pid`/`owner_instance` remain metadata only. The liveness
+  check is bounded by PID/PGID reuse, as noted above.
 - Cancellation and timeout use the same leader stop. Both atomically record a
   stop reason (`cancel` or `timeout`) under `JOBS_LOCK` before any signal, so
   the monitor cannot finish the job early as `done` or `job.exit`, and late
@@ -335,12 +359,14 @@ versioned job-file schema are documented in the ADR
   `Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.`
   (without any job it stays `chat.no_job`); local running jobs are cancelled as
   before, and no cross-process kill is attempted (scope exception; the GH-472
-  ownership limit remains). An unknown-owner stale
-  `running` record cannot be replaced by a new job; a dead known owner (or old
-  owner image) with a dead leader/group is reconciled as described above. PID
-  reuse is a remaining limit of the liveness check: a reused PID or process
-  group can make a dead owner/agent look alive and delay reconciliation, which
-  is why the deterministic `owner_instance` covers the same-PID `execv` case.
+  ownership limit remains). A persisted stale `running`
+  record blocks a replacement start without a spawn while a foreign runtime
+  lock is held, a matching local job exists, or the agent leader/group is
+  alive; otherwise it is reconciled as described above (including by a
+  restarted dashboard holding its own new lock). PID/PGID reuse is a remaining
+  limit of the agent liveness check: a reused PID or process group can make a
+  dead agent look alive and delay reconciliation. `owner_pid` and
+  `owner_instance` are recorded as metadata only, not as a conflict decision.
 - The JSON event stream is parsed line by line. Only `text` and `error` parts
   are stored as assistant messages. Reasoning/thinking parts are discarded and
   never reach the transcript or the UI.
@@ -512,6 +538,10 @@ Best effort and explicit limits:
   Prompts and model credentials are never returned by the API.
 - The chat does not run Vibe commands on its own; it can only do what the
   configured Vibe agent is allowed to do.
+- Parallel dashboards for the same runtime are not supported: the chosen
+  single-dashboard path uses the runtime `flock` instead of a multi-dashboard
+  lease. Supporting parallel dashboards requires a separate decision and
+  ticket.
 
 ## History
 
@@ -632,3 +662,21 @@ Best effort and explicit limits:
   optional `systemd-run --scope`/cgroup stop is not implemented, and proving
   that no process survives remains a non-goal; see
   [Garantien und Grenzen](#garantien-und-grenzen).
+- `GH-571` implements R-3 (one owner, one schema): job files are schema version
+  2 with exactly the contract fields and a single migration
+  (`_migrate_job_record`) that accepts historical v1/partial files, drops
+  `agent_tree` and unknown fields, normalizes huge/non-finite numeric values
+  safely, and treats unsupported schema versions as unreadable while refusing
+  starts and writes without overwriting the preserved file or resetting its
+  generation; writers normalize before ordering and always emit
+  `schema_version=2`. The dashboard acquires a process-lifetime exclusive
+  `flock` on `<runtime>/runtime.lock` in `prepare_runtime`, which is the
+  deterministic conflict source for a second dashboard; without `fcntl` the
+  live-owner check still refuses a second dashboard, and orphan recovery fails
+  closed. `web.lock` still serializes short owner-file updates, and dead owners
+  are taken over because the kernel releases the lock. `_reconcile_orphan` has
+  one rule: a persisted running record is reconciled to `error`/`job.failed`
+  only when no foreign process holds the runtime lock, no matching local job
+  exists, and the agent leader/group is gone (preserving `stop_reason`); the
+  replacement dashboard's own lock does not protect non-local old jobs, and
+  owner fields no longer decide.

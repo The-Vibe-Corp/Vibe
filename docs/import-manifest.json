@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-571",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_storage.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_chat.py",
+    "tests/unit/test_assistant_integration.py",
+    "tests/unit/test_settings.py",
+    "docs/features/current/support-chat.md",
+    "docs/adr/chat-job-lifecycle.md",
+    "docs/known-issues.md",
+    "docs/features/GH-571.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-571-review-1.md",
+    "docs/reviews/GH-571-review-2.md"
+   ],
+   "datum": "2027-01-02",
+   "grund": "GH-571 (R-3 Job-Datei: ein Eigentuemer, ein Schema; inkl. Review-Runde 1): src/vibe/vibe_storage.py fuehrt prozesslebenslange Runtime-Lock-Helfer mit nicht blockierendem exklusivem flock ein (runtime_lock_path, acquire_held_lock reentrant je Prozess/Pfad mit Modus 0600 und thread-sicherer Registry, release_held_lock idempotent, held_lock_active als Gesamtpruefung, held_lock_foreign nur fuer fremde Prozesse ohne eigenen Registry-Eintrag; ohne fcntl liefern active/foreign fail-closed True). src/vibe/vibe_web.py erwirbt den Runtime-Lock in prepare_runtime vor Token-/Instanz-/Owner-Schreibzugriffen; Konflikt liefert die bestehende Meldung 'Dashboard laeuft bereits' mit read_web_owner-Feldern und Fallbacks ohne runtime-Dateien zu aendern, waehrend derselbe Prozess prepare_runtime wiederholt aufrufen darf und Fehler nach frischem Erwerb freigeben; ohne fcntl greift zusaetzlich die bisherige Lebend-Besitzer-Pruefung active_web_owner(ignore_pid) im web.lock-Abschnitt; release_runtime_owner entfernt nur den passenden Owner-Eintrag und gibt danach den Runtime-Lock frei. src/vibe/vibe_chat.py fuehrt JOB_SCHEMA_VERSION=2 und die einzige Migration _migrate_job_record(record, sid) ein (fehlendes schema_version=v1, explizit 1/2 und Teilformate akzeptiert, sichere Defaults, unbekannte Felder wie agent_tree verworfen, ungueltige/künftige Versionen abgelehnt, exakt 19 v2-Felder); _read_job, _job_record und _persist_record nutzen sie, Schreibvorgaenge normalisieren vor Ordnungsvergleich/Ausgabe. Dateien mit nicht unterstuetztem/ungueltigem Schema werden von _has_unsupported_job_schema erkannt: _read_job/job_view liefern None, start_job/_running_job lehnen ohne Spawn mit ValueError ab, _persist_record/_persist_job liefern unter der Schreibsperre False und lassen Bytes sowie Generation unveraendert. _reconcile_orphan hat einen Entscheidungspfad fuer persistierte running-Datensaetze: unveraendert bei fremdem Runtime-Lock (held_lock_foreign, ohne fcntl fail-closed), passendem lokalem Job in JOBS (gleiche Session und Job-ID, auch gerade terminal geschriebener lokaler Endzustand gegen Stale-Read-Race) oder lebendem Agenten-Fuehrer/-Gruppe; sonst error/job.failed mit params detail=owner exited und geerbtem stop_reason, ohne owner_instance-/owner_pid-Weiche. Damit gleicht ein neu gestartetes Dashboard mit eigenem Lock tote Altjobs ab. _timestamp_value faengt OverflowError fuer riesige JSON-Ganzzahlen ab und liefert 0 (auch progress.at). Living Docs support-chat.md, ADR chat-job-lifecycle.md (D2 Fremd-/Eigen-Lock, fcntl-Fallback, T9/T15, Schema v2 samt Erhalt ungueltiger Dateien/Overflow), known-issues.md, GH-571.md und README-Eintrag aktualisiert. Fokussierte Tests (Tester-Vorgaben, mit env -u VIBE_WEB_INSTANCE wegen vorbestehendem Runner-Env-Konflikt in test_dead_owner_is_taken_over): test_chat 111 OK/1 Skip, test_assistant_integration 31 OK/5 Skip, PrepareRuntimeOwner/Token 7 OK, DashboardOwner 3 OK, AllowlistOpenServer 1 OK, Doku-/Manifest-/Code-Quality/Modularization 38 OK, SourceFormattingTest fuer ruff format, check-import-manifest und verify quick bestaetigt. Review-Runde 1 (docs/reviews/GH-571-review-1.md): CHANGES REQUIRED (eigener Lock blockierte Ersatz-Dashboard-Recovery, fcntl-loser Dashboard-Konflikt fail-open, Schema-Overwrite/Generationsreset, OverflowError) — alle vier in Produktionscode und Doku behoben; Manifestgroessen/-SHA-256 von src/vibe/vibe_chat.py, src/vibe/vibe_storage.py und src/vibe/vibe_web.py aktualisiert. Review-Runde 2 (docs/reviews/GH-571-review-2.md): PASS ohne neue Critical/High/Medium-Befunde. Autorisierter finaler Full-Lauf auf dem Paket-Worktree: Exit 0, 4951 Tests, 127/127 Module, failed_modules=0."
+  },
+  {
    "arbeitspaket": "GH-570",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5542,9 +5563,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 68355,
+   "bytes": 70468,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "aac97b5c9536e52de3f6c0704f74412739720e43b0d232280ddcf10cd3161892"
+   "sha256": "e910fc98fa640fbd4632b7caaf10f501c5d734a3e889b29e95afaa3fc4a5545d"
   },
   {
    "bytes": 139950,
@@ -5742,9 +5763,9 @@
    "sha256": "30e0d56a04fa1825a1f7ec3296ca842ca46fcba36b940c370dd4d1c6a253e3f6"
   },
   {
-   "bytes": 31431,
+   "bytes": 36296,
    "path": "src/vibe/vibe_storage.py",
-   "sha256": "46a792f263e597e99489c7d4d319761e995ca0af177f3a29c8e50377f9218e75"
+   "sha256": "9cefb677e0b1cfa1d06ae54d47d1ffdb9c12664cc535536f13b52a1b42fd3ca7"
   },
   {
    "bytes": 14526,
@@ -5782,9 +5803,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 221230,
+   "bytes": 222403,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "99f51aabf523c2d9a5291e3a2f899d5d244cb6e7ac516f2950b3d331996da32c"
+   "sha256": "d81ff0d44843aeba33dc9e02c6e7b9f532cd8358988c555788cd3a95d0f14acd"
   },
   {
    "bytes": 359,

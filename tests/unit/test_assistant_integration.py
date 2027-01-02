@@ -42,7 +42,7 @@ CLI = REPO / "bin" / "vibe"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_agent_rules, vibe_chat, vibe_paths  # noqa: E402
+from vibe import vibe_agent_rules, vibe_chat, vibe_paths, vibe_storage  # noqa: E402
 
 from tests.unit import env_support  # noqa: E402
 from tests.unit.package_support import load_cli_surface  # noqa: E402
@@ -611,6 +611,12 @@ class AssistantFixture(unittest.TestCase):
             self.state, self.toolbin,
         ):
             folder.mkdir(parents=True, exist_ok=True)
+        self.runtime_lock = vibe_storage.runtime_lock_path(str(self.runtime))
+        self.assertTrue(
+            vibe_storage.acquire_held_lock(self.runtime_lock),
+            "Der Runtime-Lock konnte nicht gehalten werden",
+        )
+        self.addCleanup(vibe_storage.release_held_lock, self.runtime_lock)
 
         for name in ("bwrap", "opencode"):
             tool = self.toolbin / name

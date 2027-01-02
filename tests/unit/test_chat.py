@@ -33,7 +33,7 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_agents, vibe_chat  # noqa: E402
+from vibe import vibe_agents, vibe_chat, vibe_storage  # noqa: E402
 from tests.unit import env_support  # noqa: E402
 
 REASONING_SENTINEL = "GEHEIMES-DENKEN-GH-278"
@@ -931,6 +931,10 @@ class ChatJobTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self._release_procs)
         self.addCleanup(vibe_chat.JOBS.clear)
+        self.runtime_lock = vibe_storage.runtime_lock_path(str(self.runtime))
+        self.runtime_lock_held = False
+        self.hold_runtime_lock()
+        self.addCleanup(self._release_runtime_lock)
         # GH-307: these tests cover chat mechanics, not the assistant sandbox.
         # Keep the harness argv observable; sandbox wrapping is covered in
         # tests.unit.test_assistant_integration.
@@ -961,6 +965,80 @@ class ChatJobTest(unittest.TestCase):
         # ``tmp.cleanup``: Daemon-Monitor-/Watcher-Threads dürfen nach dem
         # Aufräumen keine Auftragsdateien mehr schreiben.
         self.addCleanup(self._quiesce_jobs)
+
+    def hold_runtime_lock(self):
+        """Hält den Runtime-Lock dieses Prozesses (lebendes Dashboard)."""
+        self.assertTrue(
+            vibe_storage.acquire_held_lock(self.runtime_lock),
+            "Der Runtime-Lock konnte nicht gehalten werden",
+        )
+        self.runtime_lock_held = True
+        self.assertTrue(
+            vibe_storage.held_lock_active(self.runtime_lock),
+            "Der gehaltene Runtime-Lock ist nicht aktiv",
+        )
+
+    def release_runtime_lock(self):
+        """Gibt den Runtime-Lock frei (abwesender/beendeter Dashboard-Owner)."""
+        if self.runtime_lock_held:
+            vibe_storage.release_held_lock(self.runtime_lock)
+            self.runtime_lock_held = False
+        self.assertFalse(
+            vibe_storage.held_lock_active(self.runtime_lock),
+            "Der Runtime-Lock ist nach der Freigabe noch aktiv",
+        )
+
+    def _release_runtime_lock(self):
+        if self.runtime_lock_held:
+            vibe_storage.release_held_lock(self.runtime_lock)
+            self.runtime_lock_held = False
+
+    def start_foreign_lock_holder(self):
+        """Startet einen fremden Prozess, der den Runtime-Lock hält."""
+        script = (
+            "import sys\n"
+            "from vibe import vibe_storage\n"
+            "if not vibe_storage.acquire_held_lock(sys.argv[1]):\n"
+            "    print('LOCK_FAILED', flush=True)\n"
+            "    raise SystemExit(2)\n"
+            "print('LOCKED', flush=True)\n"
+            "sys.stdin.readline()\n"
+        )
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", script, self.runtime_lock],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+        )
+
+        def cleanup():
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            for stream in (proc.stdin, proc.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+        self.addCleanup(cleanup)
+        line = proc.stdout.readline().strip()
+        if line != "LOCKED":
+            rest = proc.stdout.read()
+            self.fail(
+                "Lock-Halter konnte den Runtime-Lock nicht erwerben: "
+                + repr(line + rest)
+            )
+        return proc
 
     def _quiesce_jobs(self):
         """Setzt alle lokalen Aufträge unter ``JOBS_LOCK`` außer Kraft.
@@ -1203,11 +1281,12 @@ class ChatJobTest(unittest.TestCase):
         progress=None,
         stop_reason=None,
     ):
-        """Schreibt einen persistierten Auftrag im vertraglichen Format.
+        """Schreibt einen persistierten Auftrag im Altformat ohne ``schema_version``.
 
         ``generation`` wird mitgeschrieben; Besitzer- und Agentenfelder nur,
         wenn gesetzt, so dass Aufrufer ohne Besitzerangabe einen Altbestand
-        ohne Besitzer erzeugen.
+        ohne Besitzer erzeugen. ``_read_job`` migriert den Altbestand auf
+        Schema-Version 2.
         """
         path = self.job_file()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1774,15 +1853,15 @@ class ChatJobTest(unittest.TestCase):
         self.assertIs(False, cancelled.get("can_cancel"), cancelled)
 
     def test_persisted_running_or_terminal_job_without_local_entry_is_not_cancellable(self):
-        """Vorbedingung: Die Auftragsdatei meldet einen laufenden Auftrag
-        derselben Besitzerinstanz, ohne lokalen ``JOBS``-Eintrag; danach einen
-        terminalen Fehlerauftrag.
+        """Vorbedingung: Die Runtime-Sperre dieses Prozesses wird gehalten;
+        die Auftragsdatei meldet einen laufenden Auftrag mit lebendem Agenten,
+        ohne lokalen ``JOBS``-Eintrag; danach einen terminalen Fehlerauftrag.
 
         Aktion: ``job_view`` abfragen.
 
-        Erwartung: Der persistierte laufende Auftrag bleibt ``running``, ist
-        aber nicht abbrechbar (``can_cancel=false``); ein terminaler Auftrag
-        ist ebenfalls nicht abbrechbar.
+        Erwartung: Der persistierte laufende Auftrag bleibt wegen des lebenden
+        Agenten ``running``, ist aber nicht abbrechbar (``can_cancel=false``);
+        ein terminaler Auftrag ist ebenfalls nicht abbrechbar.
         """
         self.reset_job_files()
         self.write_job_file(
@@ -1796,7 +1875,7 @@ class ChatJobTest(unittest.TestCase):
             generation=4,
             owner_pid=os.getpid(),
             owner_instance=vibe_chat.OWNER_INSTANCE,
-            agent_pid=0,
+            agent_pid=os.getpid(),
         )
         view = vibe_chat.job_view(self.runtime, self.sid)
 
@@ -2471,18 +2550,20 @@ class ChatJobTest(unittest.TestCase):
         self.assertNotIn("VIBE_CHAT_JOB_TOKEN", json.dumps(call["argv"]))
         self.assertNotIn("VIBE_CHAT_JOB_TOKEN", json.dumps(kwargs))
 
-    def test_persisted_job_has_no_agent_tree_or_job_token(self):
+    def test_persisted_job_writes_schema_version_2_and_exact_fields(self):
         """Vorbedingung: Ein Auftrag startet und endet mit dem Ersatz-Spawn.
 
         Aktion: Die persistierte Auftragsdatei lesen.
 
-        Erwartung: Die vertraglichen Felder sind vorhanden; die entfernten
-        Felder ``agent_tree`` und ``job_token`` werden nicht geschrieben.
+        Erwartung: Die Datei trägt genau die Felder des Schemas v2 samt
+        ``schema_version=2``; die entfernten Felder ``agent_tree`` und
+        ``job_token`` werden nicht geschrieben.
         """
         _job, _proc, _spawn = self.start()
         self.wait_state("done")
         data = self.wait_persisted("done", "")
-        required = {
+        expected = {
+            "schema_version",
             "id",
             "chat",
             "state",
@@ -2502,8 +2583,12 @@ class ChatJobTest(unittest.TestCase):
             "progress",
             "stop_reason",
         }
-        missing = required - set(data)
-        self.assertEqual(set(), missing, "Persistierte Pflichtfelder fehlen: " + repr(data))
+        self.assertEqual(
+            expected,
+            set(data),
+            "Persistierte Felder entsprechen nicht dem Schema v2: " + repr(data),
+        )
+        self.assertEqual(2, data.get("schema_version"), data)
         self.assertNotIn("agent_tree", data, data)
         self.assertNotIn("job_token", data, data)
 
@@ -3265,6 +3350,7 @@ class ChatJobTest(unittest.TestCase):
 
                 data = self.wait_persisted(state, code)
                 for field in (
+                    "schema_version",
                     "id",
                     "chat",
                     "state",
@@ -3285,6 +3371,7 @@ class ChatJobTest(unittest.TestCase):
                 ):
                     self.assertIn(field, data, "Feld fehlt in der Auftragsdatei: " + field)
                 self.assertNotIn("proc", data, "Das Prozessobjekt wurde persistiert")
+                self.assertEqual(2, data.get("schema_version"), data)
                 self.assertEqual("default", data["timeout_source"])
                 self.assertIsNone(data["progress"])
                 self.assertIsInstance(data["generation"], int, "Generation ist keine Ganzzahl")
@@ -3395,14 +3482,16 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual(job["message"], persisted["message"])
 
     def test_running_job_state_is_persisted_for_a_second_process(self):
-        """Vorbedingung: Ein blockierender Auftrag läuft.
+        """Vorbedingung: Ein blockierender Auftrag läuft; für die Sicht eines
+        zweiten Prozesses hält ein fremder Prozess den Runtime-Lock.
 
-        Aktion: Die Auftragsdatei lesen und mit geleerter Map ``job_view``
-        abfragen.
+        Aktion: Die Auftragsdatei lesen, mit geleerter Map ``job_view``
+        abfragen und dazwischen den eigenen Runtime-Lock freigeben.
 
         Erwartung: Schon der laufende Zustand steht samt Kennung, Chat-ID,
-        Timeout und Startzeit in der Datei; ohne lokale Map ist derselbe
-        Auftrag sichtbar.
+        Timeout und Startzeit in der Datei; der fremde Runtime-Lock schützt
+        den nicht-lokalen laufenden Auftrag, sodass er ohne lokale Map sichtbar
+        bleibt.
         """
         _job, _proc, _spawn = self.start(block=True)
         view = self.wait_state("running")
@@ -3426,10 +3515,15 @@ class ChatJobTest(unittest.TestCase):
 
         saved = dict(vibe_chat.JOBS)
         vibe_chat.JOBS.clear()
+        self.release_runtime_lock()
+        holder = self.start_foreign_lock_holder()
         try:
             other = vibe_chat.job_view(self.runtime, self.sid)
         finally:
             vibe_chat.JOBS.update(saved)
+            if holder.poll() is None:
+                holder.terminate()
+                holder.wait(timeout=5)
         self.assertIsNotNone(other, "Der laufende Auftrag ist ohne lokale Map unsichtbar")
         self.assertEqual(view["id"], other["id"])
         self.assertEqual("running", other["state"])
@@ -3533,6 +3627,7 @@ class ChatJobTest(unittest.TestCase):
             generation=2,
             owner_pid=os.getpid(),
             owner_instance=vibe_chat.OWNER_INSTANCE,
+            agent_pid=os.getpid(),
         )
 
         view = vibe_chat.job_view(self.runtime, self.sid)
@@ -3843,16 +3938,19 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual("cj_neu", view["id"], view)
         self.assertEqual("ses_neu", view["session"], view)
 
-    def test_start_job_rejects_a_persisted_running_job_without_local_entry(self):
-        """Vorbedingung: Leere lokale ``JOBS``; die Auftragsdatei meldet einen
-        laufenden Altbestand ohne Besitzerangabe (``owner_pid`` fehlt).
+    def test_start_job_reconciles_a_persisted_running_job_without_local_entry(self):
+        """Vorbedingung: Leere lokale ``JOBS``, der Runtime-Lock dieses
+        Prozesses wird gehalten; die Auftragsdatei meldet einen laufenden
+        Altbestand ohne nutzbare Besitzerangabe (``owner_pid=0``) und totem
+        Agenten (``agent_pid=0``).
 
         Aktion: ``job_view`` abfragen und ``start_job`` mit einem Ersatz-Spawn
         aufrufen.
 
-        Erwartung: Der Altbestand bleibt als ``running`` sichtbar; ``start_job``
-        endet mit ``ValueError`` und kein Spawn. Ohne Besitzerinfo ist der
-        Besitzer unbekannt und der Laufzustand bleibt sicher blockierend.
+        Erwartung: Der eigene Runtime-Lock schützt einen nicht-lokalen
+        Altbestand nicht: ``job_view`` gleicht ihn als ``error``/``job.failed``
+        ab. ``start_job`` ist danach erlaubt, startet genau einen Prozess mit
+        höherer Generation und endet ``done``.
         """
         self.write_job_file(
             job_id="cj_fremd",
@@ -3862,25 +3960,38 @@ class ChatJobTest(unittest.TestCase):
             message="",
             started=time.time(),
             ended=0,
+            generation=4,
+            owner_pid=0,
+            agent_pid=0,
         )
         view = vibe_chat.job_view(self.runtime, self.sid)
         self.assertIsNotNone(view)
-        self.assertEqual("running", view["state"], view)
-        spawn = FakePopen(FakeProcess())
-
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-
-        self.assertEqual([], spawn.calls, "Trotz laufendem Fremdauftrag wurde gestartet")
+        self.assertEqual("cj_fremd", view["id"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
         data = json.loads(self.job_file().read_text(encoding="utf-8"))
-        self.assertEqual("running", data["state"], data)
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual(4, data["generation"], data)
+
+        spawn = FakePopen(FakeProcess())
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=spawn
+        )
+
+        self.assertEqual(1, len(spawn.calls), "Der neue Auftrag startete nicht einmal")
+        self.assertNotEqual("cj_fremd", job["id"])
+        self.wait_state("done")
+        new_data = self.wait_persisted("done", "")
+        self.assertGreater(
+            new_data["generation"],
+            4,
+            "Die neue Generation muss über dem verwaisten Auftrag liegen",
+        )
 
     def test_orphaned_running_job_with_dead_owner_is_recovered(self):
         """Vorbedingung: Ein persistierter laufender Auftrag (Generation 3)
-        gehört einem nachweislich beendeten Prozess; die lokale ``JOBS``-Map
-        ist leer.
+        gehört einem nachweislich beendeten Prozess; der Runtime-Lock ist frei
+        (kein lebendes Dashboard) und die lokale ``JOBS``-Map ist leer.
 
         Aktion: ``job_view`` abfragen, dann einen neuen Auftrag starten.
 
@@ -3889,6 +4000,7 @@ class ChatJobTest(unittest.TestCase):
         abgeglichen und persistiert. ``start_job`` startet genau einen Prozess
         mit höherer Generation als der alte Auftrag.
         """
+        self.release_runtime_lock()
         closed = subprocess.Popen([sys.executable, "-c", "pass"])
         closed.wait(timeout=10)
         dead_pid = closed.pid
@@ -3952,8 +4064,9 @@ class ChatJobTest(unittest.TestCase):
 
     def test_surviving_orphan_agent_keeps_running_until_child_exits(self):
         """Vorbedingung: Ein persistierter laufender Auftrag stammt von einer
-        anderen Instanz oder einem nachweislich beendeten Besitzer; sein
-        Agentenkind lebt aber noch (``agent_pid``). Die lokale Map ist leer.
+        anderen Instanz oder einem nachweislich beendeten Besitzer; der
+        Runtime-Lock ist frei, sein Agentenkind lebt aber noch
+        (``agent_pid``). Die lokale Map ist leer.
 
         Aktion: ``job_view`` und ``start_job`` abfragen, dann das Kind beenden
         und erneut ``job_view`` sowie ``start_job`` abfragen.
@@ -3963,6 +4076,7 @@ class ChatJobTest(unittest.TestCase):
         er als ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt
         mit höherer Generation.
         """
+        self.release_runtime_lock()
         closed = subprocess.Popen([sys.executable, "-c", "pass"])
         closed.wait(timeout=10)
         dead_pid = closed.pid
@@ -4049,8 +4163,9 @@ class ChatJobTest(unittest.TestCase):
     )
     def test_orphan_group_survives_reaped_leader_until_grandchild_exits(self):
         """Vorbedingung: Ein persistierter laufender Auftrag einer alten
-        Besitzerinstanz nennt einen Prozessgruppenführer (``agent_pid``) und
-        dessen Gruppe (``agent_pgid``); der Führer ist beendet (Zombie), sein
+        Besitzerinstanz bei freiem Runtime-Lock nennt einen
+        Prozessgruppenführer (``agent_pid``) und dessen Gruppe
+        (``agent_pgid``); der Führer ist beendet (Zombie), sein
         SIGTERM-trotzendes Enkelkind lebt aber in derselben Gruppe weiter.
 
         Aktion: ``job_view`` und ``start_job`` abfragen, dann das Enkelkind
@@ -4063,6 +4178,7 @@ class ChatJobTest(unittest.TestCase):
         ``error``/``job.failed`` abgeglichen; ein neuer Start gelingt mit
         höherer Generation.
         """
+        self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
         spawn, _calls, spawned, _ready, child_pid_file = (
@@ -4164,15 +4280,18 @@ class ChatJobTest(unittest.TestCase):
     def test_exec_restart_with_same_pid_and_dead_agent_is_recovered(self):
         """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
         (noch lebende) PID wie der Testprozess, aber eine alte
-        ``owner_instance``; sein Agent ist nicht mehr am Leben. Die lokale Map
-        ist leer.
+        ``owner_instance``; sein Agent ist nicht mehr am Leben. Der
+        Runtime-Lock ist frei (kein lebendes Dashboard) und die lokale Map ist
+        leer.
 
         Aktion: ``job_view`` abfragen und einen neuen Auftrag starten.
 
-        Erwartung: Der Laufzustand wird als ``error``/``job.failed``
+        Erwartung: Die Besitzerfelder entscheiden nicht; ohne gehaltenen
+        Runtime-Lock wird der Laufzustand als ``error``/``job.failed``
         abgeglichen und persistiert; ``start_job`` startet einen neuen Auftrag
         mit höherer Generation.
         """
+        self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
         old_generation = 5
@@ -4222,7 +4341,8 @@ class ChatJobTest(unittest.TestCase):
         """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
         (noch lebende) PID wie der Testprozess, aber eine alte
         ``owner_instance``; sein ``agent_pid`` ist ein echter Kindprozess, der
-        beendet ist, aber vom Test nicht geerntet wurde (Zombie).
+        beendet ist, aber vom Test nicht geerntet wurde (Zombie). Der
+        Runtime-Lock ist frei.
 
         Aktion: Den Zombie-Zustand prüfen, ``job_view`` abfragen und einen
         neuen Auftrag starten.
@@ -4231,6 +4351,7 @@ class ChatJobTest(unittest.TestCase):
         geerntet und der Auftrag als ``error``/``job.failed`` abgeglichen; ein
         neuer Start gelingt mit höherer Generation.
         """
+        self.release_runtime_lock()
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
         child = subprocess.Popen(
@@ -4297,15 +4418,17 @@ class ChatJobTest(unittest.TestCase):
             "Die neue Generation muss über dem Zombie-Auftrag liegen",
         )
 
-    def test_same_owner_instance_running_job_is_not_reconciled(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag stammt aus
-        derselben Prozessinstanz (``owner_instance``) wie der aktuelle Prozess;
-        ``agent_pid`` ist 0. Die lokale Map ist leer.
+    def test_self_held_runtime_lock_without_local_job_reconciles_dead_job(self):
+        """Vorbedingung: Der Runtime-Lock dieses Prozesses wird gehalten, die
+        lokale ``JOBS``-Map ist leer; ein persistierter laufender Auftrag einer
+        früheren Dashboard-Instanz nennt eine tote Agent-PID (0) und alte
+        Besitzerfelder.
 
-        Aktion: ``job_view`` und ``start_job`` abfragen.
+        Aktion: ``job_view`` abfragen und einen neuen Auftrag starten.
 
-        Erwartung: Der Auftrag bleibt ``running`` und blockiert einen
-        Ersatzstart ohne Spawn.
+        Erwartung: Der eigene, neu gehaltene Runtime-Lock schützt den fremden
+        toten Auftrag nicht: er wird als ``error``/``job.failed`` abgeglichen;
+        ein Ersatzstart ist erlaubt und erhält eine höhere Generation.
         """
         vibe_chat.JOBS.clear()
         self.job_file().unlink(missing_ok=True)
@@ -4327,17 +4450,334 @@ class ChatJobTest(unittest.TestCase):
 
         self.assertIsNotNone(view)
         self.assertEqual("cj_diese", view["id"], view)
-        self.assertEqual("running", view["state"], view)
+        self.assertEqual("error", view["state"], view)
+        self.assertEqual("job.failed", view["code"], view)
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual("job.failed", data["code"], data)
+        self.assertEqual(6, data["generation"], data)
+
         spawn = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-        self.assertEqual(
-            [], spawn.calls, "Trotz laufendem Auftrag dieser Instanz wurde gestartet"
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=spawn
         )
+        self.assertEqual(1, len(spawn.calls), "Der neue Auftrag startete nicht einmal")
+        self.assertNotEqual("cj_diese", job["id"])
+        self.wait_state("done")
+        new_data = self.wait_persisted("done", "")
+        self.assertGreater(new_data["generation"], 6, new_data)
+
+    def test_self_held_runtime_lock_reconciles_after_surviving_agent_dies(self):
+        """Vorbedingung: Der Runtime-Lock dieses Prozesses wird gehalten, die
+        lokale ``JOBS``-Map ist leer; ein persistierter laufender Auftrag einer
+        früheren Instanz nennt einen noch lebenden Agenten (``agent_pid``).
+
+        Aktion: ``job_view`` abfragen, den Agenten beenden und erneut
+        ``job_view`` abfragen.
+
+        Erwartung: Solange der Agent lebt, bleibt der Auftrag ``running``.
+        Nach dem Ende des Agenten wird er trotz eigenen Runtime-Locks beim
+        nächsten Lesen als ``error``/``job.failed`` abgeglichen.
+        """
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        child = self.spawn_sleeping_child()
+        self.write_job_file(
+            job_id="cj_spaet_tot",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=5,
+            owner_pid=0,
+            agent_pid=child.pid,
+        )
+
+        alive = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(alive)
+        self.assertEqual("running", alive["state"], alive)
+
+        child.terminate()
+        child.wait(timeout=10)
+
+        reconciled = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(reconciled)
+        self.assertEqual("cj_spaet_tot", reconciled["id"], reconciled)
+        self.assertEqual("error", reconciled["state"], reconciled)
+        self.assertEqual("job.failed", reconciled["code"], reconciled)
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("error", data["state"], data)
+        self.assertEqual("job.failed", data["code"], data)
+
+    def test_matching_local_running_job_is_never_reconciled(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag mit totem Agenten
+        (``agent_pid=0``) hat dieselbe Kennung wie ein lokal laufender Eintrag
+        in ``JOBS``.
+
+        Aktion: ``job_view`` mit gehaltenem und freiem Runtime-Lock abfragen;
+        danach den lokalen Eintrag entfernen und erneut abfragen.
+
+        Erwartung: Solange der lokale Eintrag zur selben Kennung läuft, bleibt
+        der Auftrag unabhängig vom Runtime-Lock ``running`` und die Datei
+        unverändert. Ohne lokalen Eintrag wird der tote Auftrag als
+        ``error``/``job.failed`` abgeglichen.
+        """
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        self.local_job(
+            job_id="cj_lokal_laeuft",
+            state="running",
+            ended=0,
+            generation=7,
+        )
+        self.write_job_file(
+            job_id="cj_lokal_laeuft",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=7,
+            owner_pid=0,
+            agent_pid=0,
+        )
+
+        held = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(held)
+        self.assertEqual("cj_lokal_laeuft", held["id"], held)
+        self.assertEqual("running", held["state"], held)
         data = json.loads(self.job_file().read_text(encoding="utf-8"))
         self.assertEqual("running", data["state"], data)
+
+        self.release_runtime_lock()
+        unlocked = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(unlocked)
+        self.assertEqual("running", unlocked["state"], unlocked)
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data["state"], data)
+
+        vibe_chat.JOBS.clear()
+        reconciled = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(reconciled)
+        self.assertEqual("error", reconciled["state"], reconciled)
+        self.assertEqual("job.failed", reconciled["code"], reconciled)
+
+    def test_missing_fcntl_fails_closed_for_orphan_reconciliation(self):
+        """Vorbedingung: Freier eigener Runtime-Lock; ein persistierter
+        laufender Auftrag hat einen toten Agenten (``agent_pid=0``), aber die
+        Plattform hat kein ``fcntl`` (Lock-Prüfung nicht möglich).
+
+        Aktion: Mit ``vibe_storage.fcntl = None`` ``job_view`` abfragen.
+
+        Erwartung: Fail closed: Der Auftrag bleibt ``running`` und wird nicht
+        automatisch abgeglichen.
+        """
+        self.release_runtime_lock()
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        self.write_job_file(
+            job_id="cj_ohne_fcntl",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=3,
+            owner_pid=0,
+            agent_pid=0,
+        )
+        with mock.patch.object(vibe_storage, "fcntl", None):
+            view = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(view)
+            self.assertEqual("running", view["state"], view)
+            data = json.loads(self.job_file().read_text(encoding="utf-8"))
+            self.assertEqual("running", data["state"], data)
+
+    def test_lock_free_dead_leader_reconciles_and_preserves_stop_reason(self):
+        """Vorbedingung: Freier Runtime-Lock, persistierter laufender Auftrag
+        mit totem Leader (``agent_pid=0``); je Fall einmal ohne
+        ``stop_reason`` (T9) und mit ``cancel``/``timeout`` (T15).
+
+        Aktion: ``job_view`` abfragen und die persistierte Datei lesen.
+
+        Erwartung: Jeder Fall wird terminal ``error``/``job.failed``; T15
+        bewahrt den gelesenen ``stop_reason``.
+        """
+        self.release_runtime_lock()
+        cases = (
+            ("t9_ohne_stoppgrund", None, ""),
+            ("t15_cancel", "cancel", "cancel"),
+            ("t15_timeout", "timeout", "timeout"),
+        )
+        for label, written_stop_reason, expected_stop_reason in cases:
+            with self.subTest(case=label):
+                vibe_chat.JOBS.clear()
+                self.job_file().unlink(missing_ok=True)
+                code = "job.stop_failed" if written_stop_reason else ""
+                params = (
+                    {"reason": written_stop_reason} if written_stop_reason else {}
+                )
+                self.write_job_file(
+                    job_id="cj_verwaist",
+                    state="running",
+                    code=code,
+                    params=params,
+                    message="",
+                    started=time.time(),
+                    ended=0,
+                    generation=5,
+                    owner_pid=0,
+                    agent_pid=0,
+                    stop_reason=written_stop_reason,
+                )
+
+                view = vibe_chat.job_view(self.runtime, self.sid)
+
+                self.assertIsNotNone(view)
+                self.assertEqual("error", view["state"], view)
+                self.assertEqual("job.failed", view["code"], view)
+                self.assertTrue(view["message"], view)
+                self.assertEqual({"detail": "owner exited"}, view["params"], view)
+                data = json.loads(self.job_file().read_text(encoding="utf-8"))
+                self.assertEqual(2, data.get("schema_version"), data)
+                self.assertNotIn("agent_tree", data)
+                self.assertEqual("error", data["state"], data)
+                self.assertEqual("job.failed", data["code"], data)
+                self.assertEqual(
+                    {"detail": "owner exited"}, data.get("params"), data
+                )
+                self.assertEqual(
+                    expected_stop_reason, data.get("stop_reason"), data
+                )
+                self.assertGreater(data.get("ended", 0), 0, data)
+
+    def test_lock_free_live_leader_keeps_running_job_unchanged(self):
+        """Vorbedingung: Freier Runtime-Lock, persistierter laufender Auftrag
+        mit lebendem Leader (``agent_pid``); Besitzerfelder nennen den
+        aktuellen Prozess.
+
+        Aktion: ``job_view`` abfragen.
+
+        Erwartung: Der Auftrag bleibt ``running`` und die Datei unverändert.
+        """
+        self.release_runtime_lock()
+        vibe_chat.JOBS.clear()
+        self.job_file().unlink(missing_ok=True)
+        child = self.spawn_sleeping_child()
+        self.write_job_file(
+            job_id="cj_lebt_noch",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=3,
+            owner_pid=os.getpid(),
+            owner_instance=vibe_chat.OWNER_INSTANCE,
+            agent_pid=child.pid,
+        )
+
+        view = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_lebt_noch", view["id"], view)
+        self.assertEqual("running", view["state"], view)
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data["state"], data)
+        self.assertEqual(child.pid, data.get("agent_pid"), data)
+
+    def test_terminal_states_are_not_reconciled_without_runtime_lock(self):
+        """Vorbedingung: Freier Runtime-Lock; persistierte Aufträge in den
+        terminalen Zuständen ``done``, ``error`` und ``cancelled`` mit totem
+        Leader (``agent_pid=0``).
+
+        Aktion: ``job_view`` abfragen und die persistierte Datei lesen.
+
+        Erwartung: Terminale Zustände bleiben unverändert, samt Code und
+        Endzeit.
+        """
+        self.release_runtime_lock()
+        cases = (
+            ("done", ""),
+            ("error", "job.exit"),
+            ("cancelled", "job.cancelled"),
+        )
+        for state, code in cases:
+            with self.subTest(state=state):
+                vibe_chat.JOBS.clear()
+                self.job_file().unlink(missing_ok=True)
+                self.write_job_file(
+                    job_id="cj_ende",
+                    state=state,
+                    code=code,
+                    params={},
+                    message="Ende",
+                    started=50.0,
+                    ended=100.0,
+                    generation=2,
+                    owner_pid=0,
+                    agent_pid=0,
+                )
+
+                view = vibe_chat.job_view(self.runtime, self.sid)
+
+                self.assertIsNotNone(view)
+                self.assertEqual("cj_ende", view["id"], view)
+                self.assertEqual(state, view["state"], view)
+                self.assertEqual(code, view["code"], view)
+                data = json.loads(self.job_file().read_text(encoding="utf-8"))
+                self.assertEqual(state, data["state"], data)
+                self.assertEqual(code, data["code"], data)
+                self.assertEqual(100.0, data["ended"], data)
+
+    def test_runtime_lock_of_other_process_prevents_orphan_reconciliation(self):
+        """Vorbedingung: Ein fremder Prozess hält den Runtime-Lock; ein
+        persistierter laufender Auftrag hat einen toten Leader
+        (``agent_pid=0``) und einen freien Testprozess-Lock.
+
+        Aktion: ``job_view`` abfragen, den Lock-Halter beenden und erneut
+        ``job_view`` abfragen.
+
+        Erwartung: Solange der fremde Prozess den Lock hält, bleibt der
+        Auftrag ``running``; nach seinem Ende wird er als
+        ``error``/``job.failed`` abgeglichen.
+        """
+        self.release_runtime_lock()
+        holder = self.start_foreign_lock_holder()
+        self.write_job_file(
+            job_id="cj_fremde_sperre",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time(),
+            ended=0,
+            generation=2,
+            owner_pid=0,
+            agent_pid=0,
+        )
+        try:
+            view = vibe_chat.job_view(self.runtime, self.sid)
+
+            self.assertIsNotNone(view)
+            self.assertEqual("running", view["state"], view)
+            data = json.loads(self.job_file().read_text(encoding="utf-8"))
+            self.assertEqual("running", data["state"], data)
+        finally:
+            if holder.poll() is None:
+                holder.terminate()
+                holder.wait(timeout=5)
+
+        reconciled = vibe_chat.job_view(self.runtime, self.sid)
+
+        self.assertIsNotNone(reconciled)
+        self.assertEqual("error", reconciled["state"], reconciled)
+        self.assertEqual("job.failed", reconciled["code"], reconciled)
 
     def test_initial_running_persist_failure_stops_process_and_allows_retry(self):
         """Vorbedingung: Der Schreibvorgang der ersten ``running``-Datei
@@ -4711,6 +5151,488 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual([], spawn.calls)
 
 
+JOB_SCHEMA_FIELDS = {
+    "schema_version",
+    "id",
+    "chat",
+    "state",
+    "session",
+    "message",
+    "code",
+    "params",
+    "timeout",
+    "timeout_source",
+    "started",
+    "ended",
+    "generation",
+    "owner_pid",
+    "owner_instance",
+    "agent_pid",
+    "agent_pgid",
+    "progress",
+    "stop_reason",
+}
+
+
+class ChatJobSchemaMigrationTest(unittest.TestCase):
+    """Jobdatei: Schema-Version 2 und eine Migration für alle Altformate."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runtime = Path(self.tmp.name) / "_logs"
+        self.sid = vibe_chat.new_session(self.runtime, title="Schema")["id"]
+        self.job_path = (
+            Path(vibe_chat.chat_dir(self.runtime)) / "jobs" / (self.sid + ".json")
+        )
+        vibe_chat.JOBS.clear()
+        self.addCleanup(vibe_chat.JOBS.clear)
+
+    def write_raw_job(self, record):
+        self.job_path.parent.mkdir(parents=True, exist_ok=True)
+        self.job_path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        return record
+
+    def assert_schema_v2(self, loaded):
+        self.assertIsNotNone(loaded)
+        self.assertEqual(
+            JOB_SCHEMA_FIELDS,
+            set(loaded),
+            "Geladener Auftrag entspricht nicht dem Schema v2: " + repr(loaded),
+        )
+        self.assertEqual(2, loaded.get("schema_version"), loaded)
+        self.assertNotIn("agent_tree", loaded)
+
+    def test_schema_version_constant_is_2(self):
+        self.assertEqual(2, getattr(vibe_chat, "JOB_SCHEMA_VERSION", None))
+
+    def test_loading_historical_job_formats_yields_schema_version_2(self):
+        """Vorbedingung: Jobdateien in den historischen Formaten GH-472
+        (minimal), GH-473 (Timeout/Fortschritt), GH-474 (``agent_tree`` als
+        Objekt und explizit ``null``), GH-476/aktuell v1 (mit
+        ``stop_reason``, ohne ``schema_version``), explizites ``schema_version``
+        1 sowie eine unvollständige Datei.
+
+        Aktion: Die Dateien über ``_read_job`` laden.
+
+        Erwartung: Jede Datei liefert genau die Felder des Schemas v2 mit
+        ``schema_version=2``, ohne ``agent_tree`` oder unbekannte Altfelder;
+        fehlende Felder erhalten sichere Defaults, vorhandene Werte bleiben.
+        """
+        gh472 = {
+            "id": "cj_472",
+            "chat": self.sid,
+            "state": "done",
+            "session": "ses_472",
+            "message": "",
+            "code": "",
+            "params": {},
+            "timeout": 300.0,
+            "started": 100.0,
+            "ended": 105.0,
+            "generation": 1,
+            "owner_pid": 4321,
+            "owner_instance": "inst_472",
+            "agent_pid": 4322,
+            "agent_pgid": 4322,
+        }
+        gh473 = {
+            "id": "cj_473",
+            "chat": self.sid,
+            "state": "error",
+            "session": "ses_473",
+            "message": "Zeitüberschreitung",
+            "code": "job.timeout",
+            "params": {"seconds": "30"},
+            "timeout": 30.0,
+            "timeout_source": "argument",
+            "started": 200.0,
+            "ended": 230.0,
+            "generation": 2,
+            "owner_pid": 4321,
+            "owner_instance": "inst_473",
+            "agent_pid": 4322,
+            "agent_pgid": 4322,
+            "progress": {"tool": "read", "at": 205.0},
+        }
+        gh474_tree = {
+            "id": "cj_474_baum",
+            "chat": self.sid,
+            "state": "running",
+            "session": "ses_474",
+            "message": "",
+            "code": "job.stop_failed",
+            "params": {"reason": "cancel"},
+            "timeout": 300.0,
+            "timeout_source": "default",
+            "started": 300.0,
+            "ended": 0,
+            "generation": 3,
+            "owner_pid": 5001,
+            "owner_instance": "inst_474",
+            "agent_pid": 5002,
+            "agent_pgid": 5002,
+            "progress": {"tool": "bash", "at": 301.0},
+            "stop_reason": "cancel",
+            "agent_tree": {"token": "geheim", "pids": [5002]},
+        }
+        gh474_null = {
+            "id": "cj_474_null",
+            "chat": self.sid,
+            "state": "running",
+            "session": "ses_474",
+            "message": "",
+            "code": "job.stop_failed",
+            "params": {"reason": "timeout"},
+            "timeout": 300.0,
+            "timeout_source": "default",
+            "started": 310.0,
+            "ended": 0,
+            "generation": 3,
+            "owner_pid": 5001,
+            "owner_instance": "inst_474",
+            "agent_pid": 5002,
+            "agent_pgid": 5002,
+            "progress": None,
+            "stop_reason": "timeout",
+            "agent_tree": None,
+        }
+        gh476 = {
+            "id": "cj_476",
+            "chat": self.sid,
+            "state": "error",
+            "session": "ses_476",
+            "message": "Zeitüberschreitung",
+            "code": "job.timeout",
+            "params": {"seconds": "300"},
+            "timeout": 300.0,
+            "timeout_source": "env",
+            "started": 400.0,
+            "ended": 700.0,
+            "generation": 5,
+            "owner_pid": 6001,
+            "owner_instance": "inst_476",
+            "agent_pid": 6002,
+            "agent_pgid": 6002,
+            "progress": {"tool": "read", "at": 450.0},
+            "stop_reason": "",
+        }
+        explicit_v1 = dict(gh476, id="cj_476_v1", schema_version=1)
+        partial = {
+            "id": "cj_teil",
+            "state": "error",
+            "code": "job.exit",
+            "agent_tree": None,
+            "legacy_unknown": {"alt": True},
+        }
+        cases = (
+            (
+                "gh472_minimal",
+                gh472,
+                {
+                    "id": "cj_472",
+                    "state": "done",
+                    "session": "ses_472",
+                    "timeout_source": "default",
+                    "progress": None,
+                    "stop_reason": "",
+                    "owner_pid": 4321,
+                    "owner_instance": "inst_472",
+                    "agent_pid": 4322,
+                    "agent_pgid": 4322,
+                },
+            ),
+            (
+                "gh473_timeout_progress",
+                gh473,
+                {
+                    "id": "cj_473",
+                    "state": "error",
+                    "code": "job.timeout",
+                    "timeout_source": "argument",
+                    "progress": {"tool": "read", "at": 205.0},
+                    "stop_reason": "",
+                },
+            ),
+            (
+                "gh474_agent_tree_object",
+                gh474_tree,
+                {
+                    "id": "cj_474_baum",
+                    "state": "running",
+                    "stop_reason": "cancel",
+                    "progress": {"tool": "bash", "at": 301.0},
+                },
+            ),
+            (
+                "gh474_agent_tree_null",
+                gh474_null,
+                {
+                    "id": "cj_474_null",
+                    "state": "running",
+                    "stop_reason": "timeout",
+                    "progress": None,
+                },
+            ),
+            (
+                "gh476_v1_stop_reason",
+                gh476,
+                {
+                    "id": "cj_476",
+                    "state": "error",
+                    "code": "job.timeout",
+                    "timeout_source": "env",
+                    "progress": {"tool": "read", "at": 450.0},
+                    "stop_reason": "",
+                },
+            ),
+            (
+                "explicit_schema_version_1",
+                explicit_v1,
+                {
+                    "id": "cj_476_v1",
+                    "state": "error",
+                    "stop_reason": "",
+                },
+            ),
+            (
+                "partial_file",
+                partial,
+                {
+                    "id": "cj_teil",
+                    "chat": self.sid,
+                    "state": "error",
+                    "code": "job.exit",
+                    "session": "",
+                    "message": "",
+                    "params": {},
+                    "timeout": 0.0,
+                    "timeout_source": "default",
+                    "started": 0.0,
+                    "ended": 0,
+                    "generation": 0,
+                    "owner_pid": 0,
+                    "owner_instance": "",
+                    "agent_pid": 0,
+                    "agent_pgid": 0,
+                    "progress": None,
+                    "stop_reason": "",
+                },
+            ),
+        )
+        for label, raw, expected in cases:
+            with self.subTest(format=label):
+                self.write_raw_job(raw)
+                loaded = vibe_chat._read_job(self.runtime, self.sid)
+                self.assert_schema_v2(loaded)
+                for field, value in expected.items():
+                    self.assertEqual(
+                        value,
+                        loaded.get(field),
+                        label + " Feld " + field + ": " + repr(loaded),
+                    )
+
+    def test_unsupported_or_invalid_schema_version_is_unreadable(self):
+        """Vorbedingung: Jobdateien mit künftiger, älterer oder ungültiger
+        ``schema_version`` (999, 0, Zeichenkette).
+
+        Aktion: ``_read_job`` und ``job_view`` abfragen.
+
+        Erwartung: Keine Ausnahme; die Datei gilt als unlesbar (``None``) und
+        wird nicht als aktueller Auftrag interpretiert.
+        """
+        for value in (999, 0, "zwei"):
+            with self.subTest(schema_version=value):
+                self.write_raw_job(
+                    {
+                        "schema_version": value,
+                        "id": "cj_zukunft",
+                        "chat": self.sid,
+                        "state": "done",
+                        "code": "",
+                    }
+                )
+                self.assertIsNone(
+                    vibe_chat._read_job(self.runtime, self.sid),
+                    "schema_version " + repr(value) + " wurde gelesen",
+                )
+                self.assertIsNone(vibe_chat.job_view(self.runtime, self.sid))
+
+    def test_future_schema_job_is_never_spawned_over_or_overwritten(self):
+        """Vorbedingung: Jobdatei mit künftiger ``schema_version=999`` und
+        Generation 7 samt Zusatzfeld; Session existiert, Agent ist verfügbar.
+
+        Aktion: ``start_job`` mit Ersatz-Spawn aufrufen sowie über
+        ``_persist_record`` und ``_persist_job`` einen Kandidaten mit höherer
+        Generation schreiben wollen.
+
+        Erwartung: ``start_job`` lehnt mit ``ValueError`` ohne Spawn ab; Datei
+        und Generation 7 bleiben bytegleich, und beide Schreibpfade liefern
+        ``False`` ohne zu überschreiben.
+        """
+        self.write_raw_job(
+            {
+                "schema_version": 999,
+                "id": "cj_zukunft",
+                "chat": self.sid,
+                "state": "running",
+                "session": "",
+                "message": "",
+                "code": "",
+                "params": {},
+                "timeout": 300,
+                "timeout_source": "default",
+                "started": 100.0,
+                "ended": 0,
+                "generation": 7,
+                "owner_pid": 0,
+                "owner_instance": "future",
+                "agent_pid": 0,
+                "agent_pgid": 0,
+                "progress": None,
+                "stop_reason": "",
+                "future_field": {"keep": True},
+            }
+        )
+        before = self.job_path.read_bytes()
+        status = {
+            "name": "vibe-agent",
+            "model": "opencode/vibe-modell",
+            "configured": True,
+            "missing_model": False,
+        }
+        spawn = FakePopen(FakeProcess())
+        with (
+            mock.patch.object(
+                vibe_agents, "vibe_agent_name", return_value="vibe-agent"
+            ),
+            mock.patch.object(
+                vibe_agents, "vibe_agent_status", return_value=status
+            ),
+            mock.patch.dict(os.environ, {"VIBE_ASSISTANT_SANDBOX": "off"}),
+        ):
+            with self.assertRaises(ValueError):
+                vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=spawn
+                )
+        self.assertEqual([], spawn.calls, "Trotz Zukunftsschema wurde gespawnt")
+        self.assertEqual(before, self.job_path.read_bytes())
+        self.assertIsNone(vibe_chat._read_job(self.runtime, self.sid))
+        self.assertIsNone(vibe_chat.job_view(self.runtime, self.sid))
+
+        candidate = {
+            "schema_version": 2,
+            "id": "cj_neu",
+            "chat": self.sid,
+            "state": "done",
+            "code": "",
+            "params": {},
+            "ended": 200.0,
+            "generation": 8,
+        }
+        self.assertFalse(
+            vibe_chat._persist_record(self.runtime, self.sid, candidate)
+        )
+        self.assertEqual(before, self.job_path.read_bytes())
+
+        job = {
+            "runtime": str(self.runtime),
+            "chat": self.sid,
+            "id": "cj_neu",
+            "state": "done",
+            "code": "",
+            "params": {},
+            "ended": 200.0,
+            "generation": 8,
+        }
+        with vibe_chat.JOBS_LOCK:
+            self.assertFalse(vibe_chat._persist_job(job))
+        self.assertEqual(before, self.job_path.read_bytes())
+        data = json.loads(self.job_path.read_text(encoding="utf-8"))
+        self.assertEqual(7, data.get("generation"), data)
+        self.assertEqual(999, data.get("schema_version"), data)
+
+    def test_huge_integer_timestamps_fall_back_to_zero(self):
+        """Vorbedingung: Jobdatei mit sehr großen JSON-Ganzzahlen
+        (``10**400``) für ``started``, ``ended`` und ``progress.at``.
+
+        Aktion: ``_read_job`` und ``job_view`` abfragen.
+
+        Erwartung: Kein ``OverflowError``; die Zeitstempel fallen auf ``0``
+        zurück, der Fortschritt behält den Werkzeugnamen mit ``at=0``.
+        """
+        huge = 10 ** 400
+        self.write_raw_job(
+            {
+                "schema_version": 2,
+                "id": "cj_riesig",
+                "chat": self.sid,
+                "state": "error",
+                "code": "job.exit",
+                "started": huge,
+                "ended": huge,
+                "timeout": huge,
+                "progress": {"tool": "read", "at": huge},
+            }
+        )
+        loaded = vibe_chat._read_job(self.runtime, self.sid)
+        self.assert_schema_v2(loaded)
+        self.assertEqual(0.0, loaded.get("timeout"), loaded)
+        self.assertEqual(0.0, loaded.get("started"), loaded)
+        self.assertEqual(0.0, loaded.get("ended"), loaded)
+        self.assertEqual(
+            {"tool": "read", "at": 0.0}, loaded.get("progress"), loaded
+        )
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(view)
+        self.assertEqual("cj_riesig", view.get("id"), view)
+        self.assertEqual(0.0, view.get("started"), view)
+        self.assertEqual(
+            {"tool": "read", "at": 0.0}, view.get("progress"), view
+        )
+
+    def test_persisted_job_write_emits_schema_version_2_and_exact_fields(self):
+        """Vorbedingung: Eine Auftragsschreibung über den Schreibpfad.
+
+        Aktion: Den Auftrag persistieren und Datei sowie ``_read_job`` lesen.
+
+        Erwartung: Die Datei trägt genau die Felder des Schemas v2 mit
+        ``schema_version=2``; auch die Rücklesung liefert dieses Schema.
+        """
+        job = {
+            "runtime": str(self.runtime),
+            "chat": self.sid,
+            "id": "cj_schema_neu",
+            "state": "done",
+            "session": "ses_schema",
+            "message": "",
+            "code": "",
+            "params": {},
+            "timeout": 300.0,
+            "timeout_source": "default",
+            "started": 100.0,
+            "ended": 105.0,
+            "generation": 1,
+            "owner_pid": os.getpid(),
+            "owner_instance": vibe_chat.OWNER_INSTANCE,
+            "agent_pid": 1234,
+            "agent_pgid": 1234,
+            "progress": None,
+            "stop_reason": "",
+        }
+        with vibe_chat.JOBS_LOCK:
+            self.assertTrue(vibe_chat._persist_job(job))
+
+        data = json.loads(self.job_path.read_text(encoding="utf-8"))
+        self.assertEqual(JOB_SCHEMA_FIELDS, set(data), repr(data))
+        self.assertEqual(2, data.get("schema_version"), data)
+        self.assertNotIn("agent_tree", data)
+        self.assert_schema_v2(vibe_chat._read_job(self.runtime, self.sid))
+
+
 class ChatFallbackSubreaperTest(unittest.TestCase):
     """Subreaper-Aktivierung des Dashboard-Prozesses für den Fallback ohne Sandbox."""
 
@@ -4991,8 +5913,9 @@ class ChatApiEnvelopeTest(unittest.TestCase):
     def write_recovered_running_job(self, sid):
         """Persistierter laufender Auftrag einer anderen Dashboard-Instanz.
 
-        Besitzer und Agent verweisen auf den lebenden Testprozess, damit
-        ``_reconcile_orphan`` den Auftrag nicht zu ``error`` macht.
+        Der Agent verweist auf den lebenden Testprozess, damit der Auftrag
+        nicht als Waise abgeglichen wird; der eigene Runtime-Lock des
+        Dashboards allein schützt einen nicht-lokalen Auftrag nicht.
         """
         job_path = self.log_dir / "chat" / "jobs" / (sid + ".json")
         job_path.parent.mkdir(parents=True, exist_ok=True)
@@ -5234,7 +6157,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
     def test_send_guard_honors_a_newer_persisted_running_job(self):
         """Vorbedingung: Ein abgeschlossener Auftrag liegt im lokalen Speicher
         des Dashboards; die Auftragsdatei wird auf einen neueren laufenden
-        Auftrag einer zweiten Dashboard-Instanz umgeschrieben.
+        Auftrag einer zweiten Dashboard-Instanz mit lebendem Agenten
+        umgeschrieben.
 
         Aktion: Erneut ``POST /api/chat`` mit ``action: send`` für dieselbe
         Sitzung abfragen.
@@ -5272,6 +6196,8 @@ class ChatApiEnvelopeTest(unittest.TestCase):
             ended=0,
             started=float(data.get("started") or 0) + 100,
             generation=data["generation"] + 1,
+            agent_pid=os.getpid(),
+            agent_pgid=0,
         )
         job_path.write_text(
             json.dumps(data, ensure_ascii=False, indent=1) + "\n",
@@ -5353,6 +6279,103 @@ class ChatApiEnvelopeTest(unittest.TestCase):
             [m["text"] for m in chat["session"]["messages"]],
             "Die Sitzung ist nach dem Neustart nicht lesbar",
         )
+
+    def test_restarted_dashboard_own_lock_reconciles_dead_running_job(self):
+        """Vorbedingung: Ein persistierter laufender Auftrag einer früheren
+        Dashboard-Instanz hat einen nachweislich toten Agenten
+        (``agent_pid``); ein frisch gestarteter Dashboard-Prozess hält seinen
+        eigenen Runtime-Lock und hat keinen lokalen Auftrag.
+
+        Aktion: Dashboard neu starten, ``GET /api/chat?session=...`` abfragen
+        und danach einen neuen Auftrag senden.
+
+        Erwartung: Der eigene Lock der Ersatzinstanz schützt den fremden toten
+        Auftrag nicht: die Sicht meldet ``error``/``job.failed`` und
+        persistiert das; ein neuer Start ist erlaubt und erhält eine höhere
+        Generation.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+
+        self.restart_web()
+        lock_path = self.log_dir / "runtime.lock"
+        self.assertTrue(
+            vibe_storage.held_lock_active(str(lock_path)),
+            "Der neu gestartete Dashboard-Prozess hält den Runtime-Lock nicht",
+        )
+
+        closed = subprocess.Popen([sys.executable, "-c", "pass"])
+        closed.wait(timeout=10)
+        dead_pid = closed.pid
+        if os.name == "posix":
+            with self.assertRaises(ProcessLookupError):
+                os.kill(dead_pid, 0)
+        job_path = self.log_dir / "chat" / "jobs" / (sid + ".json")
+        job_path.parent.mkdir(parents=True, exist_ok=True)
+        old_generation = 4
+        record = {
+            "schema_version": 2,
+            "id": "cj_verwaist",
+            "chat": sid,
+            "state": "running",
+            "session": "",
+            "message": "",
+            "code": "",
+            "params": {},
+            "timeout": 300,
+            "timeout_source": "default",
+            "started": time.time() - 5,
+            "ended": 0,
+            "generation": old_generation,
+            "owner_pid": dead_pid,
+            "owner_instance": "old-dashboard-instance",
+            "agent_pid": dead_pid,
+            "agent_pgid": 0,
+            "progress": None,
+            "stop_reason": "",
+        }
+        job_path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+
+        status, chat = self.get_chat(sid)
+
+        self.assertEqual(200, status, chat)
+        job = chat.get("job") or {}
+        self.assertEqual("cj_verwaist", job.get("id"), job)
+        self.assertEqual("error", job.get("state"), job)
+        self.assertEqual("job.failed", job.get("code"), job)
+        persisted = json.loads(job_path.read_text(encoding="utf-8"))
+        self.assertEqual("error", persisted.get("state"), persisted)
+        self.assertEqual("job.failed", persisted.get("code"), persisted)
+        self.assertEqual(old_generation, persisted.get("generation"), persisted)
+
+        status, body = self.post(
+            {"action": "send", "session": sid, "text": "Neuer Lauf nach Neustart"}
+        )
+        self.assertEqual(200, status, body)
+        self.assertTrue(body.get("ok"), body)
+
+        deadline = time.time() + 15
+        final = None
+        chat = None
+        while time.time() < deadline:
+            status, chat = self.get_chat(sid)
+            job = (chat or {}).get("job") or {}
+            if status == 200 and job.get("state") == "done":
+                final = job
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(
+            final, "Der neue Auftrag endete nicht: " + repr(chat)
+        )
+        self.assertNotEqual("cj_verwaist", final.get("id"), final)
+        new_data = json.loads(job_path.read_text(encoding="utf-8"))
+        self.assertEqual("done", new_data.get("state"), new_data)
+        self.assertGreater(new_data.get("generation"), old_generation, new_data)
 
     def test_select_action_returns_the_last_job_view(self):
         """Vorbedingung: globaler Agent mit Rolle ``vibe``, ein Ersatzprozess,
