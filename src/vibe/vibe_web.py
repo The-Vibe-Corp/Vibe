@@ -5161,6 +5161,10 @@ if __name__ == "__main__":
     # Defaults < ui.json < Umgebung < CLI-Übergabe (vibe_paths.resolve).
     UI_DATA, RESOLVED = _startup_config()
     TOKEN, INSTANCE = prepare_runtime(RESOLVED)
+    # GH-570: Ohne bwrap gibt es keinen PID-Namespace; der Dashboard-Prozess
+    # wird best effort zum Linux-Subreaper, damit der Stop-Pfad verwaiste
+    # Nachfahren von Chat-Jobs einsammeln kann. Fehler brechen den Start nicht ab.
+    vibe_chat.enable_child_subreaper()
     # GH-257: einmalige Datenmigration (Profile/Teams) vor dem Ausliefern.
     vibe_migrations.apply(RESOLVED.state)
     # GH-130: Modell-Cache beim Start und danach täglich aktualisieren.

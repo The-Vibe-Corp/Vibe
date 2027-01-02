@@ -19,6 +19,7 @@ import queue
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -32,6 +33,9 @@ STOP_GRACE = 1.0
 STOP_POLL = 0.02
 STOP_WATCH_SETTLE = 0.15
 STOP_WATCH_INTERVAL = 0.1
+# Linux prctl-Option: Prozess adoptiert verwaiste Nachfahren (ohne bwrap als
+# PID-Namespace-Ersatz, best effort).
+PR_SET_CHILD_SUBREAPER = 36
 SESSION_ID_RE = re.compile(r"^c[0-9a-f]{12}$")
 MAX_TITLE = 60
 
@@ -607,6 +611,236 @@ def _is_zombie(pid):
     return stat_text[end + 2 : end + 3] == "Z"
 
 
+def enable_child_subreaper():
+    """Aktiviert den Prozess best effort als Linux-Subreaper.
+
+    Ohne ``bwrap`` gibt es keinen PID-Namespace. Als Subreaper adoptiert der
+    Dashboard-Prozess verwaiste Nachfahren, damit der Stop-Pfad sie best effort
+    einsammeln kann. Ältere Kerne, andere Plattformen und Fehler werden
+    ignoriert; der Jobstart darf daran niemals scheitern. Die Funktion hat
+    keinen Effekt beim Modulimport und wird nur vom Dashboard-Start aufgerufen.
+    """
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+    except Exception:  # noqa: BLE001 - Aktivierung ist strikt best effort
+        return False
+
+
+def _proc_stat_fields(pid):
+    """Zustand, PPID, PGRP und Session aus ``/proc/<pid>/stat`` oder ``None``."""
+    pid = _owner_pid(pid)
+    if os.name != "posix" or pid <= 0:
+        return None
+    try:
+        with open("/proc/" + str(pid) + "/stat", encoding="utf-8", errors="replace") as handle:
+            stat_text = handle.read()
+    except OSError:
+        return None
+    end = stat_text.rfind(")")
+    if end < 0:
+        return None
+    fields = stat_text[end + 2 :].split()
+    if len(fields) < 4:
+        return None
+    try:
+        return fields[0], int(fields[1]), int(fields[2]), int(fields[3])
+    except ValueError:
+        return None
+
+
+def _direct_child_pids():
+    """Direkte Kinder dieses Prozesses über alle Threads (Linux ``/proc``)."""
+    if os.name != "posix" or not os.path.isdir("/proc"):
+        return []
+    pid = os.getpid()
+    result = set()
+    read_any = False
+    task_dir = "/proc/" + str(pid) + "/task"
+    try:
+        tids = os.listdir(task_dir)
+    except OSError:
+        tids = []
+    for tid in tids:
+        try:
+            with open(
+                os.path.join(task_dir, tid, "children"),
+                encoding="utf-8",
+                errors="replace",
+            ) as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        read_any = True
+        for token in text.split():
+            try:
+                child = int(token)
+            except ValueError:
+                continue
+            if child > 0:
+                result.add(child)
+    if not read_any:
+        # Rückfall ohne ``children``-Dateien: direkte Kinder über PPID suchen.
+        try:
+            names = os.listdir("/proc")
+        except OSError:
+            return []
+        for name in names:
+            if not name.isdigit():
+                continue
+            fields = _proc_stat_fields(int(name))
+            if fields is not None and fields[1] == pid:
+                result.add(int(name))
+    return sorted(result)
+
+
+def _job_group(pgid, proc=None):
+    """Gültige Job-Prozessgruppe; niemals die Gruppe des Aufrufers."""
+    if os.name != "posix":
+        return 0
+    group = _owner_pid(pgid)
+    if group <= 0 and proc is not None:
+        pid = _owner_pid(getattr(proc, "pid", 0) or 0)
+        if pid > 0:
+            try:
+                group = _owner_pid(os.getpgid(pid)) or pid
+            except OSError:
+                group = pid
+    if group <= 0:
+        return 0
+    try:
+        if group == os.getpgrp():
+            return 0
+    except OSError:
+        return 0
+    return group
+
+
+def _signal_group(pgid, sig):
+    """Signalisiert eine Job-Prozessgruppe (niemals die eigene Gruppe)."""
+    if os.name != "posix":
+        return
+    group = _owner_pid(pgid)
+    if group <= 0:
+        return
+    try:
+        if group == os.getpgrp():
+            return
+        os.killpg(group, sig)
+    except OSError:
+        pass
+
+
+def _protected_children(job):
+    """PIDs und Gruppen, die die Waisenbereinigung nicht anfassen darf.
+
+    Geschützt sind die beim Jobstart vorhandenen direkten Kinder (Baseline)
+    sowie Führer und Gruppen anderer aktiver Chat-Jobs.
+    """
+    protected_pids = set()
+    protected_groups = set()
+    if isinstance(job, dict):
+        baseline = job.get("child_baseline")
+        if isinstance(baseline, (set, frozenset, list, tuple)):
+            for value in baseline:
+                pid = _owner_pid(value)
+                if pid > 0:
+                    protected_pids.add(pid)
+    job_id = str(job.get("id") or "") if isinstance(job, dict) else ""
+    job_chat = str(job.get("chat") or "") if isinstance(job, dict) else ""
+    with JOBS_LOCK:
+        others = list(JOBS.values())
+    for other in others:
+        if not isinstance(other, dict) or other is job:
+            continue
+        if (
+            job_id
+            and str(other.get("id") or "") == job_id
+            and str(other.get("chat") or "") == job_chat
+        ):
+            continue
+        if other.get("state") != "running":
+            continue
+        agent_pid = _owner_pid(other.get("agent_pid"))
+        agent_pgid = _owner_pid(other.get("agent_pgid"))
+        if agent_pid > 0:
+            protected_pids.add(agent_pid)
+            protected_groups.add(agent_pid)
+        if agent_pgid > 0:
+            protected_groups.add(agent_pgid)
+    return protected_pids, protected_groups
+
+
+def _orphan_targets(job, group):
+    """Adoptierte direkte Kinder des laufenden Jobs (best effort, Linux)."""
+    group = _owner_pid(group)
+    if os.name != "posix" or group <= 0 or not os.path.isdir("/proc"):
+        return []
+    protected_pids, protected_groups = _protected_children(job)
+    own_pid = os.getpid()
+    targets = []
+    for pid in _direct_child_pids():
+        if pid == own_pid or pid in protected_pids:
+            continue
+        fields = _proc_stat_fields(pid)
+        if fields is None:
+            continue
+        state, _ppid, pgrp, session = fields
+        if pgrp != group and session != group:
+            continue
+        if pgrp in protected_groups or session in protected_groups:
+            continue
+        targets.append((pid, state))
+    return targets
+
+
+def _reap_orphans(job, group):
+    """Erntet adoptierte Zombies des Jobs, ohne fremde Kinder anzufassen."""
+    for pid, state in _orphan_targets(job, group):
+        if state != "Z":
+            continue
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except (ChildProcessError, OSError):
+            pass
+
+
+def _signal_orphans(job, group, sig):
+    """Beendet adoptierte direkte Kinder des Jobs best effort (und erntet Zombies)."""
+    for pid, state in _orphan_targets(job, group):
+        if state == "Z":
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except (ChildProcessError, OSError):
+                pass
+            continue
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def _wait_group_gone(group, timeout, job=None):
+    """Wartet bis die Job-Gruppe leer ist, und erntet dabei adoptierte Zombies."""
+    group = _owner_pid(group)
+    if group <= 0:
+        return True
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        if job is not None:
+            _reap_orphans(job, group)
+        if not _group_alive(group):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(STOP_POLL, remaining))
+
+
 def _group_alive(pgid):
     """Wahr, wenn die POSIX-Prozessgruppe noch existiert."""
     pgid = _owner_pid(pgid)
@@ -795,18 +1029,61 @@ def _wait_leader(proc, timeout):
         time.sleep(min(STOP_POLL, remaining))
 
 
-def _stop_confirmed(proc, grace=None):
-    """Beendet den Führer per SIGTERM/SIGKILL und bestätigt sein Ende."""
+def _stop_confirmed(proc, grace=None, pgid=0, job=None):
+    """Beendet Führer und Job-Prozessgruppe per SIGTERM/SIGKILL und bestätigt beides.
+
+    Bestätigt wird das Ende des Führers über sein Handle und, auf POSIX mit
+    eigener Job-Gruppe, die leere Prozessgruppe (``killpg(pgid, 0)`` -> ESRCH).
+    Adoptierte Waisenkinder werden best effort gesammelt, beendet und geerntet;
+    Fehler dabei kippen einen bestätigten Stopp nicht in ``stop_failed``.
+    """
     if proc is None:
         return True
     grace = STOP_GRACE if grace is None else grace
+    group = _job_group(pgid, proc)
     _signal_leader(proc, signal.SIGTERM)
-    if _wait_leader(proc, grace):
+    _signal_group(group, signal.SIGTERM)
+    deadline = time.monotonic() + max(0.0, grace)
+    leader_done = _wait_leader(proc, max(0.0, deadline - time.monotonic()))
+    if not leader_done and _process_exited(proc):
+        leader_done = True
+    if leader_done:
+        if not group:
+            return True
+        _signal_orphans(job, group, signal.SIGTERM)
+        if _wait_group_gone(group, max(0.0, deadline - time.monotonic()), job):
+            _reap_orphans(job, group)
+            return True
+    if not leader_done and _process_exited(proc):
+        leader_done = True
+    if not leader_done:
+        _signal_leader(proc, signal.SIGKILL)
+    _signal_group(group, signal.SIGKILL)
+    deadline = time.monotonic() + max(0.0, grace)
+    if not leader_done:
+        leader_done = _wait_leader(proc, max(0.0, deadline - time.monotonic()))
+        if not leader_done and _process_exited(proc):
+            leader_done = True
+    if not leader_done:
+        return False
+    if not group:
         return True
-    if _process_exited(proc):
+    _signal_orphans(job, group, signal.SIGKILL)
+    if not _wait_group_gone(group, max(0.0, deadline - time.monotonic()), job):
+        return False
+    _reap_orphans(job, group)
+    return True
+
+
+def _stop_complete(proc, pgid=0, job=None):
+    """Wahr, wenn der Führer beendet und die Job-Gruppe leer ist."""
+    if not _process_exited(proc):
+        return False
+    group = _job_group(pgid, proc)
+    if not group:
         return True
-    _signal_leader(proc, signal.SIGKILL)
-    return _wait_leader(proc, grace)
+    _reap_orphans(job, group)
+    return not _group_alive(group)
 
 
 def _stop_requested(job):
@@ -942,8 +1219,9 @@ def _run_owned_stop(job, reason):
     with JOBS_LOCK:
         token = job.get("stop_token")
         proc = job.get("proc")
+        pgid = job.get("agent_pgid")
     try:
-        if _stop_confirmed(proc):
+        if _stop_confirmed(proc, pgid=pgid, job=job):
             _finish_stop(job, reason)
             return True
         with JOBS_LOCK:
@@ -976,7 +1254,8 @@ def _watch_failed_stop(job, reason):
             if not current or job.get("stop_active") or job.get("stop_persist_failed"):
                 return
             proc = job.get("proc")
-        if _process_exited(proc):
+            pgid = job.get("agent_pgid")
+        if _stop_complete(proc, pgid, job):
             owned = _acquire_stop(job, current)
             if owned is None:
                 with JOBS_LOCK:
@@ -985,7 +1264,7 @@ def _watch_failed_stop(job, reason):
                 time.sleep(STOP_WATCH_INTERVAL)
                 continue
             try:
-                if _process_exited(proc):
+                if _stop_complete(proc, pgid, job):
                     _finish_stop(job, owned)
                     return
             finally:
@@ -1559,6 +1838,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             "owner_instance": OWNER_INSTANCE,
             "agent_pid": 0,
             "agent_pgid": 0,
+            "child_baseline": set(),
             "proc": None,
         }
         _audit_job_start(job)
@@ -1584,6 +1864,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     args=_job_context(job),
                     decision="allow",
                 )
+            job["child_baseline"] = set(_direct_child_pids())
             job["proc"] = _spawn(argv, os.fspath(runtime), popen)
             agent_pid = _owner_pid(getattr(job["proc"], "pid", 0) or 0)
             job["agent_pid"] = agent_pid
@@ -1618,14 +1899,14 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                 JOBS[sid] = job
                 persisted = _persist_job(job)
         if duplicate:
-            _stop_confirmed(job["proc"])
+            _stop_confirmed(job["proc"], pgid=job.get("agent_pgid"), job=job)
             raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
         if not persisted:
             # Fail closed: kein Prozess und keine Hintergrundthreads ohne
             # persistierten Laufzustand weiterlaufen lassen. Erst ein
             # bestätigtes Ende macht den Fehler wiederholbar; sonst bleibt
             # der Auftrag blockierend laufend.
-            if _stop_confirmed(job["proc"]):
+            if _stop_confirmed(job["proc"], pgid=job.get("agent_pgid"), job=job):
                 with JOBS_LOCK:
                     job["state"] = "error"
                     job["message"] = "Der Auftrag konnte nicht gespeichert werden."

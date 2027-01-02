@@ -34,6 +34,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from vibe import vibe_agents, vibe_chat  # noqa: E402
+from tests.unit import env_support  # noqa: E402
 
 REASONING_SENTINEL = "GEHEIMES-DENKEN-GH-278"
 
@@ -80,6 +81,134 @@ if exit_marker and os.path.exists(exit_marker):
 print(json.dumps({"type": "text", "part": {"text": "Antwort nach Freigabe"},
                   "sessionID": "ses_chat_persist"}), flush=True)
 raise SystemExit(0)
+'''
+
+# Dashboard-Startpfad in einem eigenen Prozess: Ersetzt den HTTP-Server durch
+# eine Sonde, die prüft, ob der gestartete Dashboard-Prozess als Subreaper ein
+# verwaistes Enkelkind adoptiert. So wird die echte Startlogik (``__main__``)
+# beobachtet, ohne den Testprozess dauerhaft zum Subreaper zu machen.
+DASHBOARD_SUBREAPER_PROBE = r'''
+import ctypes
+import http.server
+import os
+import pathlib
+import runpy
+import signal
+import subprocess
+import sys
+import time
+
+SRC = os.environ["PROBE_SRC"]
+WEB = os.environ["PROBE_WEB"]
+sys.path.insert(0, SRC)
+
+PROBE_SKIP = 77
+try:
+    libc = ctypes.CDLL(None, use_errno=True)
+    flag = ctypes.c_int(0)
+    # 37 = PR_GET_CHILD_SUBREAPER; ältere Kerne liefern -1/EINVAL.
+    if libc.prctl(37, ctypes.byref(flag), 0, 0, 0) != 0:
+        print("SUBREAPER_UNSUPPORTED", flush=True)
+        raise SystemExit(PROBE_SKIP)
+except OSError:
+    print("SUBREAPER_UNSUPPORTED", flush=True)
+    raise SystemExit(PROBE_SKIP)
+
+from vibe import vibe_models
+vibe_models.models_start_refresh_scheduler = lambda *args, **kwargs: None
+
+
+def probe_child_adoption():
+    """Startet Zwischenprozess -> Enkel und prüft die Reparenting-Adoption."""
+    middle_code = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen(\n"
+        "    [sys.executable, '-c',\n"
+        "     'import os, time; print(os.getpid(), flush=True); time.sleep(60)'],\n"
+        "    stdout=subprocess.PIPE, text=True)\n"
+        "print(child.stdout.readline().strip(), flush=True)\n"
+    )
+    middle = subprocess.Popen(
+        [sys.executable, "-c", middle_code],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    middle_pid = middle.pid
+    grandchild = 0
+    try:
+        line = middle.stdout.readline().strip()
+        if not line:
+            print("PROBE_ERROR=Zwischenprozess meldete keine Enkel-PID", flush=True)
+            return False
+        grandchild = int(line)
+    finally:
+        try:
+            middle.wait(timeout=10)
+        except subprocess.SubprocessError:
+            middle.kill()
+            middle.wait(timeout=5)
+    try:
+        observed_ppid = -1
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                stat_text = pathlib.Path(
+                    "/proc/" + str(grandchild) + "/stat"
+                ).read_text(encoding="utf-8")
+            except OSError:
+                break
+            end = stat_text.rfind(")")
+            fields = stat_text[end + 2:].split()
+            if len(fields) > 1:
+                observed_ppid = int(fields[1])
+                if observed_ppid == os.getpid():
+                    return True
+                if observed_ppid > 0 and observed_ppid != middle_pid:
+                    break
+            time.sleep(0.01)
+        print(
+            "PROBE_ERROR=Enkel "
+            + str(grandchild)
+            + " wurde nicht vom Dashboard-Prozess adoptiert (PPid "
+            + str(observed_ppid)
+            + " statt "
+            + str(os.getpid())
+            + ")",
+            flush=True,
+        )
+        return False
+    finally:
+        if grandchild > 0:
+            try:
+                os.kill(grandchild, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                os.waitpid(grandchild, 0)
+            except OSError:
+                pass
+
+
+class ProbeServer:
+    def __init__(self, address, handler):
+        self.address = address
+
+    def serve_forever(self):
+        adopted = probe_child_adoption()
+        print("PROBE_RESULT=" + ("1" if adopted else "0"), flush=True)
+        raise SystemExit(0 if adopted else 3)
+
+    def server_close(self):
+        pass
+
+
+http.server.ThreadingHTTPServer = ProbeServer
+
+try:
+    runpy.run_path(WEB, run_name="__main__")
+except SystemExit as error:
+    code = error.code
+    raise SystemExit(code if isinstance(code, int) else 0)
 '''
 
 
@@ -2503,6 +2632,74 @@ class ChatJobTest(unittest.TestCase):
                 "Das Kind im PID-Namespace hielt die Sperre nach dem Abbruch noch",
             )
 
+    @unittest.skipUnless(
+        os.name == "posix" and hasattr(os, "killpg") and Path("/proc").is_dir(),
+        "Prozessgruppen und Zombie-Prüfung brauchen POSIX mit /proc",
+    )
+    def test_cancel_empties_the_unsandboxed_job_process_group(self):
+        """Vorbedingung: Ein unsandboxed Job (``VIBE_ASSISTANT_SANDBOX=off``)
+        startet über ``start_job`` mit echtem Popen in einer neuen Session; der
+        Führer startet ein Kind in derselben Prozessgruppe, das SIGTERM
+        ignoriert.
+
+        Aktion: ``cancel_job`` für die Sitzung aufrufen.
+
+        Erwartung: Der Auftrag endet ``cancelled``/``job.cancelled``, der Führer
+        ist beendet und geerntet, und die Prozessgruppe des Führers existiert
+        nicht mehr (``os.killpg(pgid, 0)`` schlägt fehl, es gibt weder lebende
+        noch zombige Mitglieder). Das Aufräumen tötet die gesamte Gruppe auch
+        im roten Fall.
+        """
+        spawn, _calls, spawned, _ready, child_pid_file = (
+            self.spawn_session_with_grandchild()
+        )
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+        self.assertEqual("running", job["state"], job)
+        leader = spawned[0]
+        grandchild = int(child_pid_file.read_text(encoding="utf-8"))
+        pgid = os.getpgid(leader.pid)
+        self.assertEqual(
+            leader.pid,
+            pgid,
+            "Der Führer ist nicht Gruppenführer seiner neuen Session",
+        )
+        self.assertEqual(
+            pgid,
+            os.getpgid(grandchild),
+            "Das Enkelkind verließ die Prozessgruppe des Führers",
+        )
+        self.assertNotEqual(
+            os.getpgid(0),
+            pgid,
+            "Die Job-Gruppe darf nicht die Gruppe des Testprozesses sein",
+        )
+        self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind lebte nicht")
+
+        def cleanup_group():
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                os.waitpid(grandchild, os.WNOHANG)
+            except (ChildProcessError, OSError):
+                pass
+
+        self.addCleanup(cleanup_group)
+
+        view = vibe_chat.cancel_job(self.sid)
+
+        self.assertEqual("cancelled", view["state"], view)
+        self.assertEqual("job.cancelled", view["code"], view)
+        self.assertIsNotNone(
+            leader.poll(),
+            "Der Führer des unsandboxed Jobs lief nach dem Abbruch weiter",
+        )
+        self.assertFalse(
+            self.group_alive(pgid),
+            "Die Prozessgruppe des unsandboxed Jobs blieb nach dem Abbruch bestehen",
+        )
+
     def test_late_session_capture_cannot_complete_after_cancel_returned(self):
         """Vorbedingung: Der Monitor hat ein Session-Ereignis gelesen und ist
         im Schreiben der opencode-Session pausiert; der Abbruch wird parallel
@@ -4512,6 +4709,76 @@ class ChatJobTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             vibe_chat.start_job(self.runtime, "c000000000000", "Hallo", popen=spawn)
         self.assertEqual([], spawn.calls)
+
+
+class ChatFallbackSubreaperTest(unittest.TestCase):
+    """Subreaper-Aktivierung des Dashboard-Prozesses für den Fallback ohne Sandbox."""
+
+    @unittest.skipUnless(
+        os.name == "posix"
+        and sys.platform.startswith("linux")
+        and Path("/proc").is_dir(),
+        "PR_SET_CHILD_SUBREAPER ist nur unter Linux mit /proc prüfbar",
+    )
+    def test_dashboard_startup_enables_child_subreaper(self):
+        """Vorbedingung: Der Dashboard-Startpfad läuft in einem frischen
+        Subprozess mit isolierter HOME-/VIBE-Umgebung und ersetzt den
+        HTTP-Server durch eine Sonde.
+
+        Aktion: Das Dashboard startet über seinen ``__main__``-Pfad; die Sonde
+        prüft beim ``serve_forever``-Eintritt, ob verwaiste Enkelkinder vom
+        Dashboard-Prozess adoptiert werden (``PR_SET_CHILD_SUBREAPER``).
+
+        Erwartung: Der Dashboard-Prozess aktiviert den Subreaper best effort und
+        adoptiert ein verwaistes Enkelkind (Reparenting auf die Dashboard-PID)
+        und kann es ernten. Auf Kernen ohne ``PR_GET_CHILD_SUBREAPER`` wird der
+        Fall sauber übersprungen. Der Testprozess selbst wird nicht zum
+        Subreaper.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("home", "vibe", "runtime", "state", "install", "data"):
+                (root / name).mkdir(parents=True, exist_ok=True)
+            env = env_support.isolated_environ(
+                HOME=str(root / "home"),
+                VIBE=str(root / "vibe"),
+                VIBE_NO_CONTAINER="1",
+                VIBE_RUNTIME=str(root / "runtime"),
+                VIBE_STATE=str(root / "state"),
+                VIBE_INSTALL=str(root / "install"),
+                VIBE_DATA=str(root / "data"),
+                VIBE_CONFIG_FILE=str(
+                    root / "home" / ".config" / "vibe" / "config.json"
+                ),
+                VIBE_AGENTS_DIR=str(
+                    root / "home" / ".config" / "opencode" / "agents"
+                ),
+                VIBE_CHAT_TIMEOUT=None,
+                VIBE_ASSISTANT_SANDBOX="off",
+                VIBE_UI_BIND="127.0.0.1",
+                PYTHONPATH=str(SRC),
+                PROBE_SRC=str(SRC),
+                PROBE_WEB=str(SRC / "vibe" / "vibe_web.py"),
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", DASHBOARD_SUBREAPER_PROBE],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        output = "stdout:\n" + result.stdout + "\nstderr:\n" + result.stderr
+        if result.returncode == 77:
+            self.skipTest(
+                "PR_SET_CHILD_SUBREAPER wird von diesem Kern nicht unterstützt"
+            )
+        self.assertEqual(
+            0,
+            result.returncode,
+            "Der Dashboard-Startpfad hat den Subreaper nicht wirksam aktiviert:\n"
+            + output,
+        )
+        self.assertIn("PROBE_RESULT=1", result.stdout, output)
 
 
 class ChatJobSourceContractTest(unittest.TestCase):

@@ -1,6 +1,22 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-570",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_chat.py",
+    "docs/features/current/support-chat.md",
+    "docs/adr/chat-job-lifecycle.md",
+    "docs/features/GH-570.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-570-review-1.md"
+   ],
+   "datum": "2027-01-02",
+   "grund": "GH-570 (R-2 Fallback ohne Sandbox, Variante B): src/vibe/vibe_chat.py fuehrt enable_child_subreaper() als best-effort Hilfsfunktion ein (Linux prctl(36, 1, 0, 0, 0) = PR_SET_CHILD_SUBREAPER, ctypes lazy, Fehler ignoriert, kein Import-Seiteneffekt). Der Stop-Pfad (_stop_confirmed/_stop_complete, von Cancel und Timeout ueber _run_owned_stop/_watch_failed_stop genutzt) signalisiert zusaetzlich zum Fuehrer-Handle die POSIX-Prozessgruppe agent_pgid per killpg mit SIGTERM, eskaliert nach STOP_GRACE mit SIGKILL und bestaetigt vor cancelled/job.cancelled bzw. error/job.timeout das Fuehrerende per wait() sowie die leere Gruppe (killpg(pgid, 0) -> ESRCH) samt Ernten adoptierter Zombies; die eigene Prozessgruppe des Aufrufers wird nie signalisiert, Fake-Prozesse ohne PID/pgid=0 werden nur ueber das Handle gestoppt, unbestaetigte Stopps bleiben running/job.stop_failed und Ersatzstarts blockiert. Verwaiste direkte Dashboard-Kinder werden nach Fuehrerende best effort gesammelt, per SIGTERM/SIGKILL beendet und geerntet (Baseline der direkten Kinder vor dem Spawn plus PID/Gruppen anderer aktiver Jobs geschuetzt); Fehler dabei kippen einen bestaetigten Stopp nicht in stop_failed, eigene Session bleibt Grenze. src/vibe/vibe_web.py ruft vibe_chat.enable_child_subreaper() im __main__-Startpfad nach prepare_runtime und vor serve_forever auf, ohne Import-/prepare_runtime-Nebenwirkung. tests/unit/test_chat.py ergaenzt (vom Tester) Tests fuer leere Prozessgruppe nach Cancel eines unsandboxed Jobs mit SIGTERM-trotzendem Enkel und fuer die Subreaper-Aktivierung im Dashboard-Subprozess. support-chat.md dokumentiert in neuem Abschnitt 'Garantien und Grenzen' die Garantien (eigene Prozessgruppe, SIGTERM/SIGKILL an Fuehrer und Gruppe, bestaetigte leere Gruppe vor Terminalzustand) und Grenzen (Subreaper best effort, eigene Session, kein Beweis dass kein Prozess ueberlebt, optionales systemd-run --scope/cgroup-Kill bewusst nicht umgesetzt) und aktualisiert Limits/Agent jobs/History; ADR chat-job-lifecycle.md passt D3, Konsequenzen und Folgearbeit R-2 an (Zustandsmodell T1-T15 unveraendert); Delivery-Record GH-570.md und README-Eintrag ergaenzt. Fokussiert: tests.unit.test_chat 97 Tests OK (1 bwrap-Skip), test_documentation_contract/test_import_manifest/test_code_quality/test_web_modularization 38 Tests OK; verify quick Exit 0, verify package Exit 0. Manifestgroesse/-SHA-256 von src/vibe/vibe_chat.py und src/vibe/vibe_web.py aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-569",
    "dateien": [
     "src/vibe/vibe_chat.py",
@@ -5526,9 +5542,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 58896,
+   "bytes": 68355,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "065f3b67a75409bd37f1314078e2af9c7d464d0308e63ba4e5b53d3469b04c4e"
+   "sha256": "aac97b5c9536e52de3f6c0704f74412739720e43b0d232280ddcf10cd3161892"
   },
   {
    "bytes": 139950,
@@ -5766,9 +5782,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 220957,
+   "bytes": 221230,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "0a6408ec16c1dba09db568be0d57deec6f015e934c73815d756c6d48fa9e8dda"
+   "sha256": "99f51aabf523c2d9a5291e3a2f899d5d244cb6e7ac516f2950b3d331996da32c"
   },
   {
    "bytes": 359,
