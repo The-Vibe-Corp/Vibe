@@ -11,7 +11,6 @@ an den Harness trägt einen Fähigkeitshinweis vor dem unveränderten Nutzertext
 dieser Hinweis bleibt aus dem Sitzungsverlauf fern.
 """
 
-import builtins
 import json
 import os
 import shutil
@@ -98,32 +97,39 @@ def modes_supported(folder):
             pass
 
 
-def linux_pidfd_tree_available():
-    """Wahr, wenn pidfd-Signalisieren und lesbares ``/proc`` nutzbar sind."""
+def bwrap_unshare_pid_available():
+    """Wahr, wenn bwrap mit PID-Namespace und ``--die-with-parent`` läuft.
+
+    Der Probeaufruf nutzt dieselben Namespace-Optionen wie der Job und
+    scheitert auf Systemen, auf denen User-Namespaces gesperrt sind.
+    """
     if os.name != "posix":
         return False
-    if not Path("/proc").is_dir():
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
         return False
-    if not callable(getattr(os, "pidfd_open", None)):
-        return False
-    if not callable(getattr(signal, "pidfd_send_signal", None)):
-        return False
-    handle = None
     try:
-        with open("/proc/self/stat", encoding="utf-8") as stat_file:
-            stat_file.read(1)
-        os.listdir("/proc")
-        handle = os.pidfd_open(os.getpid())
-        signal.pidfd_send_signal(handle, 0)
-    except OSError:
+        result = subprocess.run(
+            [
+                bwrap,
+                "--unshare-pid",
+                "--die-with-parent",
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "true",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
         return False
-    finally:
-        if handle is not None:
-            try:
-                os.close(handle)
-            except OSError:
-                pass
-    return True
+    return result.returncode == 0
 
 
 def free_port():
@@ -154,10 +160,12 @@ class FakeStream:
 class FakeProcess:
     """Minimaler Popen-Ersatz ohne echten Prozess und ohne Signalwirkung.
 
-    Ohne ``pid`` fällt ``_stop`` auf ``terminate`` zurück; so kann der Test
-    Abbruch und Zeitüberschreitung prüfen, ohne die eigene Prozessgruppe zu
-    treffen. Nach ``terminate``/``kill`` gilt der Prozess als bestätigt
-    beendet (``poll`` liefert den Code, ``wait(timeout=...)`` kehrt zurück).
+    Ohne ``pid`` signalisiert ``_signal_leader`` per ``terminate``/``kill``
+    direkt, und ``_stop_confirmed`` bestätigt über ``wait(timeout=...)``; so
+    kann der Test Abbruch und Zeitüberschreitung prüfen, ohne die eigene
+    Prozessgruppe zu treffen. Nach ``terminate``/``kill`` gilt der Prozess als
+    bestätigt beendet (``poll`` liefert den Code, ``wait(timeout=...)`` kehrt
+    zurück).
     """
 
     def __init__(self, lines=(), code=0, block=False):
@@ -190,6 +198,60 @@ class FakeProcess:
 
     def kill(self):
         self.terminate()
+
+
+class ControlledLeader:
+    """Ersatz-Führer, dessen Ende der Test steuert.
+
+    ``terminate`` und ``kill`` verzeichnen die Signale der Reihe nach; je nach
+    Schalter beendet das Signal den Führer sofort oder er bleibt am Leben, bis
+    der Test ``finish`` aufruft. ``wait(timeout=...)`` bestätigt nur ein
+    tatsächlich gemeldetes Ende und läuft sonst in ``TimeoutExpired``.
+    """
+
+    def __init__(self, pid=0, exit_code=0, exit_on_terminate=True, exit_on_kill=True):
+        self.pid = pid
+        self.exit_code = exit_code
+        self.returncode = None
+        self.exit_on_terminate = exit_on_terminate
+        self.exit_on_kill = exit_on_kill
+        self.gate = None
+        self.wait_gate = threading.Event()
+        self.terminated = threading.Event()
+        self.killed = threading.Event()
+        self.exited = threading.Event()
+        self.signals = []
+        self.stdout = FakeStream(())
+
+    def poll(self):
+        return self.exit_code if self.exited.is_set() else None
+
+    def wait(self, timeout=None):
+        if timeout is None:
+            self.wait_gate.wait(10)
+            return self.exit_code if self.exited.is_set() else None
+        if self.exited.wait(timeout):
+            return self.exit_code
+        raise subprocess.TimeoutExpired("leader", timeout)
+
+    def terminate(self):
+        self.signals.append("terminate")
+        self.terminated.set()
+        if self.exit_on_terminate:
+            self.finish()
+
+    def kill(self):
+        self.signals.append("kill")
+        self.killed.set()
+        if self.exit_on_kill:
+            self.finish()
+
+    def finish(self, code=None):
+        if code is not None:
+            self.exit_code = code
+        self.returncode = self.exit_code
+        self.exited.set()
+        self.wait_gate.set()
 
 
 class UnconfirmableProcess:
@@ -234,68 +296,6 @@ class BlockingUnconfirmableProcess(UnconfirmableProcess):
         self.stdout = FakeStream((), self.gate)
 
 
-class PidBlockingProcess:
-    """Ersatzprozess mit fremder PID und blockierter Ausgabe.
-
-    ``poll`` bleibt ``None``; der Prozess wird nur als Handle für den Stopp
-    verwendet, während ein echter fremder Prozess dieselbe PID/PGID trägt.
-    """
-
-    returncode = None
-
-    def __init__(self, pid):
-        self.pid = pid
-        self.gate = threading.Event()
-        self.stdout = FakeStream((), self.gate)
-        self.terminated = threading.Event()
-        self.killed = threading.Event()
-
-    def poll(self):
-        return None
-
-    def wait(self, timeout=None):
-        raise subprocess.TimeoutExpired("fake", timeout if timeout is not None else 0)
-
-    def terminate(self):
-        self.terminated.set()
-
-    def kill(self):
-        self.killed.set()
-
-
-class StopConfirmationProcess:
-    """Ersatzprozess, dessen ``wait`` während eines Stopps zurückkehrt.
-
-    ``poll`` bleibt bis zum expliziten ``exited``-Setzen ``None``; damit endet
-    der Monitor während der aktiven Stopp-Phase, während die Bestätigung erst
-    nach Ablauf der Gnadenzeit scheitert.
-    """
-
-    returncode = None
-
-    def __init__(self):
-        self.terminated = threading.Event()
-        self.killed = threading.Event()
-        self.wait_gate = threading.Event()
-        self.exited = threading.Event()
-        self.stdout = FakeStream(())
-
-    def poll(self):
-        return 0 if self.exited.is_set() else None
-
-    def wait(self, timeout=None):
-        self.wait_gate.wait(10)
-        return 0
-
-    def terminate(self):
-        self.terminated.set()
-        self.wait_gate.set()
-
-    def kill(self):
-        self.killed.set()
-        self.wait_gate.set()
-
-
 class BrokenStream:
     """Lesestrom, dessen erster Zugriff mit einem Betriebsfehler scheitert."""
 
@@ -312,33 +312,6 @@ class BrokenProcess(FakeProcess):
     def __init__(self):
         super().__init__()
         self.stdout = BrokenStream()
-
-
-class WrappedTreeProcess:
-    """Delegiert einen echten Prozess, liefert aber einen sofort kaputten Strom."""
-
-    def __init__(self, proc):
-        self._proc = proc
-        self.pid = proc.pid
-        self.stdout = BrokenStream()
-
-    @property
-    def returncode(self):
-        return self._proc.returncode
-
-    def poll(self):
-        return self._proc.poll()
-
-    def wait(self, timeout=None):
-        if timeout is None:
-            return self._proc.wait()
-        return self._proc.wait(timeout=timeout)
-
-    def terminate(self):
-        return self._proc.terminate()
-
-    def kill(self):
-        return self._proc.kill()
 
 
 class FakePopen:
@@ -965,6 +938,49 @@ class ChatJobTest(unittest.TestCase):
             time.sleep(0.01)
         self.fail("Auftragsbedingung nicht erreicht: " + repr(view))
 
+    def wait_local_job_condition(self, predicate, timeout=5):
+        """Wartet auf eine Bedingung über einem gesperrten lokalen Auftrag."""
+        deadline = time.time() + timeout
+        snapshot = None
+        while time.time() < deadline:
+            with vibe_chat.JOBS_LOCK:
+                job = vibe_chat.JOBS.get(str(self.sid))
+                if isinstance(job, dict):
+                    snapshot = dict(job)
+                    snapshot["params"] = dict(job.get("params") or {})
+            if snapshot is not None and predicate(snapshot):
+                return snapshot
+            time.sleep(0.01)
+        self.fail("Lokale Auftragsbedingung nicht erreicht: " + repr(snapshot))
+
+    def start_job_with_finished_monitor(self, proc, **kwargs):
+        """Startet einen Auftrag und wartet, bis der Monitor-Thread beendet ist.
+
+        ``proc.wait_gate`` wird vor dem Start gesetzt, damit ``wait()`` ohne
+        Zeitlimit ``None`` meldet, solange der Führer lebt; der Monitor kehrt
+        dann sofort zurück. So kann der Stopp-Pfad ohne Monitor-Rennen geprüft
+        werden.
+        """
+        proc.wait_gate.set()
+        monitor_done = threading.Event()
+        real_monitor = vibe_chat._monitor
+
+        def monitored(job):
+            try:
+                real_monitor(job)
+            finally:
+                monitor_done.set()
+
+        with mock.patch.object(vibe_chat, "_monitor", side_effect=monitored):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc), **kwargs
+            )
+            self.assertTrue(
+                monitor_done.wait(5),
+                "Der Monitor-Thread wurde nicht beendet",
+            )
+        return job
+
     def wait_job_file_condition(self, predicate, timeout=5):
         """Wartet auf eine Bedingung über der persistierten Auftragsdatei."""
         deadline = time.time() + timeout
@@ -1057,7 +1073,6 @@ class ChatJobTest(unittest.TestCase):
         timeout_source="default",
         progress=None,
         stop_reason=None,
-        agent_tree=None,
     ):
         """Schreibt einen persistierten Auftrag im vertraglichen Format.
 
@@ -1092,8 +1107,6 @@ class ChatJobTest(unittest.TestCase):
             record["agent_pgid"] = int(agent_pgid)
         if stop_reason is not None:
             record["stop_reason"] = str(stop_reason)
-        if agent_tree is not None:
-            record["agent_tree"] = agent_tree
         path.write_text(
             json.dumps(record, ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8",
@@ -1291,1222 +1304,6 @@ class ChatJobTest(unittest.TestCase):
             return proc
 
         return spawn, calls, spawned, ready, child_pid_file
-
-    def spawn_new_session_tree(self, child_ignores=True, grandchild_ignores=True, late_text=""):
-        """Startet einen echten Baum wie ihr Sandbox-Lauf: Der Führer ist
-        Sitzungsführer (``start_new_session=True``), sein Kind startet mit
-        ``start_new_session=True`` in einer eigenen Sitzung/Prozessgruppe und
-        dessen Enkel erbt diese neue Gruppe.
-
-        Ohne ``late_text`` beendet SIGTERM den Führer sofort; mit ``late_text``
-        gibt sein SIGTERM-Handler eine JSON-Textzeile aus und beendet ihn mit
-        Exit 0. Das Kind und das Enkelkind ignorieren SIGTERM gemäß den
-        Schaltern. Die Aufräumfunktion tötet alle bekannten PIDs.
-        """
-        ready = Path(self.tmp.name) / ("tree-ready-" + str(time.time_ns()))
-        meta = Path(str(ready) + ".meta")
-        grandchild_code = (
-            "import pathlib, signal, sys, time\n"
-            "if bool(int(sys.argv[1])):\n"
-            "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "pathlib.Path(sys.argv[2]).write_text('ready')\n"
-            "time.sleep(60)\n"
-        )
-        child_script = (
-            "import json, os, pathlib, signal, subprocess, sys, time\n"
-            "if bool(int(sys.argv[1])):\n"
-            "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "ready = pathlib.Path(sys.argv[3])\n"
-            "meta = pathlib.Path(sys.argv[4])\n"
-            "grandchild_code = " + repr(grandchild_code) + "\n"
-            "grandchild_ready = pathlib.Path(str(ready) + '.grandchildready')\n"
-            "grandchild = subprocess.Popen(\n"
-            "    [sys.executable, '-c', grandchild_code, sys.argv[2], str(grandchild_ready)],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            ")\n"
-            "meta.write_text(json.dumps({'child': os.getpid(), "
-            "'grandchild': grandchild.pid}))\n"
-            "deadline = time.time() + 10\n"
-            "while not grandchild_ready.exists():\n"
-            "    if time.time() > deadline:\n"
-            "        raise SystemExit(1)\n"
-            "    time.sleep(0.01)\n"
-            "ready.write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        leader_script = (
-            "import json, pathlib, signal, subprocess, sys, time\n"
-            "ready = pathlib.Path(sys.argv[1])\n"
-            "meta = pathlib.Path(sys.argv[2])\n"
-            "child_script = " + repr(child_script) + "\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', child_script, sys.argv[3], sys.argv[4], "
-            "str(ready), str(meta)],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "deadline = time.time() + 10\n"
-            "while not ready.exists():\n"
-            "    if child.poll() is not None:\n"
-            "        raise SystemExit(2)\n"
-            "    if time.time() > deadline:\n"
-            "        child.kill()\n"
-            "        raise SystemExit(3)\n"
-            "    time.sleep(0.01)\n"
-            "late_text = sys.argv[5]\n"
-            "if late_text:\n"
-            "    def handler(signum, frame):\n"
-            "        print(json.dumps({'type': 'text', 'part': {'text': late_text}, "
-            "'sessionID': 'ses_late'}), flush=True)\n"
-            "        raise SystemExit(0)\n"
-            "    signal.signal(signal.SIGTERM, handler)\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-c",
-                    leader_script,
-                    str(ready),
-                    str(meta),
-                    "1" if child_ignores else "0",
-                    "1" if grandchild_ignores else "0",
-                    late_text,
-                ],
-                **kwargs,
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                try:
-                    data = json.loads(meta.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    data = {}
-                for pid in (data.get("grandchild"), data.get("child")):
-                    if isinstance(pid, int) and pid > 0:
-                        try:
-                            os.kill(pid, signal.SIGKILL)
-                        except OSError:
-                            pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Baumführer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Baumführer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return spawn, calls, spawned, ready, meta
-
-    def spawn_outsider(self):
-        """Startet einen fremden Prozess in eigener Sitzung und räumt ihn auf."""
-        proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        return self.track_real_process(proc)
-
-    def proc_starttime(self, pid):
-        """Startzeitfeld aus ``/proc/<pid>/stat`` (Linux/POSIX)."""
-        stat_text = Path("/proc/" + str(pid) + "/stat").read_text(
-            encoding="utf-8", errors="replace"
-        )
-        end = stat_text.rfind(")")
-        fields = stat_text[end + 2 :].split()
-        return int(fields[19])
-
-    def spawn_leader_exits_with_new_session_child(
-        self, leader_exits=True, hold_stdout=True, wait_for_exit_marker=False
-    ):
-        """Startet einen Führer mit einem Kind in neuer Sitzung/Prozessgruppe.
-
-        ``leader_exits`` lässt den Führer nach der Bereitschaft mit Exit 0
-        enden (mit ``wait_for_exit_marker`` erst nach Anlegen von
-        ``<child_pid_file>.exit``); ohne Marker wartet ``spawn`` auf das
-        Prozessende, bevor es zurückkehrt, so dass die Baum-Erfassung in
-        ``start_job`` den Führer bereits tot vorfindet. ``hold_stdout`` lässt
-        das Kind stdout erben (hält den Ausgabestrom offen), andernfalls wird
-        es nach ``DEVNULL`` umgeleitet.
-        """
-        ready = Path(self.tmp.name) / ("exit-ready-" + str(time.time_ns()))
-        child_pid_file = Path(str(ready) + ".child")
-        child_ready = Path(str(ready) + ".childready")
-        child_code = (
-            "import pathlib, signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "time.sleep(60)\n"
-        )
-        redirect = "" if hold_stdout else (
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-        )
-        if not leader_exits:
-            tail = "while True:\n    time.sleep(1)\n"
-        elif wait_for_exit_marker:
-            tail = (
-                "exit_marker = pathlib.Path(str(child_pid) + '.exit')\n"
-                "while not exit_marker.exists():\n"
-                "    time.sleep(0.01)\n"
-            )
-        else:
-            tail = ""
-        leader_script = (
-            "import os, pathlib, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "ready = pathlib.Path(sys.argv[1])\n"
-            "child_pid = pathlib.Path(str(ready) + '.child')\n"
-            "child_ready = pathlib.Path(str(ready) + '.childready')\n"
-            "child_code = " + repr(child_code) + "\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', child_code, str(child_ready)],\n"
-            + redirect
-            + "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(child_pid, child.pid)\n"
-            "deadline = time.time() + 10\n"
-            "while not child_ready.exists():\n"
-            "    if time.time() > deadline:\n"
-            "        raise SystemExit(1)\n"
-            "    time.sleep(0.01)\n"
-            "ready.write_text('ready')\n"
-            + tail
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [sys.executable, "-c", leader_script, str(ready)], **kwargs
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                try:
-                    if child_pid_file.exists():
-                        child = int(child_pid_file.read_text(encoding="utf-8"))
-                        os.kill(child, signal.SIGKILL)
-                except (OSError, ValueError):
-                    pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Führer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Führer wurde nicht bereit")
-                time.sleep(0.01)
-            if leader_exits and not wait_for_exit_marker:
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                    raise AssertionError(
-                        "Der Führer endete nicht vor der Baum-Erfassung"
-                    )
-                if proc.returncode != 0:
-                    raise AssertionError(
-                        "Der Führer endete vor der Baum-Erfassung mit Fehler: "
-                        + str(proc.returncode)
-                    )
-            return proc
-
-        return spawn, calls, spawned, child_pid_file
-
-    def spawn_fork_on_sigterm_leader(self):
-        """Führer, der auf SIGTERM erst ein Kind in neuer Sitzung forkt und endet.
-
-        Das Kind erbt die Umgebung, ignoriert SIGTERM, schreibt seine PID in
-        ``<child_pid_file>`` und lebt weiter. Der Führer wartet kurz, damit der
-        Fork nach dem ersten Scan der Stopp-Schleife liegt, und beendet sich
-        dann mit Exit 0.
-        """
-        ready = Path(self.tmp.name) / ("fork-term-" + str(time.time_ns()))
-        child_pid_file = Path(str(ready) + ".child")
-        child_code = (
-            "import os, pathlib, signal, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "_write_pid(sys.argv[1], os.getpid())\n"
-            "time.sleep(60)\n"
-        )
-        leader_script = (
-            "import os, pathlib, signal, subprocess, sys, time\n"
-            "ready = pathlib.Path(sys.argv[1])\n"
-            "child_pid = pathlib.Path(str(ready) + '.child')\n"
-            "child_code = " + repr(child_code) + "\n"
-            "def handler(signum, frame):\n"
-            "    time.sleep(0.05)\n"
-            "    subprocess.Popen(\n"
-            "        [sys.executable, '-c', child_code, str(child_pid)],\n"
-            "        stdout=subprocess.DEVNULL,\n"
-            "        stderr=subprocess.DEVNULL,\n"
-            "        start_new_session=True,\n"
-            "    )\n"
-            "    os._exit(0)\n"
-            "signal.signal(signal.SIGTERM, handler)\n"
-            "ready.write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [sys.executable, "-c", leader_script, str(ready)], **kwargs
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                try:
-                    if child_pid_file.exists():
-                        pid = int(child_pid_file.read_text(encoding="utf-8"))
-                        os.kill(pid, signal.SIGKILL)
-                except (OSError, ValueError):
-                    pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Führer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Führer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return spawn, calls, spawned, child_pid_file
-
-    def spawn_delayed_fork_tree(
-        self,
-        leader_exits_after_fork=False,
-        hold_stdout=False,
-        bwrap_clear_env=False,
-    ):
-        """Führer, der erst nach einer Markerdatei ein Kind in neuer Sitzung forkt.
-
-        Die Markerdatei liegt unter ``str(child_pid_file) + '.marker'``. Das
-        Kind erbt die Umgebung, ignoriert SIGTERM, meldet Bereitschaft und
-        schreibt seine PID in ``child_pid_file``. ``leader_exits_after_fork``
-        beendet den Führer danach mit Exit 0; ``hold_stdout`` lässt das Kind
-        stdout erben, sonst geht es nach ``DEVNULL``.
-        """
-        ready = Path(self.tmp.name) / ("delay-fork-" + str(time.time_ns()))
-        child_pid_file = Path(str(ready) + ".child")
-        marker = Path(str(child_pid_file) + ".marker")
-        child_ready = Path(str(ready) + ".childready")
-        child_code = (
-            "import pathlib, signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "time.sleep(60)\n"
-        )
-        redirect = "" if hold_stdout else (
-            "        stdout=subprocess.DEVNULL,\n"
-            "        stderr=subprocess.DEVNULL,\n"
-        )
-        tail = (
-            "raise SystemExit(0)\n"
-            if leader_exits_after_fork
-            else "while True:\n    time.sleep(1)\n"
-        )
-        leader_script = (
-            "import os, pathlib, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "ready = pathlib.Path(sys.argv[1])\n"
-            "child_pid = pathlib.Path(str(ready) + '.child')\n"
-            "marker = pathlib.Path(str(child_pid) + '.marker')\n"
-            "child_ready = pathlib.Path(str(ready) + '.childready')\n"
-            "child_code = " + repr(child_code) + "\n"
-            "ready.write_text('ready')\n"
-            "while not marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', child_code, str(child_ready)],\n"
-            + redirect
-            + "    start_new_session=True,\n"
-            ")\n"
-            "deadline = time.time() + 10\n"
-            "while not child_ready.exists():\n"
-            "    if time.time() > deadline:\n"
-            "        raise SystemExit(1)\n"
-            "    time.sleep(0.01)\n"
-            "_write_pid(child_pid, child.pid)\n"
-            + tail
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            spawn_kwargs = dict(kwargs)
-            if bwrap_clear_env:
-                # Modelliert ``bwrap --clearenv``: nur ``--setenv``-Werte
-                # sowie PATH erreichen den eigentlichen Befehl.
-                spawn_kwargs.pop("env", None)
-                cleared = {"PATH": os.environ.get("PATH", "")}
-                args = list(argv)
-                index = 0
-                while index < len(args):
-                    if args[index] == "--setenv" and index + 2 < len(args):
-                        cleared[args[index + 1]] = args[index + 2]
-                        index += 3
-                    else:
-                        index += 1
-                spawn_kwargs["env"] = cleared
-            proc = subprocess.Popen(
-                [sys.executable, "-c", leader_script, str(ready)],
-                **spawn_kwargs,
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                try:
-                    if child_pid_file.exists():
-                        pid = int(child_pid_file.read_text(encoding="utf-8"))
-                        os.kill(pid, signal.SIGKILL)
-                except (OSError, ValueError):
-                    pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Führer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Führer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return spawn, calls, spawned, child_pid_file, marker
-
-    def spawn_marker_exit_leader(self):
-        """Führer, der sofort bereit ist und nach ``exit_marker`` mit 0 endet."""
-        ready = Path(self.tmp.name) / ("leader-exit-" + str(time.time_ns()))
-        exit_marker = Path(str(ready) + ".exit")
-        script = (
-            "import pathlib, sys, time\n"
-            "ready = pathlib.Path(sys.argv[1])\n"
-            "exit_marker = pathlib.Path(str(ready) + '.exit')\n"
-            "ready.write_text('ready')\n"
-            "while not exit_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [sys.executable, "-c", script, str(ready)], **kwargs
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Führer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Führer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return spawn, calls, spawned, exit_marker
-
-    def spawn_subreaper_chain(
-        self, job_marker, spawn_on_marker=False, reap_children=True
-    ):
-        """Externer Elternprozess P mit Subreaper und Token-Kette C -> D -> E.
-
-        P ist gleich-UID, trägt selbst keinen Job-Marker und bleibt als
-        nicht erfasster Elternprozess in der ``/proc``-Tabelle sichtbar. Auf
-        ``spawn_marker`` (oder sofort) startet P das Token-tragende Kind C;
-        C forkt per ``c_marker`` D in neuer Sitzung und endet, D forkt per
-        ``d_marker`` E in neuer Sitzung und endet. Als Subreaper hängt P die
-        verwaisten D/E um. Rückgabe:
-        ``(proc, p_ready, spawn_marker, c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file)``.
-        """
-        ready = Path(self.tmp.name) / ("subreaper-" + str(time.time_ns()))
-        p_ready = Path(str(ready) + ".ready")
-        p_pid_file = Path(str(ready) + ".p")
-        spawn_marker = Path(str(ready) + ".spawn")
-        c_pid_file = Path(str(ready) + ".c")
-        c_marker = Path(str(c_pid_file) + ".marker")
-        d_pid_file = Path(str(c_pid_file) + ".d")
-        d_marker = Path(str(d_pid_file) + ".marker")
-        e_pid_file = Path(str(d_pid_file) + ".e")
-        e_code = (
-            "import signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "time.sleep(60)\n"
-        )
-        d_script = (
-            "import os, pathlib, signal, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "d_marker = pathlib.Path(sys.argv[1])\n"
-            "e_pid = pathlib.Path(sys.argv[2])\n"
-            "e_code = " + repr(e_code) + "\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "while not d_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', e_code],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(e_pid, child.pid)\n"
-        )
-        c_script = (
-            "import os, pathlib, signal, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "c_marker = pathlib.Path(sys.argv[1])\n"
-            "d_pid = pathlib.Path(sys.argv[2])\n"
-            "d_marker = pathlib.Path(sys.argv[3])\n"
-            "e_pid = pathlib.Path(sys.argv[4])\n"
-            "d_script = " + repr(d_script) + "\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "while not c_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', d_script, str(d_marker), str(e_pid)],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(d_pid, child.pid)\n"
-        )
-        if reap_children:
-            p_tail = (
-                "while True:\n"
-                "    try:\n"
-                "        os.waitpid(-1, os.WNOHANG)\n"
-                "    except ChildProcessError:\n"
-                "        pass\n"
-                "    time.sleep(0.01)\n"
-            )
-        else:
-            p_tail = "while True:\n    time.sleep(1)\n"
-        p_script = (
-            "import ctypes, os, pathlib, signal, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "libc = ctypes.CDLL(None, use_errno=True)\n"
-            "libc.prctl(36, 1, 0, 0, 0)\n"
-            "p_ready = pathlib.Path(sys.argv[1])\n"
-            "spawn_marker = pathlib.Path(sys.argv[2])\n"
-            "marker_value = sys.argv[3]\n"
-            "p_pid = pathlib.Path(sys.argv[4])\n"
-            "c_pid = pathlib.Path(sys.argv[5])\n"
-            "c_marker = pathlib.Path(sys.argv[6])\n"
-            "d_pid = pathlib.Path(sys.argv[7])\n"
-            "d_marker = pathlib.Path(sys.argv[8])\n"
-            "e_pid = pathlib.Path(sys.argv[9])\n"
-            "c_script = " + repr(c_script) + "\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "_write_pid(p_pid, os.getpid())\n"
-            "p_ready.write_text('ready')\n"
-            "while not spawn_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child_env = dict(os.environ)\n"
-            "child_env['VIBE_CHAT_JOB_TOKEN'] = marker_value\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', c_script, str(c_marker), str(d_pid), "
-            "str(d_marker), str(e_pid)],\n"
-            "    env=child_env,\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(c_pid, child.pid)\n"
-            + p_tail
-        )
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key != "VIBE_CHAT_JOB_TOKEN"
-        }
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                p_script,
-                str(p_ready),
-                str(spawn_marker),
-                str(job_marker),
-                str(p_pid_file),
-                str(c_pid_file),
-                str(c_marker),
-                str(d_pid_file),
-                str(d_marker),
-                str(e_pid_file),
-            ],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-        def cleanup():
-            for pid_file in (e_pid_file, d_pid_file, c_pid_file, p_pid_file):
-                try:
-                    if pid_file.exists():
-                        pid = int(pid_file.read_text(encoding="utf-8"))
-                        os.kill(pid, signal.SIGKILL)
-                except (OSError, ValueError):
-                    pass
-            try:
-                if proc.poll() is None:
-                    proc.kill()
-                proc.wait(timeout=5)
-            except (OSError, subprocess.SubprocessError):
-                pass
-
-        self.addCleanup(cleanup)
-        deadline = time.time() + 10
-        while not p_ready.exists():
-            if proc.poll() is not None:
-                raise AssertionError("Der Subreaper-Prozess endete vorzeitig")
-            if time.time() > deadline:
-                raise AssertionError("Der Subreaper-Prozess wurde nicht bereit")
-            time.sleep(0.01)
-        if not spawn_on_marker:
-            spawn_marker.write_text("spawn", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            if not c_pid_file.exists():
-                raise AssertionError("P startete kein Kind C")
-        return (
-            proc,
-            p_ready,
-            spawn_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            d_marker,
-            e_pid_file,
-        )
-
-    def spawn_forking_child_tree(self):
-        """Führer mit Kind P in neuer Sitzung, das auf Marker ein Kind C forkt.
-
-        Der Führer wartet auf ``<ready>.leader`` und endet dann mit Exit 0.
-        P ignoriert SIGTERM, wartet auf ``<p_pid_file>.marker``, forkt C in
-        einer weiteren neuen Sitzung, meldet dessen PID in
-        ``<p_pid_file>.c`` und endet. Rückgabe:
-        ``(spawn, calls, spawned, p_pid_file, p_marker, c_pid_file, leader_marker)``.
-        """
-        ready = Path(self.tmp.name) / ("fork-gap-" + str(time.time_ns()))
-        p_pid_file = Path(str(ready) + ".p")
-        p_ready = Path(str(ready) + ".pready")
-        p_marker = Path(str(p_pid_file) + ".marker")
-        c_pid_file = Path(str(p_pid_file) + ".c")
-        leader_marker = Path(str(ready) + ".leader")
-        child_code = (
-            "import signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "time.sleep(60)\n"
-        )
-        p_script = (
-            "import os, pathlib, signal, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "p_pid = pathlib.Path(sys.argv[1])\n"
-            "p_ready = pathlib.Path(sys.argv[2])\n"
-            "marker = pathlib.Path(sys.argv[3])\n"
-            "c_pid = pathlib.Path(sys.argv[4])\n"
-            "child_code = " + repr(child_code) + "\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "_write_pid(p_pid, os.getpid())\n"
-            "p_ready.write_text('ready')\n"
-            "while not marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', child_code],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(c_pid, child.pid)\n"
-        )
-        leader_script = (
-            "import pathlib, subprocess, sys, time\n"
-            "ready = pathlib.Path(sys.argv[1])\n"
-            "p_pid = pathlib.Path(str(ready) + '.p')\n"
-            "p_ready = pathlib.Path(str(ready) + '.pready')\n"
-            "p_marker = pathlib.Path(str(p_pid) + '.marker')\n"
-            "c_pid = pathlib.Path(str(p_pid) + '.c')\n"
-            "leader_marker = pathlib.Path(str(ready) + '.leader')\n"
-            "p_script = " + repr(p_script) + "\n"
-            "p = subprocess.Popen(\n"
-            "    [sys.executable, '-c', p_script, str(p_pid), str(p_ready), "
-            "str(p_marker), str(c_pid)],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "deadline = time.time() + 10\n"
-            "while not p_ready.exists():\n"
-            "    if p.poll() is not None:\n"
-            "        raise SystemExit(2)\n"
-            "    if time.time() > deadline:\n"
-            "        raise SystemExit(3)\n"
-            "    time.sleep(0.01)\n"
-            "ready.write_text('ready')\n"
-            "while not leader_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [sys.executable, "-c", leader_script, str(ready)], **kwargs
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                for pid_file in (c_pid_file, p_pid_file):
-                    try:
-                        if pid_file.exists():
-                            pid = int(pid_file.read_text(encoding="utf-8"))
-                            os.kill(pid, signal.SIGKILL)
-                    except (OSError, ValueError):
-                        pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Führer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Führer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return (
-            spawn,
-            calls,
-            spawned,
-            p_pid_file,
-            p_marker,
-            c_pid_file,
-            leader_marker,
-        )
-
-    def fork_on_first_tree_gone(self, p_pid, p_marker, c_pid_file):
-        """Hüllt ``_tree_gone``: beim ersten Aufruf forkt P ein Kind C."""
-        real_tree_gone = vibe_chat._tree_gone
-        lock = threading.Lock()
-        state = {"triggered": False}
-
-        def hook(proc, tracker):
-            trigger = False
-            with lock:
-                if not state["triggered"]:
-                    state["triggered"] = True
-                    trigger = True
-            if trigger:
-                p_marker.write_text("fork", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not c_pid_file.exists():
-                    time.sleep(0.01)
-                exit_deadline = time.time() + 2
-                while time.time() < exit_deadline and self.pid_alive(p_pid):
-                    time.sleep(0.01)
-            return real_tree_gone(proc, tracker)
-
-        return hook, state
-
-    def spawn_delayed_chain_tree(
-        self, leader_exits_after_marker=False, three_level=False
-    ):
-        """Führer -> C (per Marker) -> D (per Marker), alle in neuen Sitzungen.
-
-        Der Führer schreibt sofort Bereitschaft und forkt C erst nach
-        ``fork_marker``; C schreibt seine PID, wartet auf ``c_marker``, forkt
-        dann D in neuer Sitzung, meldet dessen PID in ``d_pid_file`` und endet.
-        Mit ``three_level`` wartet D auf ``d_marker``, forkt E in neuer Sitzung,
-        meldet dessen PID in ``e_pid_file`` und endet. Rückgabe:
-        ``(spawn, calls, spawned, fork_marker, exit_marker, c_pid_file, c_marker,
-        d_pid_file, d_marker, e_pid_file)``.
-        """
-        ready = Path(self.tmp.name) / ("chain-" + str(time.time_ns()))
-        fork_marker = Path(str(ready) + ".fork")
-        exit_marker = Path(str(ready) + ".exit")
-        c_pid_file = Path(str(ready) + ".c")
-        c_ready = Path(str(ready) + ".cready")
-        c_marker = Path(str(c_pid_file) + ".marker")
-        d_pid_file = Path(str(c_pid_file) + ".d")
-        d_marker = Path(str(d_pid_file) + ".marker")
-        e_pid_file = Path(str(d_pid_file) + ".e")
-        if three_level:
-            d_code = (
-                "import os, pathlib, signal, subprocess, sys, time\n"
-                + ATOMIC_PID_WRITE
-                + "d_marker = pathlib.Path(sys.argv[1])\n"
-                "e_pid = pathlib.Path(sys.argv[2])\n"
-                "e_code = 'import signal, sys, time; "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'\n"
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-                "while not d_marker.exists():\n"
-                "    time.sleep(0.01)\n"
-                "child = subprocess.Popen(\n"
-                "    [sys.executable, '-c', e_code],\n"
-                "    stdout=subprocess.DEVNULL,\n"
-                "    stderr=subprocess.DEVNULL,\n"
-                "    start_new_session=True,\n"
-                ")\n"
-                "_write_pid(e_pid, child.pid)\n"
-            )
-            d_args = ", sys.argv[4], sys.argv[5]"
-        else:
-            d_code = (
-                "import signal, sys, time\n"
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-                "time.sleep(60)\n"
-            )
-            d_args = ""
-        c_script = (
-            "import os, pathlib, signal, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "c_ready = pathlib.Path(sys.argv[1])\n"
-            "c_marker = pathlib.Path(sys.argv[2])\n"
-            "d_pid = pathlib.Path(sys.argv[3])\n"
-            "d_code = " + repr(d_code) + "\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "c_ready.write_text('ready')\n"
-            "while not c_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', d_code" + d_args + "],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(d_pid, child.pid)\n"
-        )
-        if leader_exits_after_marker:
-            tail = (
-                "while not exit_marker.exists():\n"
-                "    time.sleep(0.01)\n"
-                "raise SystemExit(0)\n"
-            )
-        else:
-            tail = "while True:\n    time.sleep(1)\n"
-        leader_script = (
-            "import os, pathlib, subprocess, sys, time\n"
-            + ATOMIC_PID_WRITE
-            + "ready = pathlib.Path(sys.argv[1])\n"
-            "fork_marker = pathlib.Path(sys.argv[2])\n"
-            "exit_marker = pathlib.Path(sys.argv[3])\n"
-            "c_pid = pathlib.Path(sys.argv[4])\n"
-            "c_ready = pathlib.Path(sys.argv[5])\n"
-            "c_marker = pathlib.Path(sys.argv[6])\n"
-            "d_pid = pathlib.Path(sys.argv[7])\n"
-            "d_marker = pathlib.Path(str(d_pid) + '.marker')\n"
-            "e_pid = pathlib.Path(str(d_pid) + '.e')\n"
-            "c_script = " + repr(c_script) + "\n"
-            "ready.write_text('ready')\n"
-            "while not fork_marker.exists():\n"
-            "    time.sleep(0.01)\n"
-            "child = subprocess.Popen(\n"
-            "    [sys.executable, '-c', c_script, str(c_ready), str(c_marker), "
-            "str(d_pid), str(d_marker), str(e_pid)],\n"
-            "    stdout=subprocess.DEVNULL,\n"
-            "    stderr=subprocess.DEVNULL,\n"
-            "    start_new_session=True,\n"
-            ")\n"
-            "_write_pid(c_pid, child.pid)\n"
-            "deadline = time.time() + 10\n"
-            "while not c_ready.exists():\n"
-            "    if child.poll() is not None:\n"
-            "        raise SystemExit(2)\n"
-            "    if time.time() > deadline:\n"
-            "        raise SystemExit(3)\n"
-            "    time.sleep(0.01)\n"
-            + tail
-        )
-        calls = []
-        spawned = []
-
-        def spawn(argv, **kwargs):
-            calls.append(list(argv))
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-c",
-                    leader_script,
-                    str(ready),
-                    str(fork_marker),
-                    str(exit_marker),
-                    str(c_pid_file),
-                    str(c_ready),
-                    str(c_marker),
-                    str(d_pid_file),
-                ],
-                **kwargs,
-            )
-            spawned.append(proc)
-
-            def cleanup():
-                for pid_file in (e_pid_file, d_pid_file, c_pid_file):
-                    try:
-                        if pid_file.exists():
-                            pid = int(pid_file.read_text(encoding="utf-8"))
-                            os.kill(pid, signal.SIGKILL)
-                    except (OSError, ValueError):
-                        pass
-                try:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                stream = getattr(proc, "stdout", None)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except (OSError, ValueError):
-                        pass
-
-            self.addCleanup(cleanup)
-            deadline = time.time() + 10
-            while not ready.exists():
-                if proc.poll() is not None:
-                    raise AssertionError(
-                        "Der Führer endete vor der Bereitschaft: "
-                        + str(proc.returncode)
-                    )
-                if time.time() > deadline:
-                    raise AssertionError("Der Führer wurde nicht bereit")
-                time.sleep(0.01)
-            return proc
-
-        return (
-            spawn,
-            calls,
-            spawned,
-            fork_marker,
-            exit_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            d_marker,
-            e_pid_file,
-        )
-
-    def pause_environ_token_on_fork(self, c_pid, c_marker, d_pid_file):
-        """Pausiert den ersten Token-Scan für C, lässt C D forken und enden."""
-        real_probe = vibe_chat._proc_environ_token
-        lock = threading.Lock()
-        state = {"paused": False}
-
-        def wrapped(pid, token):
-            pause_here = False
-            with lock:
-                if not state["paused"] and pid == c_pid:
-                    state["paused"] = True
-                    pause_here = True
-            if pause_here:
-                c_marker.write_text("fork", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not d_pid_file.exists():
-                    time.sleep(0.01)
-                exit_deadline = time.time() + 2
-                while time.time() < exit_deadline and self.pid_alive(c_pid):
-                    time.sleep(0.01)
-            return real_probe(pid, token)
-
-        return wrapped, state
-
-    def pause_environ_token_on_chain(self, stages):
-        """Pausiert Token-Scans gestaffelt an mehreren Ketten-PIDs.
-
-        Jede Stage ist ``{"pid": int|None, "pid_file": Path|None, "marker":
-        Path, "child_file": Path}``; ``pid_file`` wird erst beim Eintreffen
-        gelesen, damit die nächste Stufe nach dem Fork dynamisch bekannt wird.
-        """
-        real_probe = vibe_chat._proc_environ_token
-        lock = threading.Lock()
-        state = {"paused": 0, "triggered": [False] * len(stages)}
-
-        def wrapped(pid, token):
-            trigger = None
-            with lock:
-                for index, stage in enumerate(stages):
-                    if state["triggered"][index]:
-                        continue
-                    target = stage.get("pid")
-                    if target is None and stage.get("pid_file") is not None:
-                        try:
-                            target = int(
-                                Path(stage["pid_file"]).read_text(
-                                    encoding="utf-8"
-                                )
-                            )
-                        except (OSError, ValueError):
-                            continue
-                    if target == pid:
-                        state["triggered"][index] = True
-                        state["paused"] += 1
-                        trigger = stage
-                        break
-            if trigger is not None:
-                trigger["marker"].write_text("fork", encoding="utf-8")
-                deadline = time.time() + 5
-                while (
-                    time.time() < deadline
-                    and not trigger["child_file"].exists()
-                ):
-                    time.sleep(0.01)
-                exit_deadline = time.time() + 2
-                while (
-                    time.time() < exit_deadline
-                    and self.pid_alive(pid)
-                ):
-                    time.sleep(0.01)
-            return real_probe(pid, token)
-
-        return wrapped, state
-
-    def pause_proc_stat_on_enumeration(
-        self, c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-    ):
-        """Pausiert den ersten ``_proc_stat``-Aufruf für C und danach für D.
-
-        C forkt D und endet, bevor der erste Stat für C zurückkehrt; D forkt E
-        und endet, bevor der erste Stat für D zurückkehrt. Beide PIDs standen
-        bereits in der ``listdir``-Namensliste, fehlen aber in der Tabelle.
-        """
-        real_stat = vibe_chat._proc_stat
-        lock = threading.Lock()
-        state = {"paused": 0, "c": False, "d": False}
-
-        def target_of(pid_file):
-            try:
-                return int(Path(pid_file).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return None
-
-        def wrapped(pid):
-            trigger = None
-            with lock:
-                if not state["c"]:
-                    target = target_of(c_pid_file)
-                    if target is not None and pid == target:
-                        state["c"] = True
-                        state["paused"] += 1
-                        trigger = (pid, c_marker, d_pid_file)
-                if trigger is None and state["c"] and not state["d"]:
-                    target = target_of(d_pid_file)
-                    if target is not None and pid == target:
-                        state["d"] = True
-                        state["paused"] += 1
-                        trigger = (pid, d_marker, e_pid_file)
-            if trigger is not None:
-                target_pid, marker, child_file = trigger
-                marker.write_text("fork", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not child_file.exists():
-                    time.sleep(0.01)
-                exit_deadline = time.time() + 2
-                while (
-                    time.time() < exit_deadline
-                    and not self.pid_dead_or_zombie(target_pid)
-                ):
-                    time.sleep(0.01)
-            return real_stat(pid)
-
-        return wrapped, state
-
-    def proc_unavailable_patches(self):
-        """Patcht die Produktions-Prozessabfragen so, als wäre ``/proc`` weg.
-
-        ``isdir('/proc')`` liefert ``False``, ``listdir('/proc')`` und jeder
-        Lesezugriff auf ``/proc/...`` scheitern mit ``PermissionError``; andere
-        Pfade werden unverändert durchgereicht.
-        """
-        real_isdir = os.path.isdir
-        real_listdir = os.listdir
-        real_open = builtins.open
-
-        def fake_isdir(path):
-            try:
-                text = os.fspath(path)
-            except TypeError:
-                text = ""
-            if text == "/proc":
-                return False
-            return real_isdir(path)
-
-        def fake_listdir(path="."):
-            try:
-                text = os.fspath(path)
-            except TypeError:
-                text = ""
-            if text == "/proc":
-                raise PermissionError(13, "proc nicht lesbar", text)
-            return real_listdir(path)
-
-        def fake_open(file, *args, **kwargs):
-            try:
-                text = os.fspath(file)
-            except TypeError:
-                text = ""
-            if isinstance(text, str) and (
-                text == "/proc" or text.startswith("/proc/")
-            ):
-                raise PermissionError(13, "proc nicht lesbar", text)
-            return real_open(file, *args, **kwargs)
-
-        return (
-            mock.patch.object(os.path, "isdir", new=fake_isdir),
-            mock.patch.object(os, "listdir", new=fake_listdir),
-            mock.patch.object(builtins, "open", new=fake_open),
-        )
-
-    def pid_dead_or_zombie(self, pid):
-        """Wahr, wenn die PID verschwunden oder Zombie (also nicht mehr aktiv) ist."""
-        if not self.pid_alive(pid):
-            return True
-        try:
-            stat_text = Path("/proc/" + str(pid) + "/stat").read_text(
-                encoding="utf-8", errors="replace"
-            )
-        except OSError:
-            return True
-        end = stat_text.rfind(")")
-        return end >= 0 and stat_text[end + 2 : end + 3] == "Z"
-
-    def wait_pid_dead_or_zombie(self, pid, message, timeout=5):
-        """Wartet, bis eine PID beendet oder Zombie ist, und schlägt sonst fehl."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if self.pid_dead_or_zombie(pid):
-                return
-            time.sleep(0.01)
-        self.fail(message)
-
-    def wait_pid_dead(self, pid, message, timeout=2):
-        """Wartet kurz auf das bestätigte Ende einer PID und schlägt sonst fehl."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if not self.pid_alive(pid):
-                return
-            time.sleep(0.01)
-        self.fail(message)
 
     def pid_alive(self, pid):
         try:
@@ -3028,146 +1825,203 @@ class ChatJobTest(unittest.TestCase):
             "Trotz unbestätigtem Timeout-Stopp wurde ein Ersatz gestartet",
         )
 
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_cancel_stops_new_session_descendant_tree_and_spares_outsider(self):
-        """Vorbedingung: Ein realer Baum wie im Sandbox-Lauf: Führer in eigener
-        Sitzung, Kind und Enkelkind in einer neuen Sitzung/Prozessgruppe, beide
-        SIGTERM-trotzend; dazu ein fremder Prozess in eigener Sitzung.
+    def test_timeout_stop_failed_finalizes_as_timeout_after_delayed_leader_exit(self):
+        """Vorbedingung: Ein Auftrag läuft mit kurzem Zeitlimit und einem
+        Ersatz-Führer, der SIGTERM und SIGKILL überlebt, so dass beide
+        Gnadenzeiten ablaufen.
 
-        Aktion: Auftrag starten und ``cancel_job`` aufrufen.
+        Aktion: Das blockierende ``job.stop_failed`` abwarten, dann das Ende
+        des Führers melden.
 
-        Erwartung: Der Auftrag meldet ``cancelled``/``job.cancelled``, Kind und
-        Enkelkind sind tot, der fremde Prozess lebt weiter.
+        Erwartung: Zunächst bleibt der Auftrag ``running``/``job.stop_failed``
+        mit Grund ``timeout``; nach dem Führerende schließt der Watcher als
+        ``error``/``job.timeout`` mit der Zeitgrenze in den Parametern ab.
         """
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        outsider = self.spawn_outsider()
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.2):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = self.start_job_with_finished_monitor(proc, timeout=0.15)
             self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            child, grandchild = data["child"], data["grandchild"]
-            self.assertTrue(self.pid_alive(child), "Das Kind lebte vor dem Abbruch nicht")
-            self.assertTrue(
-                self.pid_alive(grandchild), "Das Enkelkind lebte vor dem Abbruch nicht"
+            failed = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("state") == "running"
+                and snapshot.get("code") == "job.stop_failed"
+                and snapshot["params"].get("reason") == "timeout"
+                and snapshot.get("stop_active") is False,
+                timeout=5,
             )
+        self.assertEqual(["terminate", "kill"], proc.signals, proc.signals)
+        self.assertIsNone(proc.poll(), "Der Führer galt vor seinem Ende als beendet")
+        self.assertEqual("running", failed["state"], failed)
+        self.assertEqual("job.stop_failed", failed.get("code"), failed)
+        self.assertEqual("timeout", failed["params"].get("reason"), failed)
+
+        proc.finish(0)
+        final = self.wait_job("error", "job.timeout", timeout=5)
+        self.assertEqual("error", final["state"], final)
+        self.assertEqual("job.timeout", final["code"], final)
+        self.assertAlmostEqual(
+            0.15, float(final["params"].get("seconds")), places=3
+        )
+
+    def test_cancel_stop_failed_finalizes_as_cancelled_after_delayed_leader_exit(self):
+        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der SIGTERM
+        und SIGKILL überlebt, so dass beide Gnadenzeiten ablaufen.
+
+        Aktion: ``cancel_job`` aufrufen, das blockierende ``job.stop_failed``
+        prüfen und dann das Führerende melden.
+
+        Erwartung: Zuerst bleibt der Auftrag ``running``/``job.stop_failed``
+        mit Grund ``cancel``; nach dem Führerende wird er als
+        ``cancelled``/``job.cancelled`` abgeschlossen.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            job = self.start_job_with_finished_monitor(proc)
+            self.assertEqual("running", job["state"], job)
             view = vibe_chat.cancel_job(self.sid)
+            finished = self.wait_local_job_condition(
+                lambda snapshot: snapshot.get("code") == "job.stop_failed"
+                and snapshot["params"].get("reason") == "cancel"
+                and snapshot.get("stop_active") is False,
+                timeout=5,
+            )
+        self.assertEqual(["terminate", "kill"], proc.signals, proc.signals)
+        self.assertIsNone(proc.poll(), "Der Führer galt vor seinem Ende als beendet")
+        self.assertEqual("running", view["state"], view)
+        self.assertNotEqual("job.cancelled", view.get("code"), view)
+        self.assertEqual("job.stop_failed", view.get("code"), view)
+        self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
+        self.assertEqual("job.stop_failed", finished.get("code"), finished)
+        self.assertIs(False, finished.get("stop_active"), finished)
 
-        self.assertEqual("cancelled", view["state"], view)
-        self.assertEqual("job.cancelled", view["code"], view)
-        self.assertIsNotNone(spawned[0].poll(), "Der Führer läuft noch")
-        self.wait_pid_dead(child, "Das Kind in der neuen Sitzung lebte nach dem Abbruch noch")
-        self.wait_pid_dead(
-            grandchild, "Das Enkelkind in der neuen Sitzung lebte nach dem Abbruch noch"
-        )
-        self.assertIsNone(
-            outsider.poll(), "Der fremde Prozess wurde mitbeendet"
-        )
+        proc.finish(0)
+        final = self.wait_job("cancelled", "job.cancelled", timeout=5)
+        self.assertEqual("cancelled", final["state"], final)
+        self.assertEqual("job.cancelled", final["code"], final)
 
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_timeout_stops_new_session_descendant_tree_and_spares_outsider(self):
-        """Vorbedingung: Ein realer Baum wie im Sandbox-Lauf: Führer in eigener
-        Sitzung, Kind und Enkelkind in einer neuen Sitzung/Prozessgruppe, beide
-        SIGTERM-trotzend; dazu ein fremder Prozess in eigener Sitzung.
+    def test_cancel_takes_over_failed_timeout_stop_after_leader_exit(self):
+        """Vorbedingung: Ein Timeout-Stopp scheiterte unbestätigt und der
+        Auftrag blockiert ``running``/``job.stop_failed`` mit Grund
+        ``timeout``; der Watcher ist noch nicht abgeschlossen.
 
-        Aktion: Auftrag mit kurzem Zeitlimit starten und abwarten.
+        Aktion: Das Ende des Führers melden und ``cancel_job`` aufrufen.
 
-        Erwartung: Zustand ``error``/``job.timeout`` mit Parametern; Kind und
-        Enkelkind sind tot, der fremde Prozess lebt weiter.
+        Erwartung: Der Abbruch übernimmt den inaktiven Stopp und schließt gemäß
+        dem neuen Grund als ``cancelled``/``job.cancelled`` ab.
         """
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        outsider = self.spawn_outsider()
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.2):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn, timeout=0.4
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            child, grandchild = data["child"], data["grandchild"]
-            self.assertTrue(self.pid_alive(child), "Das Kind lebte vor dem Timeout nicht")
-            self.assertTrue(
-                self.pid_alive(grandchild), "Das Enkelkind lebte vor dem Timeout nicht"
-            )
-            view = self.wait_job("error", "job.timeout", timeout=5)
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        watcher_started = threading.Event()
+        watcher_release = threading.Event()
+        watcher_done = threading.Event()
+        real_watch = vibe_chat._watch_failed_stop
 
-        self.assertAlmostEqual(
-            0.4, float(view["params"].get("seconds")), places=3
-        )
-        self.assertIsNotNone(spawned[0].poll(), "Der Führer läuft noch")
-        self.wait_pid_dead(child, "Das Kind in der neuen Sitzung lebte nach dem Timeout noch")
-        self.wait_pid_dead(
-            grandchild, "Das Enkelkind in der neuen Sitzung lebte nach dem Timeout noch"
-        )
-        self.assertIsNone(
-            outsider.poll(), "Der fremde Prozess wurde mitbeendet"
-        )
+        def held_watcher(job, reason):
+            watcher_started.set()
+            try:
+                watcher_release.wait(10)
+                real_watch(job, reason)
+            finally:
+                watcher_done.set()
 
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_timeout_confirms_tree_stop_and_ignores_late_text(self):
-        """Vorbedingung: Ein realer Baum: Der Führer gibt auf SIGTERM eine
-        späte JSON-Textzeile aus und endet mit Exit 0, sein Kind und Enkelkind
-        in einer neuen Sitzung trotzen SIGTERM.
+        with (
+            mock.patch.object(vibe_chat, "STOP_GRACE", 0.05),
+            mock.patch.object(
+                vibe_chat, "_watch_failed_stop", side_effect=held_watcher
+            ),
+        ):
+            try:
+                job = self.start_job_with_finished_monitor(proc, timeout=0.15)
+                self.assertEqual("running", job["state"], job)
+                failed = self.wait_local_job_condition(
+                    lambda snapshot: snapshot.get("state") == "running"
+                    and snapshot.get("code") == "job.stop_failed"
+                    and snapshot["params"].get("reason") == "timeout"
+                    and snapshot.get("stop_active") is False,
+                    timeout=5,
+                )
+                self.assertEqual("running", failed["state"], failed)
+                self.assertEqual("job.stop_failed", failed.get("code"), failed)
+                self.assertEqual("timeout", failed["params"].get("reason"), failed)
+                self.assertTrue(
+                    watcher_started.wait(5),
+                    "Der Watcher-Thread wurde nicht gestartet",
+                )
+                proc.finish(0)
+                view = vibe_chat.cancel_job(self.sid)
+                self.assertEqual("cancelled", view["state"], view)
+                self.assertEqual("job.cancelled", view["code"], view)
+            finally:
+                watcher_release.set()
+                self.assertTrue(
+                    watcher_done.wait(5),
+                    "Der Watcher-Thread wurde nicht beendet",
+                )
+            final = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(final)
+            self.assertEqual("cancelled", final["state"], final)
+            self.assertEqual("job.cancelled", final["code"], final)
 
-        Aktion: Auftrag mit kurzem Zeitlimit und langer Stopp-Gnadenzeit
-        starten und abwarten.
+    def test_stop_persistence_failure_before_signal_does_not_signal_or_unblock(self):
+        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer; während
+        des Abbruchs scheitern die Schreibvorgänge der Auftragsdatei.
 
-        Erwartung: Der Auftrag endet erst nach bestätigtem Baumstopp als
-        ``error``/``job.timeout`` (nicht ``done``/``job.exit``); der späte Text
-        landet nicht im Sitzungsverlauf; Kind und Enkelkind sind tot.
+        Aktion: ``cancel_job`` und einen Ersatzstart versuchen, dann die
+        Schreibvorgänge wieder zulassen und den Führer aufräumen.
+
+        Erwartung: Der Führer erhält weder SIGTERM noch SIGKILL; der Auftrag
+        bleibt blockierend ``running``/``job.stop_failed`` mit Grund ``cancel``
+        und lehnt einen Ersatzstart ohne Spawn ab.
         """
-        late_text = "VERSPAETET-GH-474"
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True, late_text=late_text
+        proc = ControlledLeader()
+        self.procs.append(proc)
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
         )
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.4):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn, timeout=0.4
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            child, grandchild = data["child"], data["grandchild"]
-            view = self.wait_job("error", "job.timeout", timeout=5)
+        self.assertEqual("running", job["state"], job)
 
-        self.assertEqual("error", view["state"], view)
-        self.assertEqual("job.timeout", view["code"], view)
-        persisted = self.wait_persisted("error", "job.timeout")
-        self.assertAlmostEqual(
-            0.4, float(persisted["params"].get("seconds")), places=3
-        )
-        time.sleep(0.1)
-        record = vibe_chat.load_session(self.runtime, self.sid)
-        stored = json.dumps(record, ensure_ascii=False)
-        self.assertNotIn(
-            late_text,
-            stored,
-            "Später Text nach dem Timeout wurde in den Sitzungsverlauf übernommen",
-        )
-        self.assertIsNotNone(spawned[0].poll(), "Der Führer läuft noch")
-        self.wait_pid_dead(child, "Das Kind in der neuen Sitzung lebte nach dem Timeout noch")
-        self.wait_pid_dead(
-            grandchild, "Das Enkelkind in der neuen Sitzung lebte nach dem Timeout noch"
-        )
+        with self.fail_job_file_writes():
+            view = vibe_chat.cancel_job(self.sid)
+            self.assertEqual(
+                [], proc.signals, "Trotz Persistenzfehler wurde der Führer signalisiert"
+            )
+            self.assertFalse(proc.terminated.is_set(), proc.signals)
+            self.assertFalse(proc.killed.is_set(), proc.signals)
+            self.assertEqual("running", view["state"], view)
+            self.assertNotEqual("job.cancelled", view.get("code"), view)
+            self.assertEqual("job.stop_failed", view.get("code"), view)
+            self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
+            self.assertTrue(view["message"], "Der fehlgeschlagene Stopp hat keine Meldung")
+            after = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(after)
+            self.assertEqual("running", after["state"], after)
+            self.assertEqual("job.stop_failed", after.get("code"), after)
+            self.assertEqual("cancel", after.get("params", {}).get("reason"), after)
+
+            retry_spawn = FakePopen(FakeProcess())
+            with self.assertRaises(ValueError):
+                vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=retry_spawn
+                )
+            self.assertEqual(
+                [],
+                retry_spawn.calls,
+                "Trotz gescheiterter Stopp-Persistenz wurde ein Ersatz gestartet",
+            )
+
+        data = json.loads(self.job_file().read_text(encoding="utf-8"))
+        self.assertEqual("running", data.get("state"), data)
+        self.assertNotEqual("job.cancelled", data.get("code"), data)
+        proc.finish(0)
+        time.sleep(0.05)
+        remaining = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertEqual("running", remaining["state"], remaining)
+        self.assertEqual("job.stop_failed", remaining.get("code"), remaining)
 
     @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
+        os.name == "posix",
+        "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_timeout_ignores_late_text_from_sigterm_ignoring_process(self):
         """Vorbedingung: Ein realer Prozess ignoriert SIGTERM im Handler und
@@ -3218,8 +2072,8 @@ class ChatJobTest(unittest.TestCase):
         )
 
     @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
+        os.name == "posix",
+        "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_timeout_blocks_replacement_while_old_process_lives(self):
         """Vorbedingung: Ein realer SIGTERM-trotzender Prozess läuft mit kurzem
@@ -3279,371 +2133,375 @@ class ChatJobTest(unittest.TestCase):
         )
         self.assertEqual("job.timeout", done["code"], done)
 
-    @unittest.skipUnless(os.name == "posix", "Prozessgruppen gibt es nur unter POSIX")
-    def test_leader_exit_before_stop_capture_with_live_child_fails_closed(self):
-        """Vorbedingung: Der Führer beendet sich vor dem Stopp, während sein
-        Kind in einer neuen Sitzung weiterlebt und den Ausgabestrom offen hält.
+    def test_cancel_waits_for_leader_exit_before_cancelled_state(self):
+        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der auf
+        SIGTERM nicht sofort endet.
 
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann ``cancel_job``
-        aufrufen und erneut prüfen.
+        Aktion: ``cancel_job`` in einem Hintergrund-Thread starten, während der
+        Führer noch lebt Sicht und Prozesszustand prüfen und dann das Ende des
+        Führers melden.
 
-        Erwartung: Der Auftrag wird weder ``done``/``error`` noch
-        ``cancelled``; er bleibt ``running`` und blockiert Ersatzstarts ohne
-        Spawn. Auch der Abbruch bleibt blockierend (nicht ``job.cancelled``).
+        Erwartung: Solange der Führer lebt, bleibt der Auftrag ``running`` und
+        weder ``cancelled`` noch ``job.cancelled`` sichtbar; der Führer erhält
+        SIGTERM, aber kein SIGKILL innerhalb der Gnadenzeit. Nach dem
+        Führerende liefert ``cancel_job`` ``cancelled``/``job.cancelled``.
         """
-        spawn, calls, spawned, child_pid_file = (
-            self.spawn_leader_exits_with_new_session_child()
-        )
-        job = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=spawn
-        )
+        proc = ControlledLeader(exit_on_terminate=False)
+        self.procs.append(proc)
+        spawn = FakePopen(proc)
+        job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
         self.assertEqual("running", job["state"], job)
-        self.assertEqual(1, len(calls))
-        leader = spawned[0]
-        leader.wait(timeout=5)
-        self.assertEqual(0, leader.returncode)
-        child = int(child_pid_file.read_text(encoding="utf-8"))
-        self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht mehr")
-
-        before = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(before)
-        self.assertEqual("running", before["state"], before)
-        retry_before = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=retry_before
+        results = {}
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            worker = threading.Thread(
+                target=lambda: results.setdefault("view", vibe_chat.cancel_job(self.sid)),
+                daemon=True,
             )
-        self.assertEqual(
-            [], retry_before.calls, "Trotz lebendem Kind wurde gestartet"
-        )
-
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.1):
-            view = vibe_chat.cancel_job(self.sid)
-        self.assertEqual("running", view["state"], view)
-        self.assertNotEqual("job.cancelled", view.get("code"), view)
-        self.assertTrue(view["message"], view)
-
-        retry_after = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=retry_after
+            worker.start()
+            self.assertTrue(
+                proc.terminated.wait(5),
+                "Der Führer erhielt kein SIGTERM",
             )
-        self.assertEqual(
-            [], retry_after.calls, "Trotz lebendem Kind wurde nach Abbruch gestartet"
-        )
-
-    @unittest.skipUnless(os.name == "posix", "Prozessgruppen gibt es nur unter POSIX")
-    def test_cancel_without_proc_fails_closed_and_blocks_replacement(self):
-        """Vorbedingung: Ein realer Prozess läuft; ``/proc`` ist während des
-        Abbruchs nicht lesbar/verfügbar, so dass die vollständige
-        Baumzugehörigkeit nicht festgestellt werden kann.
-
-        Aktion: ``cancel_job`` und einen Ersatzstart ausführen.
-
-        Erwartung: Der Auftrag bleibt blockierend ``running`` mit sichtbarem
-        ``job.stop_failed`` (Grund ``cancel``) und wird nicht ``cancelled``;
-        der Ersatzstart wird ohne Spawn abgewiesen; der reale Prozess wird im
-        ``finally`` aufgeräumt.
-        """
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        proc = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
+            time.sleep(0.1)
+            during = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(during)
+            self.assertEqual("running", during["state"], during)
+            self.assertNotEqual("job.cancelled", during.get("code"), during)
+            self.assertIsNone(proc.poll(), "Der Führer galt vor seinem Ende als beendet")
+            self.assertFalse(
+                proc.killed.is_set(),
+                "Der Führer wurde ohne Gnadenzeit per SIGKILL beendet",
             )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            proc = spawned[0]
-            patches = self.proc_unavailable_patches()
-            with (
-                patches[0],
-                patches[1],
-                patches[2],
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                view = vibe_chat.cancel_job(self.sid)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotEqual("job.cancelled", view.get("code"), view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertTrue(view["message"], view)
-            self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls, "Trotz unbestätigtem Stopp wurde gestartet"
-            )
-        finally:
-            if proc is not None and proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-
-    @unittest.skipUnless(os.name == "posix", "Prozessgruppen gibt es nur unter POSIX")
-    def test_timeout_without_proc_fails_closed_and_blocks_replacement(self):
-        """Vorbedingung: Ein realer Prozess läuft mit kurzem Zeitlimit;
-        ``/proc`` ist während des Timeout-Stopps nicht lesbar/verfügbar.
-
-        Aktion: Das Zeitlimit abwarten und einen Ersatzstart ausführen.
-
-        Erwartung: Der Auftrag bleibt blockierend ``running`` mit
-        ``job.stop_failed`` (Grund ``timeout``) statt ``error``/``job.timeout``;
-        der Ersatzstart wird ohne Spawn abgewiesen; der reale Prozess wird im
-        ``finally`` aufgeräumt.
-        """
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        proc = None
-        try:
-            patches = self.proc_unavailable_patches()
-            with (
-                patches[0],
-                patches[1],
-                patches[2],
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn, timeout=0.25
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                proc = spawned[0]
-                view = self.wait_job_condition(
-                    lambda snapshot: snapshot["state"] != "running"
-                    or snapshot.get("code") == "job.stop_failed",
-                    timeout=5,
-                )
-            self.assertEqual("running", view["state"], view)
-            self.assertNotEqual("job.timeout", view.get("code"), view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertTrue(view["message"], view)
-            self.assertEqual(
-                "timeout", view.get("params", {}).get("reason"), view
-            )
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls, "Trotz unbestätigtem Timeout-Stopp wurde gestartet"
-            )
-        finally:
-            if proc is not None and proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_tree_stop_does_not_use_numeric_killpg_for_captured_pids(self):
-        """Vorbedingung: Ein realer Baum mit Kind und Enkelkind in einer neuen
-        Sitzung/Prozessgruppe wird abgebrochen.
-
-        Aktion: ``os.killpg`` verzeichnet jeden Signalaufruf mit Signal ungleich
-        0 (Nullprüfungen bleiben erlaubt) und reicht ihn durch.
-
-        Erwartung: Der Baumstopp signalisiert keine erfasste Gruppe numerisch
-        per ``killpg``; der Abbruch gelingt dennoch über atomare PID-Identität,
-        Kind und Enkelkind sind tot.
-        """
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        killpg_calls = []
-        real_killpg = os.killpg
-
-        def record_killpg(pgid, sig):
-            if sig != 0:
-                killpg_calls.append((pgid, sig))
-            return real_killpg(pgid, sig)
-
-        with (
-            mock.patch.object(vibe_chat, "STOP_GRACE", 0.2),
-            mock.patch.object(os, "killpg", side_effect=record_killpg),
-        ):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            child, grandchild = data["child"], data["grandchild"]
-            view = vibe_chat.cancel_job(self.sid)
-
-        self.assertEqual(
-            [],
-            killpg_calls,
-            "Der Baumstopp nutzte numerisches killpg: " + repr(killpg_calls),
-        )
-        self.assertEqual("cancelled", view["state"], view)
-        self.wait_pid_dead(child, "Das Kind lebte nach dem Abbruch noch")
-        self.wait_pid_dead(grandchild, "Das Enkelkind lebte nach dem Abbruch noch")
-
-    @unittest.skipUnless(
-        os.name == "posix" and Path("/proc").is_dir(),
-        "PID-Startzeitprüfung braucht POSIX mit /proc",
-    )
-    def test_stale_captured_pid_starttime_does_not_signal_foreign_outsider(self):
-        """Vorbedingung: Ein fremder Prozess läuft in eigener Sitzung. Ein
-        Ersatz-Handle trägt dessen PID/PGID; die erste Startzeitabfrage für
-        diese PID liefert eine veraltete Startzeit, die aktuelle weicht ab.
-
-        Aktion: Auftrag mit dem Handle starten und abbrechen.
-
-        Erwartung: Der fremde Prozess wird nicht signalisiert und bleibt am
-        Leben; der Auftrag wird nicht ``cancelled``, sondern bleibt blockierend
-        ``running`` (Identitätsunsicherheit wird fail-closed behandelt).
-        """
-        outsider = self.spawn_outsider()
-        proc = PidBlockingProcess(outsider.pid)
-        self.addCleanup(proc.gate.set)
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.1):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
-            )
-            self.assertEqual("running", job["state"], job)
-            real_stat = vibe_chat._proc_stat
-            seen = {"first": True}
-
-            def stale_stat(pid):
-                info = real_stat(pid)
-                if pid == outsider.pid and seen["first"] and info is not None:
-                    seen["first"] = False
-                    info = dict(info)
-                    info["starttime"] = int(info["starttime"]) + 1000000
-                return info
-
-            with mock.patch.object(
-                vibe_chat, "_proc_stat", side_effect=stale_stat
-            ):
-                view = vibe_chat.cancel_job(self.sid)
-
-        self.assertIsNone(
-            outsider.poll(),
-            "Der fremde Prozess mit nicht passender Startzeit wurde beendet",
-        )
-        self.assertTrue(
-            self.pid_alive(outsider.pid),
-            "Der fremde Prozess mit nicht passender Startzeit wurde getötet",
-        )
-        self.assertEqual("running", view["state"], view)
-        self.assertNotEqual("job.cancelled", view.get("code"), view)
-
-    def test_timeout_finalizes_after_monitor_exit_during_active_stop(self):
-        """Vorbedingung: Ein Prozess lässt ``wait`` während des aktiven
-        Timeout-Stopps zurückkehren, meldet aber ``poll() is None`` über die
-        Gnadenzeit hinaus; danach meldet er sein Ende.
-
-        Aktion: Timeout abwarten, das blockierende ``job.stop_failed`` prüfen
-        und dann das späte Prozessende melden.
-
-        Erwartung: Zuerst bleibt der Auftrag ``running``/``job.stop_failed``
-        (Grund ``timeout``); nach dem späteren Ende wird er gemäß dem
-        gespeicherten Stoppgrund als ``error``/``job.timeout`` abgeschlossen.
-        """
-        proc = StopConfirmationProcess()
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo",
-                popen=FakePopen(proc), timeout=0.15,
-            )
-            self.assertEqual("running", job["state"], job)
-            failed = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running"
-                or snapshot.get("code") == "job.stop_failed",
-                timeout=5,
-            )
-            self.assertEqual("running", failed["state"], failed)
-            self.assertEqual("job.stop_failed", failed.get("code"), failed)
-            self.assertTrue(failed["message"], failed)
-            self.assertEqual(
-                "timeout", failed.get("params", {}).get("reason"), failed
-            )
-            self.assertIsNone(proc.poll())
-            proc.exited.set()
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=2
-            )
-        self.assertEqual("error", final["state"], final)
-        self.assertEqual("job.timeout", final["code"], final)
-        self.assertAlmostEqual(
-            0.15, float(final["params"].get("seconds")), places=3
-        )
-
-    def test_cancel_finalizes_after_monitor_exit_during_active_stop(self):
-        """Vorbedingung: Wie beim Timeout lässt ``wait`` während des aktiven
-        Abbruchs zurückkehren, während ``poll()`` über die Gnadenzeit ``None``
-        bleibt; danach meldet der Prozess sein Ende.
-
-        Aktion: ``cancel_job`` aufrufen, blockierend ``job.stop_failed``
-        prüfen und dann das späte Prozessende melden.
-
-        Erwartung: Nach dem späteren Ende wird der Auftrag gemäß dem
-        gespeicherten Grund als ``cancelled``/``job.cancelled`` abgeschlossen.
-        """
-        proc = StopConfirmationProcess()
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
-            )
-            self.assertEqual("running", job["state"], job)
-            view = vibe_chat.cancel_job(self.sid)
-            self.assertEqual("running", view["state"], view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertEqual(
-                "cancel", view.get("params", {}).get("reason"), view
-            )
-            proc.exited.set()
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=2
-            )
-        self.assertEqual("cancelled", final["state"], final)
-        self.assertEqual("job.cancelled", final["code"], final)
-
-    def test_cancel_takes_over_unconfirmed_timeout_stop(self):
-        """Vorbedingung: Ein Timeout-Stopp scheiterte unbestätigt, der Auftrag
-        blockiert ``running``/``job.stop_failed`` mit Grund ``timeout`` und es
-        läuft kein Stopp mehr; danach meldet der Prozess sein Ende.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Der Abbruch übernimmt den inaktiven Stopp und schließt nach
-        Bestätigung als ``cancelled``/``job.cancelled`` ab.
-        """
-        proc = StopConfirmationProcess()
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo",
-                popen=FakePopen(proc), timeout=0.15,
-            )
-            self.assertEqual("running", job["state"], job)
-            failed = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running"
-                or snapshot.get("code") == "job.stop_failed",
-                timeout=5,
-            )
-            self.assertEqual("running", failed["state"], failed)
-            self.assertEqual(
-                "timeout", failed.get("params", {}).get("reason"), failed
-            )
-            proc.exited.set()
-            view = vibe_chat.cancel_job(self.sid)
+            proc.finish(0)
+            worker.join(5)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        self.assertEqual(["terminate"], proc.signals, proc.signals)
+        view = results.get("view")
+        self.assertIsNotNone(view)
         self.assertEqual("cancelled", view["state"], view)
         self.assertEqual("job.cancelled", view["code"], view)
+
+    def test_timeout_waits_for_leader_exit_before_job_timeout(self):
+        """Vorbedingung: Ein Auftrag läuft mit kurzem Zeitlimit und einem
+        Ersatz-Führer, der auf SIGTERM nicht endet.
+
+        Aktion: Das Zeitlimit abwarten, während der Führer noch lebt die Sicht
+        prüfen und erst danach das Führerende melden.
+
+        Erwartung: Solange der Führer lebt, bleibt der Auftrag ``running`` und
+        zeigt kein ``job.timeout``; erst nach dem Führerende wird er
+        ``error``/``job.timeout``.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            job = vibe_chat.start_job(
+                self.runtime,
+                self.sid,
+                "Hallo",
+                popen=FakePopen(proc),
+                timeout=0.1,
+            )
+            self.assertEqual("running", job["state"], job)
+            self.assertTrue(
+                proc.terminated.wait(5),
+                "Das Zeitlimit sendete kein SIGTERM an den Führer",
+            )
+            time.sleep(0.1)
+            during = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(during)
+            self.assertEqual("running", during["state"], during)
+            self.assertNotEqual("job.timeout", during.get("code"), during)
+            self.assertIsNone(proc.poll(), "Der Führer galt vor seinem Ende als beendet")
+            proc.finish(0)
+            done = self.wait_job("error", "job.timeout", timeout=5)
+        self.assertEqual("error", done["state"], done)
+        self.assertEqual("job.timeout", done["code"], done)
+
+    def test_stop_escalates_to_kill_after_grace_and_waits_for_leader_exit(self):
+        """Vorbedingung: Ein Ersatz-Führer ignoriert SIGTERM und endet auch auf
+        SIGKILL erst, wenn der Test sein Ende meldet.
+
+        Aktion: ``cancel_job`` mit kleiner Gnadenzeit aufrufen; sobald SIGKILL
+        verzeichnet ist, Sicht und Prozesszustand prüfen und dann das Führerende
+        melden.
+
+        Erwartung: Zuerst SIGTERM, nach Ablauf der Gnadenzeit SIGKILL; solange
+        der Führer danach noch lebt, bleibt der Auftrag ``running`` ohne
+        ``job.cancelled``; nach dem Führerende ist er ``cancelled`` mit
+        ``job.cancelled``.
+        """
+        proc = ControlledLeader(exit_on_terminate=False, exit_on_kill=False)
+        self.procs.append(proc)
+        results = {}
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.5):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+            )
+            self.assertEqual("running", job["state"], job)
+            worker = threading.Thread(
+                target=lambda: results.setdefault("view", vibe_chat.cancel_job(self.sid)),
+                daemon=True,
+            )
+            worker.start()
+            self.assertTrue(
+                proc.terminated.wait(5),
+                "Der Führer erhielt kein SIGTERM",
+            )
+            self.assertTrue(
+                proc.killed.wait(5),
+                "Der Führer erhielt nach der Gnadenzeit kein SIGKILL",
+            )
+            self.assertEqual(["terminate", "kill"], proc.signals, proc.signals)
+            during = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(during)
+            self.assertEqual("running", during["state"], during)
+            self.assertNotEqual("job.cancelled", during.get("code"), during)
+            self.assertIsNone(proc.poll(), "Der Führer galt vor seinem Ende als beendet")
+            proc.finish(-9)
+            worker.join(5)
+        self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+        view = results.get("view")
+        self.assertIsNotNone(view)
+        self.assertEqual("cancelled", view["state"], view)
+        self.assertEqual("job.cancelled", view["code"], view)
+
+    def test_replacement_start_is_blocked_while_stopped_leader_lives(self):
+        """Vorbedingung: Ein Auftrag läuft mit einem Ersatz-Führer, der auf
+        SIGTERM nicht endet.
+
+        Aktion: Den Abbruch im Hintergrund starten, während der Führer lebt
+        einen Ersatzauftrag für dieselbe Sitzung versuchen, dann das Führerende
+        melden und nach dem bestätigten Abbruch erneut starten.
+
+        Erwartung: Der Ersatzstart wird während des laufenden Stopps mit
+        ``ValueError`` ohne Spawn abgewiesen und der Auftrag bleibt ``running``.
+        Nach dem bestätigten Ende gelingt der Ersatzstart.
+        """
+        proc = ControlledLeader(exit_on_terminate=False)
+        self.procs.append(proc)
+        job = vibe_chat.start_job(
+            self.runtime, self.sid, "Hallo", popen=FakePopen(proc)
+        )
+        self.assertEqual("running", job["state"], job)
+        results = {}
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 2.0):
+            worker = threading.Thread(
+                target=lambda: results.setdefault("view", vibe_chat.cancel_job(self.sid)),
+                daemon=True,
+            )
+            worker.start()
+            self.assertTrue(proc.terminated.wait(5))
+            retry_spawn = FakePopen(FakeProcess())
+            with self.assertRaises(ValueError):
+                vibe_chat.start_job(
+                    self.runtime, self.sid, "Hallo", popen=retry_spawn
+                )
+            self.assertEqual(
+                [], retry_spawn.calls, "Trotz lebendem Altführer wurde gestartet"
+            )
+            during = vibe_chat.job_view(self.runtime, self.sid)
+            self.assertIsNotNone(during)
+            self.assertEqual("running", during["state"], during)
+            self.assertNotEqual("job.cancelled", during.get("code"), during)
+            proc.finish(0)
+            worker.join(5)
+            self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
+            view = results.get("view")
+            self.assertIsNotNone(view)
+            self.assertEqual("cancelled", view["state"], view)
+            self.assertEqual("job.cancelled", view["code"], view)
+
+            new_spawn = FakePopen(FakeProcess())
+            new_job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=new_spawn
+            )
+            self.assertEqual(
+                1, len(new_spawn.calls), "Der Ersatzstart wurde nicht ausgeführt"
+            )
+            self.assertNotEqual(job["id"], new_job["id"])
+            self.wait_state("done")
+
+    def test_spawn_uses_new_session_without_job_token(self):
+        """Vorbedingung: Ein Auftrag startet mit dem Ersatz-Spawn.
+
+        Aktion: Die an ``Popen`` übergebenen Argumente und die Umgebung lesen.
+
+        Erwartung: ``start_new_session=True`` wird übergeben, und weder
+        Argumente noch Umgebung enthalten ``VIBE_CHAT_JOB_TOKEN``.
+        """
+        _job, _proc, spawn = self.start()
+        self.wait_state("done")
+        call = spawn.calls[0]
+        kwargs = call["kwargs"]
+        self.assertIs(True, kwargs.get("start_new_session"), kwargs)
+        env = kwargs.get("env")
+        if env is not None:
+            self.assertIsInstance(env, dict, kwargs)
+            self.assertNotIn("VIBE_CHAT_JOB_TOKEN", env)
+        self.assertNotIn("VIBE_CHAT_JOB_TOKEN", json.dumps(call["argv"]))
+        self.assertNotIn("VIBE_CHAT_JOB_TOKEN", json.dumps(kwargs))
+
+    def test_persisted_job_has_no_agent_tree_or_job_token(self):
+        """Vorbedingung: Ein Auftrag startet und endet mit dem Ersatz-Spawn.
+
+        Aktion: Die persistierte Auftragsdatei lesen.
+
+        Erwartung: Die vertraglichen Felder sind vorhanden; die entfernten
+        Felder ``agent_tree`` und ``job_token`` werden nicht geschrieben.
+        """
+        _job, _proc, _spawn = self.start()
+        self.wait_state("done")
+        data = self.wait_persisted("done", "")
+        required = {
+            "id",
+            "chat",
+            "state",
+            "session",
+            "message",
+            "code",
+            "params",
+            "timeout",
+            "timeout_source",
+            "started",
+            "ended",
+            "generation",
+            "owner_pid",
+            "owner_instance",
+            "agent_pid",
+            "agent_pgid",
+            "progress",
+            "stop_reason",
+        }
+        missing = required - set(data)
+        self.assertEqual(set(), missing, "Persistierte Pflichtfelder fehlen: " + repr(data))
+        self.assertNotIn("agent_tree", data, data)
+        self.assertNotIn("job_token", data, data)
+
+    @unittest.skipUnless(
+        bwrap_unshare_pid_available(),
+        "bwrap mit --unshare-pid/--die-with-parent nicht verfügbar "
+        "(Namespaces gesperrt oder bwrap fehlt)",
+    )
+    def test_cancel_ends_bwrap_pid_namespace_and_inner_child(self):
+        """Vorbedingung: Ein echter bwrap-Führer startet mit
+        ``--unshare-pid --die-with-parent --new-session`` einen inneren
+        Prozess, der ein SIGTERM-trotzendes Kind startet; das Kind hält eine
+        exklusive Dateisperre und schreibt seine PID.
+
+        Aktion: Den Auftrag über ``start_job`` mit gepatchtem ``_command``
+        starten, die Sperre des Kindes prüfen und ``cancel_job`` aufrufen.
+
+        Erwartung: Der Führer ist beendet, das innere Kind ist fort (die
+        Dateisperre ist freigegeben) und der Auftrag endet
+        ``cancelled``/``job.cancelled``.
+        """
+        import fcntl
+
+        bwrap = shutil.which("bwrap")
+        workdir = Path(self.tmp.name)
+        pid_file = workdir / "inner.pid"
+        ready_file = workdir / "inner.ready"
+        lock_file = workdir / "inner.lock"
+        child_code = (
+            "import fcntl, os, pathlib, signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "handle = open(sys.argv[1], 'a+')\n"
+            "fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
+            "pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))\n"
+            "pathlib.Path(sys.argv[3]).write_text('ready')\n"
+            "while True:\n"
+            "    time.sleep(1)\n"
+        )
+        leader_script = (
+            "import pathlib, subprocess, sys, time\n"
+            "child_code = " + repr(child_code) + "\n"
+            "child = subprocess.Popen(\n"
+            "    [sys.executable, '-c', child_code, sys.argv[1], sys.argv[2], "
+            "sys.argv[3]],\n"
+            "    stdout=subprocess.DEVNULL,\n"
+            "    stderr=subprocess.DEVNULL,\n"
+            ")\n"
+            "while True:\n"
+            "    time.sleep(1)\n"
+        )
+        argv = [
+            bwrap,
+            "--unshare-pid",
+            "--die-with-parent",
+            "--new-session",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--bind",
+            str(workdir),
+            str(workdir),
+            sys.executable,
+            "-c",
+            leader_script,
+            str(lock_file),
+            str(pid_file),
+            str(ready_file),
+        ]
+        spawned = []
+
+        def popen(spawn_argv, **kwargs):
+            proc = subprocess.Popen(spawn_argv, **kwargs)
+            spawned.append(proc)
+            self.track_real_process(proc)
+            return proc
+
+        with (
+            mock.patch.object(vibe_chat, "_command", return_value=argv),
+            mock.patch.object(vibe_chat, "STOP_GRACE", 2.0),
+        ):
+            job = vibe_chat.start_job(
+                self.runtime, self.sid, "Hallo", popen=popen
+            )
+            self.assertEqual("running", job["state"], job)
+            deadline = time.time() + 10
+            while time.time() < deadline and not ready_file.exists():
+                time.sleep(0.01)
+            self.assertTrue(
+                ready_file.exists(),
+                "Das Kind im PID-Namespace wurde nicht bereit",
+            )
+            inner_pid = int(pid_file.read_text(encoding="utf-8"))
+            self.assertGreater(inner_pid, 0)
+
+            probe = open(lock_file, "a+")
+            self.addCleanup(probe.close)
+            with self.assertRaises(
+                BlockingIOError,
+                msg="Die Dateisperre des inneren Kindes war vor dem Abbruch nicht gehalten",
+            ):
+                fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            view = vibe_chat.cancel_job(self.sid)
+            self.assertEqual("cancelled", view["state"], view)
+            self.assertEqual("job.cancelled", view["code"], view)
+            self.assertEqual(1, len(spawned))
+            self.assertIsNotNone(
+                spawned[0].poll(), "Der bwrap-Führer lief nach dem Abbruch weiter"
+            )
+            deadline = time.time() + 5
+            released = False
+            while time.time() < deadline:
+                try:
+                    fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    time.sleep(0.01)
+                else:
+                    released = True
+                    break
+            self.assertTrue(
+                released,
+                "Das Kind im PID-Namespace hielt die Sperre nach dem Abbruch noch",
+            )
 
     def test_late_session_capture_cannot_complete_after_cancel_returned(self):
         """Vorbedingung: Der Monitor hat ein Session-Ereignis gelesen und ist
@@ -3725,3373 +2583,6 @@ class ChatJobTest(unittest.TestCase):
             "Der pausierte Session-Schreibvorgang schloss erst nach cancel_job: "
             + repr(events),
         )
-
-    def assert_root_exit_window_blocks(self, mode):
-        """Simuliert: Führer wird live gelesen und endet vor dem Baum-Scan.
-
-        Das Kind in neuer Sitzung erbt stdout und bleibt am Leben. Je nach
-        ``mode`` (``cancel``/``timeout``) muss der Stopp fail-closed blockieren.
-        """
-        spawn, calls, spawned, child_pid_file = (
-            self.spawn_leader_exits_with_new_session_child(
-                leader_exits=False, hold_stdout=True
-            )
-        )
-        real_stat = vibe_chat._proc_stat
-        triggered = {"done": False}
-
-        def root_exits_on_capture(pid):
-            if spawned and pid == spawned[0].pid and not triggered["done"]:
-                info = real_stat(pid)
-                if info is not None:
-                    triggered["done"] = True
-                    spawned[0].kill()
-                    try:
-                        spawned[0].wait(timeout=5)
-                    except (OSError, subprocess.SubprocessError):
-                        pass
-                    return info
-            return real_stat(pid)
-
-        child = None
-        try:
-            with (
-                mock.patch.object(
-                    vibe_chat, "_proc_stat", side_effect=root_exits_on_capture
-                ),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                if mode == "cancel":
-                    job = vibe_chat.start_job(
-                        self.runtime, self.sid, "Hallo", popen=spawn
-                    )
-                    self.assertEqual("running", job["state"], job)
-                    self.assertEqual(1, len(calls))
-                    child = int(child_pid_file.read_text(encoding="utf-8"))
-                    self.assertTrue(
-                        self.pid_alive(child),
-                        "Das Kind in neuer Sitzung lebte vor dem Abbruch nicht",
-                    )
-                    view = vibe_chat.cancel_job(self.sid)
-                else:
-                    job = vibe_chat.start_job(
-                        self.runtime, self.sid, "Hallo",
-                        popen=spawn, timeout=1.5,
-                    )
-                    self.assertEqual("running", job["state"], job)
-                    self.assertEqual(1, len(calls))
-                    child = int(child_pid_file.read_text(encoding="utf-8"))
-                    self.assertTrue(
-                        self.pid_alive(child),
-                        "Das Kind in neuer Sitzung lebte vor dem Timeout nicht",
-                    )
-                    view = self.wait_job_condition(
-                        lambda snapshot: snapshot["state"] != "running"
-                        or snapshot.get("code") == "job.stop_failed",
-                        timeout=10,
-                    )
-
-            self.assertTrue(
-                triggered["done"],
-                "Der Führer wurde nicht während der Startzeit-Erfassung beendet",
-            )
-            self.assertEqual("running", view["state"], view)
-            self.assertNotEqual("job.cancelled", view.get("code"), view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertTrue(view["message"], view)
-            self.assertEqual(mode, view.get("params", {}).get("reason"), view)
-            self.assertTrue(
-                self.pid_alive(child),
-                "Das Kind in neuer Sitzung wurde trotz unvollständiger Baumkenntnis beendet",
-            )
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz unvollständiger Baumkenntnis wurde ein Ersatz gestartet",
-            )
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Fenster nötig",
-    )
-    def test_root_exit_during_tree_capture_blocks_cancel_while_child_survives(self):
-        """Vorbedingung: Der Führer wird live beobachtet und beendet sich,
-        bevor der Baum-Scan seine Nachfahren in neuer Sitzung erfasst; das
-        Kind lebt weiter.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Kein terminaler Zustand; der Auftrag bleibt blockierend
-        ``running``/``job.stop_failed`` (Grund ``cancel``), das Kind lebt und
-        ein Ersatzstart wird ohne Spawn abgewiesen.
-        """
-        self.assert_root_exit_window_blocks("cancel")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Fenster nötig",
-    )
-    def test_root_exit_during_tree_capture_blocks_timeout_while_child_survives(self):
-        """Vorbedingung: Wie beim Abbruch beendet sich der Führer im
-        Erfassungsfenster vor dem Baum-Scan, während sein Kind in neuer Sitzung
-        weiterlebt.
-
-        Aktion: Das Zeitlimit abwarten.
-
-        Erwartung: Der Auftrag endet nicht terminal (kein ``job.timeout``),
-        sondern bleibt blockierend ``running``/``job.stop_failed`` (Grund
-        ``timeout``); das Kind lebt und ein Ersatzstart wird abgewiesen.
-        """
-        self.assert_root_exit_window_blocks("timeout")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für unlesbaren Nachfahren nötig",
-    )
-    def test_unreadable_descendant_during_proc_scan_keeps_stop_blocking(self):
-        """Vorbedingung: Ein realer Baum mit Kind und Enkelkind in neuer
-        Sitzung läuft; während des Abbruchs ist nur die ``stat``-Datei des
-        Kindes nicht lesbar (PermissionError), der Rest von ``/proc`` schon.
-
-        Aktion: ``cancel_job`` aufrufen und die Sicht sowie die persistierte
-        Baumkenntnis prüfen.
-
-        Erwartung: Die Baumkenntnis wird unzuverlässig, der Auftrag bleibt
-        blockierend ``running``/``job.stop_failed`` (nicht ``cancelled``), die
-        realen Prozesse leben weiter und ein Ersatzstart wird ohne Spawn
-        abgewiesen.
-        """
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        child = grandchild = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            child, grandchild = data["child"], data["grandchild"]
-            self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht")
-            self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind lebte nicht")
-            real_open = builtins.open
-            target = "/proc/" + str(child) + "/stat"
-
-            def hide_child_stat(file, *args, **kwargs):
-                try:
-                    text = os.fspath(file)
-                except TypeError:
-                    text = ""
-                if text == target:
-                    raise PermissionError(13, "stat nicht lesbar", text)
-                return real_open(file, *args, **kwargs)
-
-            with (
-                mock.patch.object(builtins, "open", new=hide_child_stat),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                view = vibe_chat.cancel_job(self.sid)
-
-            self.assertEqual("running", view["state"], view)
-            self.assertNotEqual("job.cancelled", view.get("code"), view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertTrue(view["message"], view)
-            self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
-            persisted = json.loads(self.job_file().read_text(encoding="utf-8"))
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            self.assertIs(False, tree.get("reliable"), persisted)
-            self.assertTrue(self.pid_alive(child), "Das Kind wurde beendet")
-            self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind wurde beendet")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz unlesbarem Nachfahren wurde ein Ersatz gestartet",
-            )
-        finally:
-            for pid in (grandchild, child):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        os.name == "posix" and Path("/proc").is_dir(),
-        "Zombie-/proc-Prüfung braucht POSIX mit /proc",
-    )
-    def test_zombie_environ_read_does_not_mark_tree_unreliable(self):
-        """Vorbedingung: Ein echtes Kindprozess ist beendet, aber nicht
-        geerntet (Zombie); Linux kann dann ``/proc/<pid>/environ`` mit
-        ``PermissionError`` verweigern. Ein Snapshot enthält den Zombie noch
-        mit lebendigem Zustand und einem Job-Token.
-
-        Aktion: ``_proc_environ_token`` für den Zombie aufrufen und
-        ``_scan_tree`` mit dem Token und dem Snapshot laufen lassen.
-
-        Erwartung: Der Zombie liefert keinen ``"error"``-Zustand, und der
-        Tracker bleibt ``reliable=True``; ein verschwundener/Zombie-Prozess
-        darf die Baumkenntnis nicht fälschlich verwerfen. Der Zombie wird im
-        ``finally`` geerntet.
-        """
-        child = subprocess.Popen(
-            [sys.executable, "-c", "pass"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
-            deadline = time.time() + 5
-            state = ""
-            while time.time() < deadline:
-                try:
-                    stat_text = Path(
-                        "/proc/" + str(child.pid) + "/stat"
-                    ).read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    state = ""
-                else:
-                    end = stat_text.rfind(")")
-                    state = stat_text[end + 2 : end + 3] if end >= 0 else ""
-                if state == "Z":
-                    break
-                time.sleep(0.01)
-            self.assertEqual(
-                "Z", state, "Der Kindprozess war nicht als Zombie sichtbar"
-            )
-            probe_marker = "gh474-zombie-marker"
-            result = vibe_chat._proc_environ_token(child.pid, probe_marker)
-            self.assertNotEqual(
-                "error",
-                result,
-                "Zombie-Environ-Lesefehler wurde fälschlich als error gewertet",
-            )
-            self.assertIn(result, ("none", "skip"), result)
-
-            info = vibe_chat._proc_stat(child.pid)
-            self.assertIsNotNone(info)
-            snapshot = {
-                child.pid: {
-                    "state": "R",
-                    "ppid": 1,
-                    "pgrp": child.pid,
-                    "starttime": info["starttime"],
-                }
-            }
-            tracker = {
-                "reliable": True,
-                "pids": {},
-                "groups": set(),
-                "root_pid": 0,
-                "root_group": 0,
-                "token": probe_marker,
-            }
-            with mock.patch.object(
-                vibe_chat, "_proc_table", return_value=snapshot
-            ):
-                vibe_chat._scan_tree(tracker)
-            self.assertIs(
-                True,
-                tracker.get("reliable"),
-                "Zombie im Snapshot markierte den Baumtracker als unzuverlässig: "
-                + repr(tracker),
-            )
-        finally:
-            child.wait(timeout=5)
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Identität nötig",
-    )
-    def test_start_job_persists_reliable_agent_tree_and_orphan_uses_it(self):
-        """Vorbedingung: Ein realer Baum mit Kind und Enkelkind in neuer
-        Sitzung wird über ``start_job`` gestartet; die Auftragsdatei wird
-        geprüft. Danach geht der Besitzer verloren, während Führer und
-        Führergruppe beendet werden, das Kind in neuer Sitzung aber lebt.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann das Kind beenden und
-        erneut prüfen.
-
-        Erwartung: Schon beim Start enthält die Auftragsdatei eine
-        zuverlässige ``agent_tree`` mit den Baum-PIDs. Solange das Kind lebt,
-        bleibt der verwaiste Auftrag ``running`` und blockiert Ersatzstarts;
-        erst nach seinem Ende wird er als ``error``/``job.failed`` abgeglichen
-        und ein neuer Start gelingt.
-        """
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        job = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=spawn
-        )
-        self.assertEqual("running", job["state"], job)
-        self.assertEqual(1, len(calls))
-        persisted = self.wait_persisted("running", "")
-        tree = persisted.get("agent_tree")
-        self.assertIsInstance(tree, dict, persisted)
-        self.assertIs(True, tree.get("reliable"), persisted)
-        self.assertEqual(spawned[0].pid, tree.get("root_pid"), persisted)
-        self.assertEqual(spawned[0].pid, tree.get("root_group"), persisted)
-        entries = tree.get("pids")
-        self.assertIsInstance(entries, list, persisted)
-        listed = {
-            entry[0]
-            for entry in entries
-            if isinstance(entry, (list, tuple)) and len(entry) == 2
-        }
-        meta_data = json.loads(meta.read_text(encoding="utf-8"))
-        child, grandchild = meta_data["child"], meta_data["grandchild"]
-        self.assertIn(child, listed, persisted)
-        self.assertIn(grandchild, listed, persisted)
-
-        old_generation = persisted.get("generation")
-        leader = spawned[0]
-        leader.kill()
-        leader.wait(timeout=5)
-        job_file = self.job_file()
-        record = json.loads(job_file.read_text(encoding="utf-8"))
-        record["owner_pid"] = os.getpid()
-        record["owner_instance"] = "old-instance"
-        record["agent_pid"] = leader.pid
-        record["agent_pgid"] = leader.pid
-        job_file.write_text(
-            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8",
-        )
-        with vibe_chat.JOBS_LOCK:
-            old_job = vibe_chat.JOBS.get(self.sid)
-            if isinstance(old_job, dict):
-                # Alten lokalen Monitor neutralisieren; die Datei bleibt
-                # der laufende Altstand für den simulierten Neustart.
-                old_job["state"] = "cancelled"
-        vibe_chat.JOBS.clear()
-
-        view = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(view)
-        self.assertEqual("running", view["state"], view)
-        retry_spawn = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=retry_spawn
-            )
-        self.assertEqual(
-            [], retry_spawn.calls,
-            "Trotz lebendem Baum-Nachfahren aus Startzeit-Erfassung wurde gestartet",
-        )
-
-        for pid in (grandchild, child):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        self.wait_pid_dead(child, "Das Kind lebte nach dem SIGKILL noch")
-        self.wait_pid_dead(grandchild, "Das Enkelkind lebte nach dem SIGKILL noch")
-
-        reconciled = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(reconciled)
-        self.assertEqual("error", reconciled["state"], reconciled)
-        self.assertEqual("job.failed", reconciled["code"], reconciled)
-        self.assertTrue(reconciled["message"])
-        self.assertTrue(reconciled["params"])
-
-        new_spawn = FakePopen(FakeProcess())
-        new_job = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=new_spawn
-        )
-        self.assertEqual(
-            1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-        )
-        self.assertNotEqual(job["id"], new_job["id"])
-        self.wait_state("done")
-        new_data = self.wait_persisted("done", "")
-        self.assertGreater(new_data["generation"], old_generation, new_data)
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Identität nötig",
-    )
-    def test_natural_leader_exit_with_live_descendant_stays_running_and_finalizes_done(self):
-        """Vorbedingung: Der Führer beendet sich natürlich mit Exit 0; sein
-        Kind in neuer Sitzung lebt weiter und schreibt nach ``DEVNULL``, so
-        dass der Monitor den Prozess sofort bestätigen kann.
-
-        Aktion: Nach dem Führerende Sicht und Ersatzstart prüfen, dann das Kind
-        beenden.
-
-        Erwartung: Solange das Kind lebt, wird der Auftrag nicht
-        ``done``/``job.exit``/``cancelled``, sondern bleibt ``running`` und
-        blockiert Ersatzstarts ohne Spawn. Nach dem Ende des Kindes wird er
-        gemäß dem Führer-Exit 0 als ``done`` abgeschlossen.
-        """
-        spawn, calls, spawned, child_pid_file = (
-            self.spawn_leader_exits_with_new_session_child(
-                leader_exits=True, hold_stdout=False,
-                wait_for_exit_marker=True,
-            )
-        )
-        job = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=spawn
-        )
-        self.assertEqual("running", job["state"], job)
-        self.assertEqual(1, len(calls))
-        child = int(child_pid_file.read_text(encoding="utf-8"))
-        self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht")
-        Path(str(child_pid_file) + ".exit").write_text("exit", encoding="utf-8")
-        leader = spawned[0]
-        leader.wait(timeout=5)
-        self.assertEqual(0, leader.returncode)
-
-        time.sleep(0.2)
-        before = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(before)
-        self.assertEqual("running", before["state"], before)
-        self.assertNotIn(
-            before.get("code"), ("job.exit", "job.cancelled", "job.timeout"), before
-        )
-        retry_spawn = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=retry_spawn
-            )
-        self.assertEqual(
-            [], retry_spawn.calls,
-            "Trotz lebendem Nachfahren nach natürlichem Führerende wurde gestartet",
-        )
-
-        try:
-            os.kill(child, signal.SIGKILL)
-        except OSError:
-            pass
-        self.wait_pid_dead(child, "Das Kind lebte nach dem SIGKILL noch")
-        final = self.wait_job_condition(
-            lambda snapshot: snapshot["state"] != "running", timeout=5
-        )
-        self.assertEqual("done", final["state"], final)
-        self.assertEqual("", final.get("code"), final)
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_cancel_after_natural_leader_exit_stops_known_tree(self):
-        """Vorbedingung: Der Führer ist natürlich mit Exit 0 beendet, sein
-        Kind in neuer Sitzung lebt noch und schreibt nach ``DEVNULL``.
-
-        Aktion: ``cancel_job`` in diesem Zustand aufrufen.
-
-        Erwartung: Der Abbruch stoppt das bekannte Kind und schließt den
-        Auftrag als ``cancelled``/``job.cancelled`` (nicht als ``done``).
-        """
-        spawn, calls, spawned, child_pid_file = (
-            self.spawn_leader_exits_with_new_session_child(
-                leader_exits=True, hold_stdout=False,
-                wait_for_exit_marker=True,
-            )
-        )
-        job = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=spawn
-        )
-        self.assertEqual("running", job["state"], job)
-        self.assertEqual(1, len(calls))
-        child = int(child_pid_file.read_text(encoding="utf-8"))
-        Path(str(child_pid_file) + ".exit").write_text("exit", encoding="utf-8")
-        leader = spawned[0]
-        leader.wait(timeout=5)
-        self.assertEqual(0, leader.returncode)
-        self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht")
-        time.sleep(0.1)
-
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.1):
-            view = vibe_chat.cancel_job(self.sid)
-        self.assertEqual("cancelled", view["state"], view)
-        self.assertEqual("job.cancelled", view.get("code"), view)
-        self.wait_pid_dead(
-            child, "Das Kind in neuer Sitzung lebte nach dem Abbruch noch"
-        )
-
-    def test_new_format_record_with_explicit_null_agent_tree_stays_blocking(self):
-        """Vorbedingung: Ein neues Auftragsformat (``stop_reason``-Feld
-        vorhanden) hat explizit ``agent_tree: null`` und tote Besitzer- sowie
-        Agentenfelder.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen.
-
-        Erwartung: Ohne belastbare Baumkenntnis darf nicht auf Führer/Gruppe
-        allein abgeglichen werden; der Auftrag bleibt ``running`` und
-        blockiert Ersatzstarts ohne Spawn. (Fehlendes Feld bleibt Altbestand.)
-        """
-        vibe_chat.JOBS.clear()
-        self.job_file().unlink(missing_ok=True)
-        closed = subprocess.Popen([sys.executable, "-c", "pass"])
-        closed.wait(timeout=10)
-        self.write_job_file(
-            job_id="cj_nullbaum",
-            state="running",
-            code="",
-            params={},
-            message="",
-            started=time.time(),
-            ended=0,
-            generation=6,
-            owner_pid=closed.pid,
-            agent_pid=closed.pid,
-            agent_pgid=closed.pid,
-            stop_reason="",
-        )
-        record = json.loads(self.job_file().read_text(encoding="utf-8"))
-        record["agent_tree"] = None
-        self.job_file().write_text(
-            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8",
-        )
-
-        view = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(view)
-        self.assertEqual("running", view["state"], view)
-        self.assertEqual("cj_nullbaum", view["id"], view)
-        spawn = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-        self.assertEqual(
-            [], spawn.calls,
-            "Trotz fehlender Baumkenntnis im neuen Format wurde gestartet",
-        )
-
-    @unittest.skipUnless(
-        os.name == "posix" and Path("/proc").is_dir(),
-        "pidfd-Fail-closed-Test braucht POSIX mit /proc",
-    )
-    def test_cancel_without_pidfd_fails_closed_and_does_not_signal_processes(self):
-        """Vorbedingung: Ein realer Prozess und ein fremder Prozess laufen;
-        pidfd-Signalisieren ist nicht verfügbar.
-
-        Aktion: ``cancel_job`` aufrufen und einen Ersatzstart versuchen.
-
-        Erwartung: Kein Signal an reale/fremde Prozesse; der Auftrag bleibt
-        blockierend ``running``/``job.stop_failed`` (Grund ``cancel``), beide
-        Prozesse leben, der Ersatzstart wird ohne Spawn abgewiesen; der reale
-        Prozess wird im ``finally`` aufgeräumt.
-        """
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        outsider = self.spawn_outsider()
-        proc = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            proc = spawned[0]
-            with (
-                mock.patch.object(vibe_chat, "_pidfd_available", return_value=False),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                view = vibe_chat.cancel_job(self.sid)
-            self.assertEqual("running", view["state"], view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertEqual("cancel", view.get("params", {}).get("reason"), view)
-            self.assertIsNone(proc.poll(), "Der reale Prozess wurde signalisiert")
-            self.assertIsNone(outsider.poll(), "Der fremde Prozess wurde signalisiert")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz unbestätigtem Stopp ohne pidfd wurde gestartet",
-            )
-        finally:
-            if proc is not None and proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-
-    @unittest.skipUnless(
-        os.name == "posix" and Path("/proc").is_dir(),
-        "pidfd-Fail-closed-Test braucht POSIX mit /proc",
-    )
-    def test_timeout_without_pidfd_fails_closed_and_does_not_signal_processes(self):
-        """Vorbedingung: Ein realer Prozess und ein fremder Prozess laufen mit
-        kurzem Zeitlimit; pidfd-Signalisieren ist nicht verfügbar.
-
-        Aktion: Das Zeitlimit abwarten und einen Ersatzstart versuchen.
-
-        Erwartung: Kein Signal an reale/fremde Prozesse; der Auftrag bleibt
-        blockierend ``running``/``job.stop_failed`` (Grund ``timeout``) statt
-        ``job.timeout``, beide Prozesse leben, der Ersatzstart wird abgewiesen;
-        der reale Prozess wird im ``finally`` aufgeräumt.
-        """
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        outsider = self.spawn_outsider()
-        proc = None
-        try:
-            with (
-                mock.patch.object(vibe_chat, "_pidfd_available", return_value=False),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo",
-                    popen=spawn, timeout=0.25,
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                proc = spawned[0]
-                view = self.wait_job_condition(
-                    lambda snapshot: snapshot["state"] != "running"
-                    or snapshot.get("code") == "job.stop_failed",
-                    timeout=5,
-                )
-            self.assertEqual("running", view["state"], view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertEqual("timeout", view.get("params", {}).get("reason"), view)
-            self.assertIsNone(proc.poll(), "Der reale Prozess wurde signalisiert")
-            self.assertIsNone(outsider.poll(), "Der fremde Prozess wurde signalisiert")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz unbestätigtem Timeout-Stopp ohne pidfd wurde gestartet",
-            )
-        finally:
-            if proc is not None and proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für verzögerte Nachfahren nötig",
-    )
-    def test_cancel_stops_delayed_fork_on_sigterm_descendant_and_spares_outsider(self):
-        """Vorbedingung: Der Führer forkt auf SIGTERM erst nach dem ersten Scan
-        ein SIGTERM-trotzendes Kind in neuer Sitzung und endet dann; ein
-        fremder Prozess läuft in eigener Sitzung.
-
-        Aktion: ``cancel_job`` aufrufen und auf die PID-Meldung des Kindes
-        warten.
-
-        Erwartung: Das verzögerte Kind ist tot und der Auftrag endet terminal
-        ``cancelled``/``job.cancelled``; der fremde Prozess lebt weiter.
-        """
-        spawn, calls, spawned, child_pid_file = (
-            self.spawn_fork_on_sigterm_leader()
-        )
-        outsider = self.spawn_outsider()
-        child = None
-        try:
-            with (
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.5),
-                mock.patch.object(vibe_chat, "STOP_POLL", 0.2),
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                view = vibe_chat.cancel_job(self.sid)
-            deadline = time.time() + 3
-            while time.time() < deadline and not child_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                child_pid_file.exists(),
-                "Der SIGTERM-Handler forkte kein Kind mit PID-Meldung",
-            )
-            child = int(child_pid_file.read_text(encoding="utf-8"))
-            self.assertEqual("cancelled", view["state"], view)
-            self.assertEqual("job.cancelled", view["code"], view)
-            self.wait_pid_dead(
-                child, "Das verzögerte Kind lebte nach dem Abbruch noch"
-            )
-            self.assertIsNone(
-                outsider.poll(), "Der fremde Prozess wurde mitbeendet"
-            )
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für verzögerte Nachfahren nötig",
-    )
-    def test_timeout_stops_delayed_fork_on_sigterm_descendant_and_spares_outsider(self):
-        """Vorbedingung: Wie beim Abbruch forkt der Führer auf das Timeout-
-        SIGTERM erst nach dem ersten Scan ein SIGTERM-trotzendes Kind in neuer
-        Sitzung und endet dann; ein fremder Prozess läuft in eigener Sitzung.
-
-        Aktion: Das Zeitlimit abwarten und auf die PID-Meldung des Kindes
-        warten.
-
-        Erwartung: Das verzögerte Kind ist tot und der Auftrag endet terminal
-        ``error``/``job.timeout``; der fremde Prozess lebt weiter.
-        """
-        spawn, calls, spawned, child_pid_file = (
-            self.spawn_fork_on_sigterm_leader()
-        )
-        outsider = self.spawn_outsider()
-        child = None
-        try:
-            with (
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.5),
-                mock.patch.object(vibe_chat, "STOP_POLL", 0.2),
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo",
-                    popen=spawn, timeout=1.5,
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                view = self.wait_job("error", "job.timeout", timeout=10)
-            deadline = time.time() + 3
-            while time.time() < deadline and not child_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                child_pid_file.exists(),
-                "Der SIGTERM-Handler forkte kein Kind mit PID-Meldung",
-            )
-            child = int(child_pid_file.read_text(encoding="utf-8"))
-            self.assertEqual("error", view["state"], view)
-            self.assertEqual("job.timeout", view["code"], view)
-            self.wait_pid_dead(
-                child, "Das verzögerte Kind lebte nach dem Timeout noch"
-            )
-            self.assertIsNone(
-                outsider.poll(), "Der fremde Prozess wurde mitbeendet"
-            )
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für verzögerte Nachfahren nötig",
-    )
-    def test_post_persistence_delayed_fork_blocks_orphan_reconciliation(self):
-        """Vorbedingung: Ein Auftrag ist mit Baum-Identität persistiert; der
-        Führer forkt danach (per Marker) ein Kind in neuer Sitzung, das seine
-        PID meldet. Danach wird der Führer beendet und der persistierte
-        Altbesitzer simuliert.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann das Kind beenden und
-        erneut prüfen.
-
-        Erwartung: Solange das verzögerte Kind lebt, bleibt der verwaiste
-        Auftrag ``running`` und blockiert Ersatzstarts ohne Spawn; nach seinem
-        Ende wird er als ``error``/``job.failed`` abgeglichen und ein neuer
-        Start gelingt.
-        """
-        spawn, calls, spawned, child_pid_file, marker = (
-            self.spawn_delayed_fork_tree(
-                leader_exits_after_fork=False, hold_stdout=True
-            )
-        )
-        child = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            self.assertIs(True, tree.get("reliable"), persisted)
-            self.assertFalse(
-                child_pid_file.exists(),
-                "Das Kind existierte schon vor dem Marker-Fork",
-            )
-            marker.write_text("go", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not child_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                child_pid_file.exists(),
-                "Der Marker-Fork meldete kein Kind mit PID",
-            )
-            child = int(child_pid_file.read_text(encoding="utf-8"))
-            leader = spawned[0]
-            self.assertTrue(self.pid_alive(child), "Das verzögerte Kind lebte nicht")
-            self.assertIsNone(leader.poll(), "Der Führer endete vorzeitig")
-            old_generation = persisted.get("generation")
-
-            leader.kill()
-            leader.wait(timeout=5)
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    # Alten lokalen Monitor neutralisieren; die Datei bleibt
-                    # der laufende Altstand für den simulierten Neustart.
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem verzögertem Kind wurde gestartet",
-            )
-
-            try:
-                os.kill(child, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(child, "Das Kind lebte nach dem SIGKILL noch")
-            reconciled = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(reconciled)
-            self.assertEqual("error", reconciled["state"], reconciled)
-            self.assertEqual("job.failed", reconciled["code"], reconciled)
-            new_spawn = FakePopen(FakeProcess())
-            new_job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=new_spawn
-            )
-            self.assertEqual(
-                1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-            )
-            self.assertNotEqual(job["id"], new_job["id"])
-            self.wait_state("done")
-            new_data = self.wait_persisted("done", "")
-            self.assertGreater(
-                new_data["generation"], old_generation, new_data
-            )
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für verzögerte Nachfahren nötig",
-    )
-    def test_natural_leader_exit_after_delayed_fork_waits_for_child(self):
-        """Vorbedingung: Der Führer forkt nach dem Persistieren per Marker ein
-        Kind in neuer Sitzung (stdout nach ``DEVNULL``) und beendet sich dann
-        natürlich mit Exit 0.
-
-        Aktion: Nach dem Führerende Sicht und Ersatzstart prüfen, dann das Kind
-        beenden.
-
-        Erwartung: Solange das Kind lebt, bleibt der Auftrag ``running`` und
-        blockiert Ersatzstarts ohne Spawn (nicht ``done``/``job.exit`` bzw.
-        ``cancelled``); nach dem Ende des Kindes wird er als ``done``
-        abgeschlossen.
-        """
-        spawn, calls, spawned, child_pid_file, marker = (
-            self.spawn_delayed_fork_tree(
-                leader_exits_after_fork=True, hold_stdout=False
-            )
-        )
-        child = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            self.wait_persisted("running", "")
-            marker.write_text("go", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not child_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                child_pid_file.exists(),
-                "Der Marker-Fork meldete kein Kind mit PID",
-            )
-            child = int(child_pid_file.read_text(encoding="utf-8"))
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-            self.assertTrue(self.pid_alive(child), "Das verzögerte Kind lebte nicht")
-
-            time.sleep(0.2)
-            before = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(before)
-            self.assertEqual("running", before["state"], before)
-            self.assertNotIn(
-                before.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                before,
-            )
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem verzögertem Kind wurde gestartet",
-            )
-
-            try:
-                os.kill(child, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(child, "Das Kind lebte nach dem SIGKILL noch")
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für realen Prozessbaum nötig",
-    )
-    def test_monitor_stream_error_with_real_tree_stays_running_and_blocks_replacement(self):
-        """Vorbedingung: Ein realer Baum mit Kind und Enkelkind in neuer
-        Sitzung läuft; der Monitor liest einen Ausgabestrom, der sofort
-        ``OSError`` wirft, während Führer und Nachfahren leben.
-
-        Aktion: Auftrag starten, kurz warten, Sicht und Ersatzstart prüfen.
-
-        Erwartung: Der Auftrag wird nicht ``error``/``job.failed``; er bleibt
-        ``running`` und blockiert Ersatzstarts ohne Spawn, solange der Baum
-        lebt. Die Aufräumfunktion beendet den realen Baum.
-        """
-        spawn, calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        wrapped_holder = {}
-
-        def popen(argv, **kwargs):
-            real_proc = spawn(argv, **kwargs)
-            wrapped = WrappedTreeProcess(real_proc)
-            wrapped_holder["wrapped"] = wrapped
-            return wrapped
-
-        child = grandchild = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=popen
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            child, grandchild = data["child"], data["grandchild"]
-            self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht")
-            self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind lebte nicht")
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotEqual("job.failed", view.get("code"), view)
-            self.assertTrue(self.pid_alive(child), "Das Kind wurde beendet")
-            self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind wurde beendet")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem Baum nach Stream-Fehler wurde gestartet",
-            )
-        finally:
-            for pid in (grandchild, child):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für verzögerte Nachfahren nötig",
-    )
-    def test_failed_stop_persistence_before_signal_aborts_and_keeps_tree_blocking(self):
-        """Vorbedingung: Ein Auftrag ist mit Baum-Identität persistiert; der
-        Führer forkt per Marker ein Kind in neuer Sitzung, das erst beim
-        Stopp-Refresh entdeckt wird. Währen ``cancel_job`` scheitern die
-        Schreibvorgänge der Auftragsdatei.
-
-        Aktion: ``cancel_job`` aufrufen, Sicht/Prozesse prüfen, dann den Führer
-        beenden und einen frischen Prozess mit altem Besitzer auf dem älteren
-        persistierten Stand simulieren.
-
-        Erwartung: Kein Signal an Führer/Kind, sichtbares blockierendes
-        ``running``/``job.stop_failed``, Ersatzstart ohne Spawn abgewiesen. Der
-        frische Prozess erkennt das lebende verzögerte Kind über die geerbte
-        Baum-Identität und bleibt ``running``/blockierend; im ``finally`` wird
-        der Baum beendet.
-        """
-        spawn, calls, spawned, child_pid_file, marker = (
-            self.spawn_delayed_fork_tree(
-                leader_exits_after_fork=False, hold_stdout=True
-            )
-        )
-        child = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            self.assertIs(True, tree.get("reliable"), persisted)
-            marker.write_text("go", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not child_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                child_pid_file.exists(),
-                "Der Marker-Fork meldete kein Kind mit PID",
-            )
-            child = int(child_pid_file.read_text(encoding="utf-8"))
-            leader = spawned[0]
-            self.assertTrue(self.pid_alive(child), "Das verzögerte Kind lebte nicht")
-            self.assertIsNone(leader.poll(), "Der Führer endete vorzeitig")
-
-            with (
-                self.fail_job_file_writes(),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                view = vibe_chat.cancel_job(self.sid)
-            self.assertIsNone(
-                leader.poll(),
-                "Der Führer wurde trotz Persistenzfehler vor dem Signal beendet",
-            )
-            self.assertTrue(
-                self.pid_alive(child),
-                "Das verzögerte Kind wurde trotz Persistenzfehler signalisiert",
-            )
-            self.assertEqual("running", view["state"], view)
-            self.assertNotEqual("job.cancelled", view.get("code"), view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            self.assertTrue(view["message"], view)
-            after = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(after)
-            self.assertEqual("running", after["state"], after)
-            self.assertEqual("job.stop_failed", after.get("code"), after)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz gescheiterter Stopp-Persistenz wurde gestartet",
-            )
-
-            leader.kill()
-            leader.wait(timeout=5)
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-            orphan_view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(orphan_view)
-            self.assertEqual("running", orphan_view["state"], orphan_view)
-            retry_orphan = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_orphan
-                )
-            self.assertEqual(
-                [], retry_orphan.calls,
-                "Trotz lebendem verzögertem Kind im Altstand wurde gestartet",
-            )
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für verzögertes Fork-Fenster nötig",
-    )
-    def test_sandbox_clearenv_propagates_job_token_to_delayed_child(self):
-        """Vorbedingung: Die Assistant-Sandbox ist aktiv; ein Fake-bwrap leert
-        die Umgebung und wendet nur ``--setenv`` an. Der Führer forkt nach der
-        ersten Persistierung per Marker ein Kind in neuer Sitzung.
-
-        Aktion: Auftrag starten, das bwrap-argv auf den Job-Token prüfen, das
-        Kind forken lassen und abbrechen.
-
-        Erwartung: ``VIBE_CHAT_JOB_TOKEN`` steht in den ``--setenv``-Werten des
-        generierten bwrap-Aufrufs, das Kind erbt ihn und wird beim Abbruch
-        gefunden und beendet; der Auftrag endet ``cancelled``/``job.cancelled``.
-        """
-        fake_bwrap = Path(self.tmp.name) / "fake-bwrap"
-        fake_bwrap.write_text(
-            "#!/usr/bin/env python3\n"
-            "import os, sys\n"
-            "args = sys.argv[1:]\n"
-            "setenv = {}\n"
-            "clearenv = False\n"
-            "command = []\n"
-            "index = 0\n"
-            "while index < len(args):\n"
-            "    item = args[index]\n"
-            "    if item == '--':\n"
-            "        command = args[index + 1:]\n"
-            "        break\n"
-            "    if item == '--setenv':\n"
-            "        setenv[args[index + 1]] = args[index + 2]\n"
-            "        index += 3\n"
-            "    elif item == '--clearenv':\n"
-            "        clearenv = True\n"
-            "        index += 1\n"
-            "    elif item in ('--tmpfs', '--proc', '--dev', '--dir', '--chdir'):\n"
-            "        index += 2\n"
-            "    elif item in ('--symlink', '--ro-bind', '--bind'):\n"
-            "        index += 3\n"
-            "    else:\n"
-            "        index += 1\n"
-            "if not command:\n"
-            "    sys.exit(2)\n"
-            "if clearenv:\n"
-            "    os.environ.clear()\n"
-            "os.environ.update(setenv)\n"
-            "os.execvpe(command[0], command, os.environ)\n",
-            encoding="utf-8",
-        )
-        fake_bwrap.chmod(0o755)
-        spawn, calls, spawned, child_pid_file, marker = (
-            self.spawn_delayed_fork_tree(
-                leader_exits_after_fork=False,
-                hold_stdout=True,
-                bwrap_clear_env=True,
-            )
-        )
-        child = None
-        try:
-            with (
-                mock.patch.dict(
-                    os.environ,
-                    {
-                        "VIBE_ASSISTANT_SANDBOX": "on",
-                        "VIBE_BWRAP": str(fake_bwrap),
-                        "HOME": str(self.tmp.name),
-                    },
-                ),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                argv = calls[0]
-                setenv = {}
-                index = 0
-                while index < len(argv):
-                    if argv[index] == "--setenv" and index + 2 < len(argv):
-                        setenv[argv[index + 1]] = argv[index + 2]
-                        index += 3
-                    else:
-                        index += 1
-                self.assertIn(
-                    "VIBE_CHAT_JOB_TOKEN",
-                    setenv,
-                    "bwrap-argv enthält kein VIBE_CHAT_JOB_TOKEN: " + repr(argv),
-                )
-                self.assertTrue(
-                    setenv["VIBE_CHAT_JOB_TOKEN"],
-                    "VIBE_CHAT_JOB_TOKEN in bwrap --setenv ist leer",
-                )
-                marker.write_text("go", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not child_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    child_pid_file.exists(),
-                    "Der Marker-Fork meldete kein Kind mit PID",
-                )
-                child = int(child_pid_file.read_text(encoding="utf-8"))
-                self.assertTrue(
-                    self.pid_alive(child), "Das verzögerte Kind lebte nicht"
-                )
-                view = vibe_chat.cancel_job(self.sid)
-            self.assertEqual("cancelled", view["state"], view)
-            self.assertEqual("job.cancelled", view.get("code"), view)
-            self.wait_pid_dead(
-                child,
-                "Das Kind ohne geerbten Job-Token lebte nach dem Abbruch noch",
-            )
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Fork im Bestätigungsfenster nötig",
-    )
-    def test_natural_leader_exit_fork_during_final_confirmation_waits_for_child(self):
-        """Vorbedingung: Der Führer endet natürlich; sein erfasstes Kind P in
-        neuer Sitzung lebt. Im ersten ``_tree_gone``-Aufruf forkt P ein neues
-        Kind C in neuer Sitzung und endet.
-
-        Aktion: Natürliches Führerende abwarten, Sicht und Ersatzstart prüfen,
-        dann C beenden.
-
-        Erwartung: Solange C lebt, wird der Auftrag nicht ``done``/
-        ``job.exit``/``cancelled``; er bleibt ``running`` und blockiert
-        Ersatzstarts ohne Spawn. Nach C's Ende finalisiert er als ``done``.
-        """
-        (
-            spawn,
-            calls,
-            spawned,
-            p_pid_file,
-            p_marker,
-            c_pid_file,
-            leader_marker,
-        ) = self.spawn_forking_child_tree()
-        p_pid = c_pid = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            p_pid = int(p_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(p_pid), "Das erfasste Kind P lebte nicht")
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            listed = {
-                entry[0]
-                for entry in tree.get("pids", [])
-                if isinstance(entry, (list, tuple)) and len(entry) == 2
-            }
-            self.assertIn(p_pid, listed, persisted)
-
-            hook, state = self.fork_on_first_tree_gone(
-                p_pid, p_marker, c_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_tree_gone", side_effect=hook
-            ):
-                leader_marker.write_text("exit", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not c_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    c_pid_file.exists(),
-                    "P forkte im Bestätigungsfenster kein Kind C",
-                )
-            self.assertTrue(state["triggered"], "Der _tree_gone-Hook lief nicht")
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Fork-Kind C lebte nicht")
-
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotIn(
-                view.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                view,
-            )
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem C nach Bestätigungsfenster wurde gestartet",
-            )
-
-            try:
-                os.kill(c_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(c_pid, "Das Fork-Kind C lebte nach SIGKILL noch")
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            for pid in (c_pid, p_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    def assert_fork_during_stop_confirmation(self, mode):
-        """P forkt C im Bestätigungsfenster eines laufenden Stopps."""
-        (
-            spawn,
-            calls,
-            spawned,
-            p_pid_file,
-            p_marker,
-            c_pid_file,
-            leader_marker,
-        ) = self.spawn_forking_child_tree()
-        p_pid = c_pid = None
-        try:
-            with mock.patch.object(vibe_chat, "STOP_GRACE", 0.4):
-                if mode == "cancel":
-                    job = vibe_chat.start_job(
-                        self.runtime, self.sid, "Hallo", popen=spawn
-                    )
-                    expected_state, expected_code = "cancelled", "job.cancelled"
-                else:
-                    job = vibe_chat.start_job(
-                        self.runtime, self.sid, "Hallo",
-                        popen=spawn, timeout=2.0,
-                    )
-                    expected_state, expected_code = "error", "job.timeout"
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                p_pid = int(p_pid_file.read_text(encoding="utf-8"))
-                hook, state = self.fork_on_first_tree_gone(
-                    p_pid, p_marker, c_pid_file
-                )
-                with mock.patch.object(
-                    vibe_chat, "_tree_gone", side_effect=hook
-                ):
-                    if mode == "cancel":
-                        view = vibe_chat.cancel_job(self.sid)
-                    else:
-                        view = self.wait_job(
-                            "error", "job.timeout", timeout=10
-                        )
-            self.assertTrue(
-                state["triggered"],
-                "Der _tree_gone-Hook lief nicht",
-            )
-            self.assertTrue(
-                c_pid_file.exists(),
-                "P forkte im Bestätigungsfenster kein Kind C",
-            )
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertEqual(expected_state, view["state"], view)
-            self.assertEqual(expected_code, view.get("code"), view)
-            self.wait_pid_dead(
-                c_pid,
-                "Das im Bestätigungsfenster geforkte Kind C lebte nach dem Stopp noch",
-            )
-        finally:
-            for pid in (c_pid, p_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Fork im Bestätigungsfenster nötig",
-    )
-    def test_cancel_fork_during_confirmation_stops_delayed_child(self):
-        """Vorbedingung: P in neuer Sitzung forkt während der Abbruch-
-        Bestätigung ein Kind C in neuer Sitzung und endet.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Der Auftrag endet ``cancelled``/``job.cancelled`` und das
-        im Bestätigungsfenster geforkte Kind C ist tot.
-        """
-        self.assert_fork_during_stop_confirmation("cancel")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Fork im Bestätigungsfenster nötig",
-    )
-    def test_timeout_fork_during_confirmation_stops_delayed_child(self):
-        """Vorbedingung: P in neuer Sitzung forkt während der Timeout-
-        Bestätigung ein Kind C in neuer Sitzung und endet.
-
-        Aktion: Das Zeitlimit abwarten.
-
-        Erwartung: Der Auftrag endet ``error``/``job.timeout`` und das im
-        Bestätigungsfenster geforkte Kind C ist tot.
-        """
-        self.assert_fork_during_stop_confirmation("timeout")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Token-Scan-Fenster nötig",
-    )
-    def test_confirmation_environ_token_scan_paused_fork_keeps_job_running_until_d_gone(self):
-        """Vorbedingung: Der Führer endet natürlich; sein verzögert geforktes
-        Token-tragendes Kind C lebt in neuer Sitzung. Der erste Token-Scan
-        pausiert bei C, während C ein Kind D in neuer Sitzung forkt und endet.
-
-        Aktion: Natürliches Führerende und Bestätigung abwarten, Sicht und
-        Ersatzstart prüfen, dann D beenden.
-
-        Erwartung: Solange D lebt, wird der Auftrag nicht ``done``/
-        ``job.exit``/``cancelled``; er bleibt ``running`` und blockiert
-        Ersatzstarts ohne Spawn. Nach D's Ende finalisiert er als ``done``.
-        """
-        (
-            spawn,
-            calls,
-            spawned,
-            fork_marker,
-            exit_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            _d_marker,
-            _e_pid_file,
-        ) = self.spawn_delayed_chain_tree(leader_exits_after_marker=True)
-        c_pid = d_pid = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            self.wait_persisted("running", "")
-            fork_marker.write_text("fork", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                c_pid_file.exists(), "Der Führer forkte kein Kind C"
-            )
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-
-            wrapped, state = self.pause_environ_token_on_fork(
-                c_pid, c_marker, d_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_proc_environ_token", side_effect=wrapped
-            ):
-                exit_marker.write_text("exit", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not d_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    d_pid_file.exists(),
-                    "C forkte D nicht im pausierten Token-Scan",
-                )
-            self.assertTrue(
-                state["paused"], "Der Token-Scan für C wurde nicht pausiert"
-            )
-            d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(d_pid), "Das Kind D lebte nicht")
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotIn(
-                view.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                view,
-            )
-            self.assertTrue(self.pid_alive(d_pid), "Das Kind D wurde beendet")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem D nach Token-Scan-Fenster wurde gestartet",
-            )
-
-            try:
-                os.kill(d_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(d_pid, "Das Kind D lebte nach SIGKILL noch")
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            for pid in (d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Token-Scan-Fenster nötig",
-    )
-    def test_orphan_reconcile_token_scan_paused_fork_keeps_record_running(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag mit Token trägt
-        einen alten Besitzer; der Führer wird beendet, während sein verzögert
-        geforktes Kind C lebt. Im Token-Scan der Waisenprüfung forkt C ein
-        Kind D in neuer Sitzung und endet.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann D beenden.
-
-        Erwartung: Solange D lebt, bleibt der Datensatz ``running`` und der
-        Ersatzstart wird ohne Spawn abgewiesen; nach D's Ende wird als
-        ``error``/``job.failed`` abgeglichen und ein neuer Start gelingt.
-        """
-        (
-            spawn,
-            calls,
-            spawned,
-            fork_marker,
-            _exit_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            _d_marker,
-            _e_pid_file,
-        ) = self.spawn_delayed_chain_tree(leader_exits_after_marker=False)
-        c_pid = d_pid = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            old_generation = persisted.get("generation")
-            fork_marker.write_text("fork", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                c_pid_file.exists(), "Der Führer forkte kein Kind C"
-            )
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-            leader = spawned[0]
-            self.assertIsNone(leader.poll(), "Der Führer endete vorzeitig")
-
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            leader.kill()
-            leader.wait(timeout=5)
-
-            wrapped, state = self.pause_environ_token_on_fork(
-                c_pid, c_marker, d_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_proc_environ_token", side_effect=wrapped
-            ):
-                view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertTrue(
-                state["paused"], "Der Token-Scan für C wurde nicht pausiert"
-            )
-            self.assertTrue(
-                d_pid_file.exists(),
-                "C forkte D nicht im pausierten Token-Scan",
-            )
-            d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(d_pid), "Das Kind D lebte nicht")
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem D im Token-Scan-Fenster wurde gestartet",
-            )
-
-            try:
-                os.kill(d_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(d_pid, "Das Kind D lebte nach SIGKILL noch")
-            reconciled = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(reconciled)
-            self.assertEqual("error", reconciled["state"], reconciled)
-            self.assertEqual("job.failed", reconciled["code"], reconciled)
-            new_spawn = FakePopen(FakeProcess())
-            new_job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=new_spawn
-            )
-            self.assertEqual(
-                1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-            )
-            self.assertNotEqual(job["id"], new_job["id"])
-            self.wait_state("done")
-            new_data = self.wait_persisted("done", "")
-            self.assertGreater(new_data["generation"], old_generation, new_data)
-        finally:
-            for pid in (d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für zweiten Token-Scan nötig",
-    )
-    def test_confirmation_second_token_scan_paused_fork_keeps_job_running_until_e_gone(self):
-        """Vorbedingung: Dreistufige Kette Führer -> C -> D -> E. Im ersten
-        Token-Scan pausiert C und forkt D; im zweiten (finalen) Scan pausiert
-        D und forkt E, bevor D's Umgebung gelesen wird; D endet.
-
-        Aktion: Natürliches Führerende/Bestätigung abwarten, Sicht und
-        Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, wird der Auftrag nicht ``done``/
-        ``job.exit``/``cancelled``; er bleibt ``running`` und blockiert
-        Ersatzstarts ohne Spawn. Nach E's Ende finalisiert er als ``done``.
-        """
-        (
-            spawn,
-            calls,
-            spawned,
-            fork_marker,
-            exit_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            d_marker,
-            e_pid_file,
-        ) = self.spawn_delayed_chain_tree(
-            leader_exits_after_marker=True, three_level=True
-        )
-        c_pid = d_pid = e_pid = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            self.wait_persisted("running", "")
-            fork_marker.write_text("fork", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                c_pid_file.exists(), "Der Führer forkte kein Kind C"
-            )
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-
-            stages = [
-                {
-                    "pid": c_pid,
-                    "pid_file": None,
-                    "marker": c_marker,
-                    "child_file": d_pid_file,
-                },
-                {
-                    "pid": None,
-                    "pid_file": d_pid_file,
-                    "marker": d_marker,
-                    "child_file": e_pid_file,
-                },
-            ]
-            wrapped, state = self.pause_environ_token_on_chain(stages)
-            with mock.patch.object(
-                vibe_chat, "_proc_environ_token", side_effect=wrapped
-            ):
-                exit_marker.write_text("exit", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not e_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    e_pid_file.exists(),
-                    "D forkte E nicht im zweiten Token-Scan",
-                )
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Token-Scan-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotIn(
-                view.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                view,
-            )
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E wurde beendet")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E nach zweitem Token-Scan wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(e_pid, "Das Kind E lebte nach SIGKILL noch")
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für zweiten Token-Scan nötig",
-    )
-    def test_orphan_reconcile_second_token_scan_fork_keeps_record_running(self):
-        """Vorbedingung: Persistierter laufender Auftrag mit Token und altem
-        Besitzer; die dreistufige Kette Führer -> C -> D -> E läuft, der Führer
-        wird beendet. Im ersten Token-Scan forkt C D, im zweiten (finalen) Scan
-        forkt D E und endet, bevor D's Umgebung gelesen wird.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Datensatz ``running`` und der
-        Ersatzstart wird ohne Spawn abgewiesen; nach E's Ende wird als
-        ``error``/``job.failed`` abgeglichen und ein neuer Start gelingt.
-        """
-        (
-            spawn,
-            calls,
-            spawned,
-            fork_marker,
-            _exit_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            d_marker,
-            e_pid_file,
-        ) = self.spawn_delayed_chain_tree(
-            leader_exits_after_marker=False, three_level=True
-        )
-        c_pid = d_pid = e_pid = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            old_generation = persisted.get("generation")
-            fork_marker.write_text("fork", encoding="utf-8")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(
-                c_pid_file.exists(), "Der Führer forkte kein Kind C"
-            )
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-            leader = spawned[0]
-            self.assertIsNone(leader.poll(), "Der Führer endete vorzeitig")
-
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            leader.kill()
-            leader.wait(timeout=5)
-
-            stages = [
-                {
-                    "pid": c_pid,
-                    "pid_file": None,
-                    "marker": c_marker,
-                    "child_file": d_pid_file,
-                },
-                {
-                    "pid": None,
-                    "pid_file": d_pid_file,
-                    "marker": d_marker,
-                    "child_file": e_pid_file,
-                },
-            ]
-            wrapped, state = self.pause_environ_token_on_chain(stages)
-            with mock.patch.object(
-                vibe_chat, "_proc_environ_token", side_effect=wrapped
-            ):
-                view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Token-Scan-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten Token-Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E im zweiten Token-Scan wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(e_pid, "Das Kind E lebte nach SIGKILL noch")
-            reconciled = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(reconciled)
-            self.assertEqual("error", reconciled["state"], reconciled)
-            self.assertEqual("job.failed", reconciled["code"], reconciled)
-            new_spawn = FakePopen(FakeProcess())
-            new_job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=new_spawn
-            )
-            self.assertEqual(
-                1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-            )
-            self.assertNotEqual(job["id"], new_job["id"])
-            self.wait_state("done")
-            new_data = self.wait_persisted("done", "")
-            self.assertGreater(new_data["generation"], old_generation, new_data)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Subreaper-Token-Scan nötig",
-    )
-    def test_confirmation_live_parent_vanish_fork_keeps_job_running_until_e_gone(self):
-        """Vorbedingung: Token-tragende Kette C -> D -> E hängt an einem
-        lebenden, nicht erfassten gleich-UID-Subreaper P in der ``/proc``-
-        Tabelle. Im Token-Scan pausiert C und forkt D; im zweiten Scan
-        pausiert D und forkt E.
-
-        Aktion: Natürliches Führerende/Bestätigung abwarten, Sicht und
-        Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Auftrag ``running`` (nicht
-        ``done``/``job.exit``/``cancelled``) und blockiert Ersatzstarts ohne
-        Spawn; nach E's Ende finalisiert er als ``done``.
-        """
-        spawn, calls, spawned, exit_marker = self.spawn_marker_exit_leader()
-        (
-            parent,
-            _p_ready,
-            _spawn_marker,
-            c_pid_file,
-            c_marker,
-            d_pid_file,
-            d_marker,
-            e_pid_file,
-        ) = (None,) * 8
-        c_pid = d_pid = e_pid = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                _spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(job_marker, spawn_on_marker=False)
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(c_pid_file.exists(), "P startete kein Kind C")
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-
-            stages = [
-                {
-                    "pid": c_pid,
-                    "pid_file": None,
-                    "marker": c_marker,
-                    "child_file": d_pid_file,
-                },
-                {
-                    "pid": None,
-                    "pid_file": d_pid_file,
-                    "marker": d_marker,
-                    "child_file": e_pid_file,
-                },
-            ]
-            wrapped, state = self.pause_environ_token_on_chain(stages)
-            with mock.patch.object(
-                vibe_chat, "_proc_environ_token", side_effect=wrapped
-            ):
-                exit_marker.write_text("exit", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not e_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    e_pid_file.exists(),
-                    "D forkte E nicht im zweiten Token-Scan",
-                )
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Token-Scan-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotIn(
-                view.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                view,
-            )
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E wurde beendet")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E mit lebendem Elternprozess wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(e_pid, "Das Kind E lebte nach SIGKILL noch")
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Subreaper-Token-Scan nötig",
-    )
-    def test_orphan_live_parent_vanish_fork_keeps_record_running(self):
-        """Vorbedingung: Persistierter laufender Auftrag mit altem Besitzer
-        und Token; C -> D -> E hängt an lebendem, nicht erfasstem gleich-UID-
-        Subreaper P. Im Token-Scan pausieren C (forkt D) und D (forkt E).
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Datensatz ``running`` und der
-        Ersatzstart wird ohne Spawn abgewiesen; nach E's Ende wird als
-        ``error``/``job.failed`` abgeglichen und ein neuer Start gelingt.
-        """
-        spawn, calls, spawned, _exit_marker = self.spawn_marker_exit_leader()
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            old_generation = persisted.get("generation")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                _spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(job_marker, spawn_on_marker=False)
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(c_pid_file.exists(), "P startete kein Kind C")
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-            leader = spawned[0]
-
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            leader.kill()
-            leader.wait(timeout=5)
-
-            stages = [
-                {
-                    "pid": c_pid,
-                    "pid_file": None,
-                    "marker": c_marker,
-                    "child_file": d_pid_file,
-                },
-                {
-                    "pid": None,
-                    "pid_file": d_pid_file,
-                    "marker": d_marker,
-                    "child_file": e_pid_file,
-                },
-            ]
-            wrapped, state = self.pause_environ_token_on_chain(stages)
-            with mock.patch.object(
-                vibe_chat, "_proc_environ_token", side_effect=wrapped
-            ):
-                view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Token-Scan-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten Token-Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E mit lebendem Elternprozess wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(e_pid, "Das Kind E lebte nach SIGKILL noch")
-            reconciled = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(reconciled)
-            self.assertEqual("error", reconciled["state"], reconciled)
-            self.assertEqual("job.failed", reconciled["code"], reconciled)
-            new_spawn = FakePopen(FakeProcess())
-            new_job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=new_spawn
-            )
-            self.assertEqual(
-                1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-            )
-            self.assertNotEqual(job["id"], new_job["id"])
-            self.wait_state("done")
-            new_data = self.wait_persisted("done", "")
-            self.assertGreater(new_data["generation"], old_generation, new_data)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    def assert_stop_second_clean_pass_fork(self, mode):
-        """Zweiter sauberer Bestätigungs-Scan: D forkt E und endet."""
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            if mode == "cancel":
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                expected_state, expected_code = "cancelled", "job.cancelled"
-            else:
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo",
-                    popen=spawn, timeout=2.5,
-                )
-                expected_state, expected_code = "error", "job.timeout"
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(job_marker, spawn_on_marker=True)
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-
-            real_tree_gone = vibe_chat._tree_gone
-            real_table = vibe_chat._proc_table
-            active = {"in_tree_gone": False}
-            table_calls = {"count": 0}
-
-            def tree_gone_hook(proc, tracker):
-                active["in_tree_gone"] = True
-                try:
-                    return real_tree_gone(proc, tracker)
-                finally:
-                    active["in_tree_gone"] = False
-
-            def table_hook():
-                if active["in_tree_gone"]:
-                    table_calls["count"] += 1
-                    if table_calls["count"] == 2:
-                        spawn_marker.write_text("spawn", encoding="utf-8")
-                        deadline = time.time() + 5
-                        while (
-                            time.time() < deadline
-                            and not c_pid_file.exists()
-                        ):
-                            time.sleep(0.01)
-                        if c_pid_file.exists():
-                            c_marker.write_text("fork", encoding="utf-8")
-                            deadline = time.time() + 5
-                            while (
-                                time.time() < deadline
-                                and not d_pid_file.exists()
-                            ):
-                                time.sleep(0.01)
-                            if c_pid_file.exists():
-                                c_value = int(
-                                    c_pid_file.read_text(encoding="utf-8")
-                                )
-                                exit_deadline = time.time() + 2
-                                while (
-                                    time.time() < exit_deadline
-                                    and self.pid_alive(c_value)
-                                ):
-                                    time.sleep(0.01)
-                return real_table()
-
-            stages = [
-                {
-                    "pid": None,
-                    "pid_file": d_pid_file,
-                    "marker": d_marker,
-                    "child_file": e_pid_file,
-                }
-            ]
-            wrapped, state = self.pause_environ_token_on_chain(stages)
-            with (
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.8),
-                mock.patch.object(
-                    vibe_chat, "_tree_gone", side_effect=tree_gone_hook
-                ),
-                mock.patch.object(
-                    vibe_chat, "_proc_table", side_effect=table_hook
-                ),
-                mock.patch.object(
-                    vibe_chat, "_proc_environ_token", side_effect=wrapped
-                ),
-            ):
-                if mode == "cancel":
-                    view = vibe_chat.cancel_job(self.sid)
-                else:
-                    view = self.wait_job("error", "job.timeout", timeout=15)
-            self.assertGreaterEqual(
-                table_calls["count"],
-                2,
-                "Der zweite Bestätigungs-Scan wurde nicht erreicht: "
-                + repr(table_calls),
-            )
-            self.assertEqual(
-                1, state["paused"],
-                "Der Token-Scan für D wurde nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten sauberen Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertEqual(expected_state, view["state"], view)
-            self.assertEqual(expected_code, view.get("code"), view)
-            self.assertIsNone(
-                parent.poll(), "Der nicht erfasste Elternprozess P wurde beendet"
-            )
-            self.wait_pid_dead(
-                e_pid,
-                "Das im zweiten sauberen Scan geforkte Kind E lebte nach dem Stopp noch",
-            )
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für zweiten sauberen Scan nötig",
-    )
-    def test_cancel_second_clean_pass_fork_stops_e(self):
-        """Vorbedingung: Der erste Token-Scan der Abbruch-Bestätigung ist
-        sauber; im zweiten sauberen Scan forkt D E in neuer Sitzung und endet.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Der Auftrag endet ``cancelled``/``job.cancelled`` und E ist
-        danach tot; der nicht erfasste Elternprozess P lebt weiter.
-        """
-        self.assert_stop_second_clean_pass_fork("cancel")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für zweiten sauberen Scan nötig",
-    )
-    def test_timeout_second_clean_pass_fork_stops_e(self):
-        """Vorbedingung: Der erste Token-Scan der Timeout-Bestätigung ist
-        sauber; im zweiten sauberen Scan forkt D E in neuer Sitzung und endet.
-
-        Aktion: Das Zeitlimit abwarten.
-
-        Erwartung: Der Auftrag endet ``error``/``job.timeout`` und E ist
-        danach tot; der nicht erfasste Elternprozess P lebt weiter.
-        """
-        self.assert_stop_second_clean_pass_fork("timeout")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Enumerations-Lücke nötig",
-    )
-    def test_confirmation_enumeration_vanish_fork_keeps_job_running_until_e_gone(self):
-        """Vorbedingung: C steht in der ``/proc``-Namensliste; sein erster
-        ``_proc_stat`` pausiert, während C D forkt und endet. In der zweiten
-        Runde verschwindet D ebenso, während D E forkt und endet.
-
-        Aktion: Natürliches Führerende/Bestätigung abwarten, Sicht und
-        Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Auftrag ``running`` (nicht
-        ``done``/``job.exit``/``cancelled``) und blockiert Ersatzstarts ohne
-        Spawn; nach E's Ende finalisiert er als ``done``.
-        """
-        spawn, calls, spawned, exit_marker = self.spawn_marker_exit_leader()
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                _spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(job_marker, spawn_on_marker=False)
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(c_pid_file.exists(), "P startete kein Kind C")
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-
-            wrapped, state = self.pause_proc_stat_on_enumeration(
-                c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_proc_stat", side_effect=wrapped
-            ):
-                exit_marker.write_text("exit", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not e_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    e_pid_file.exists(),
-                    "D forkte E nicht im zweiten Enumerations-Scan",
-                )
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Enumerations-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotIn(
-                view.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                view,
-            )
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E wurde beendet")
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E nach Enumerations-Lücke wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(e_pid, "Das Kind E lebte nach SIGKILL noch")
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Enumerations-Lücke nötig",
-    )
-    def test_orphan_enumeration_vanish_fork_keeps_record_running(self):
-        """Vorbedingung: Persistierter laufender Auftrag mit altem Besitzer
-        und Token; C verschwindet im ersten Enumerations-Scan (forkt D), D im
-        zweiten (forkt E), jeweils vor dem ersten ``_proc_stat``.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Datensatz ``running`` und der
-        Ersatzstart wird ohne Spawn abgewiesen; nach E's Ende wird als
-        ``error``/``job.failed`` abgeglichen und ein neuer Start gelingt.
-        """
-        spawn, calls, spawned, _exit_marker = self.spawn_marker_exit_leader()
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            old_generation = persisted.get("generation")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                _spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(job_marker, spawn_on_marker=False)
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(c_pid_file.exists(), "P startete kein Kind C")
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-            leader = spawned[0]
-
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            leader.kill()
-            leader.wait(timeout=5)
-
-            wrapped, state = self.pause_proc_stat_on_enumeration(
-                c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_proc_stat", side_effect=wrapped
-            ):
-                view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Enumerations-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten Enumerations-Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E in der Enumerations-Lücke wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead(e_pid, "Das Kind E lebte nach SIGKILL noch")
-            reconciled = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(reconciled)
-            self.assertEqual("error", reconciled["state"], reconciled)
-            self.assertEqual("job.failed", reconciled["code"], reconciled)
-            new_spawn = FakePopen(FakeProcess())
-            new_job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=new_spawn
-            )
-            self.assertEqual(
-                1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-            )
-            self.assertNotEqual(job["id"], new_job["id"])
-            self.wait_state("done")
-            new_data = self.wait_persisted("done", "")
-            self.assertGreater(new_data["generation"], old_generation, new_data)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    def assert_stop_enumeration_vanish(self, mode):
-        """C/D verschwinden in der Bestätigung zwischen listdir und Stat."""
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            if mode == "cancel":
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                expected_state, expected_code = "cancelled", "job.cancelled"
-            else:
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo",
-                    popen=spawn, timeout=2.5,
-                )
-                expected_state, expected_code = "error", "job.timeout"
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(job_marker, spawn_on_marker=True)
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-
-            wrapped, state = self.pause_proc_stat_on_enumeration(
-                c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-            )
-            real_tree_gone = vibe_chat._tree_gone
-
-            def tree_gone_hook(proc, tracker):
-                if not spawn_marker.exists():
-                    spawn_marker.write_text("spawn", encoding="utf-8")
-                    deadline = time.time() + 5
-                    while (
-                        time.time() < deadline
-                        and not c_pid_file.exists()
-                    ):
-                        time.sleep(0.01)
-                return real_tree_gone(proc, tracker)
-
-            with (
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.8),
-                mock.patch.object(
-                    vibe_chat, "_tree_gone", side_effect=tree_gone_hook
-                ),
-                mock.patch.object(
-                    vibe_chat, "_proc_stat", side_effect=wrapped
-                ),
-            ):
-                if mode == "cancel":
-                    view = vibe_chat.cancel_job(self.sid)
-                else:
-                    view = self.wait_job("error", "job.timeout", timeout=15)
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Enumerations-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten Enumerations-Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertEqual(expected_state, view["state"], view)
-            self.assertEqual(expected_code, view.get("code"), view)
-            self.assertIsNone(
-                parent.poll(), "Der nicht erfasste Elternprozess P wurde beendet"
-            )
-            self.wait_pid_dead(
-                e_pid,
-                "Das in der Enumerations-Lücke geforkte Kind E lebte nach dem Stopp noch",
-            )
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Enumerations-Lücke nötig",
-    )
-    def test_cancel_enumeration_vanish_fork_stops_e(self):
-        """Vorbedingung: Während der Abbruch-Bestätigung verschwinden C und D
-        zwischen ``listdir`` und erstem ``_proc_stat`` und forken D/E.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Der Auftrag endet ``cancelled``/``job.cancelled`` und E ist
-        danach tot; der nicht erfasste Elternprozess P lebt weiter.
-        """
-        self.assert_stop_enumeration_vanish("cancel")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Enumerations-Lücke nötig",
-    )
-    def test_timeout_enumeration_vanish_fork_stops_e(self):
-        """Vorbedingung: Während der Timeout-Bestätigung verschwinden C und D
-        zwischen ``listdir`` und erstem ``_proc_stat`` und forken D/E.
-
-        Aktion: Das Zeitlimit abwarten.
-
-        Erwartung: Der Auftrag endet ``error``/``job.timeout`` und E ist
-        danach tot; der nicht erfasste Elternprozess P lebt weiter.
-        """
-        self.assert_stop_enumeration_vanish("timeout")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Zombie-Enumerations-Lücke nötig",
-    )
-    def test_confirmation_zombie_in_listdir_fork_keeps_job_running_until_e_gone(self):
-        """Vorbedingung: C und D bleiben unter nicht wieder aufsammelndem
-        Subreaper P als Zombies bestehen. Beim ersten Stat in der Listdir-
-        Liste forkt C D und wird Zombie; in der zweiten Runde forkt D E und
-        wird Zombie.
-
-        Aktion: Natürliches Führerende/Bestätigung abwarten, Sicht und
-        Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Auftrag ``running`` (nicht
-        ``done``/``job.exit``/``cancelled``) und blockiert Ersatzstarts ohne
-        Spawn; nach E's Ende finalisiert er als ``done``.
-        """
-        spawn, calls, spawned, exit_marker = self.spawn_marker_exit_leader()
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                _spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(
-                job_marker, spawn_on_marker=False, reap_children=False
-            )
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(c_pid_file.exists(), "P startete kein Kind C")
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-
-            wrapped, state = self.pause_proc_stat_on_enumeration(
-                c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_proc_stat", side_effect=wrapped
-            ):
-                exit_marker.write_text("exit", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not e_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    e_pid_file.exists(),
-                    "D forkte E nicht im zweiten Zombie-Enumerations-Scan",
-                )
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Enumerations-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            self.assertFalse(
-                self.pid_dead_or_zombie(e_pid), "Das Kind E war bereits beendet"
-            )
-            leader = spawned[0]
-            leader.wait(timeout=5)
-            self.assertEqual(0, leader.returncode)
-
-            time.sleep(0.2)
-            view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            self.assertNotIn(
-                view.get("code"),
-                ("job.exit", "job.cancelled", "job.timeout"),
-                view,
-            )
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E nach Zombie-Enumerations-Lücke wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead_or_zombie(
-                e_pid, "Das Kind E lebte nach SIGKILL noch"
-            )
-            final = self.wait_job_condition(
-                lambda snapshot: snapshot["state"] != "running", timeout=5
-            )
-            self.assertEqual("done", final["state"], final)
-            self.assertEqual("", final.get("code"), final)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Zombie-Enumerations-Lücke nötig",
-    )
-    def test_orphan_zombie_in_listdir_fork_keeps_record_running(self):
-        """Vorbedingung: Persistierter laufender Auftrag mit altem Besitzer
-        und Token; C/D bleiben als Zombies unter P bestehen und forken in den
-        Enumerations-Scans D/E, bevor ihr erster Stat als Zombie zurückkehrt.
-
-        Aktion: ``job_view`` und Ersatzstart prüfen, dann E beenden.
-
-        Erwartung: Solange E lebt, bleibt der Datensatz ``running`` und der
-        Ersatzstart wird ohne Spawn abgewiesen; nach E's Ende wird als
-        ``error``/``job.failed`` abgeglichen und ein neuer Start gelingt.
-        """
-        spawn, calls, spawned, _exit_marker = self.spawn_marker_exit_leader()
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            old_generation = persisted.get("generation")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                _spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(
-                job_marker, spawn_on_marker=False, reap_children=False
-            )
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-            deadline = time.time() + 5
-            while time.time() < deadline and not c_pid_file.exists():
-                time.sleep(0.01)
-            self.assertTrue(c_pid_file.exists(), "P startete kein Kind C")
-            c_pid = int(c_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(c_pid), "Das Kind C lebte nicht")
-            leader = spawned[0]
-
-            with vibe_chat.JOBS_LOCK:
-                old_job = vibe_chat.JOBS.get(self.sid)
-                if isinstance(old_job, dict):
-                    old_job["state"] = "cancelled"
-            vibe_chat.JOBS.clear()
-            job_file = self.job_file()
-            record = json.loads(job_file.read_text(encoding="utf-8"))
-            record["owner_pid"] = os.getpid()
-            record["owner_instance"] = "old-instance"
-            record["agent_pid"] = leader.pid
-            record["agent_pgid"] = leader.pid
-            job_file.write_text(
-                json.dumps(record, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
-            leader.kill()
-            leader.wait(timeout=5)
-
-            wrapped, state = self.pause_proc_stat_on_enumeration(
-                c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-            )
-            with mock.patch.object(
-                vibe_chat, "_proc_stat", side_effect=wrapped
-            ):
-                view = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Enumerations-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten Zombie-Enumerations-Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(self.pid_alive(e_pid), "Das Kind E lebte nicht")
-            self.assertFalse(
-                self.pid_dead_or_zombie(e_pid), "Das Kind E war bereits beendet"
-            )
-            self.assertIsNotNone(view)
-            self.assertEqual("running", view["state"], view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz lebendem E in der Zombie-Enumerations-Lücke wurde gestartet",
-            )
-
-            try:
-                os.kill(e_pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.wait_pid_dead_or_zombie(
-                e_pid, "Das Kind E lebte nach SIGKILL noch"
-            )
-            reconciled = vibe_chat.job_view(self.runtime, self.sid)
-            self.assertIsNotNone(reconciled)
-            self.assertEqual("error", reconciled["state"], reconciled)
-            self.assertEqual("job.failed", reconciled["code"], reconciled)
-            new_spawn = FakePopen(FakeProcess())
-            new_job = vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=new_spawn
-            )
-            self.assertEqual(
-                1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-            )
-            self.assertNotEqual(job["id"], new_job["id"])
-            self.wait_state("done")
-            new_data = self.wait_persisted("done", "")
-            self.assertGreater(new_data["generation"], old_generation, new_data)
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    def assert_stop_zombie_enumeration_vanish(self, mode):
-        """C/D werden in der Bestätigung als Zombies in der Liste gesehen."""
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        parent = None
-        c_pid = d_pid = e_pid = None
-        c_pid_file = c_marker = d_pid_file = d_marker = e_pid_file = None
-        try:
-            if mode == "cancel":
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                expected_state, expected_code = "cancelled", "job.cancelled"
-            else:
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo",
-                    popen=spawn, timeout=2.5,
-                )
-                expected_state, expected_code = "error", "job.timeout"
-            self.assertEqual("running", job["state"], job)
-            self.assertEqual(1, len(calls))
-            persisted = self.wait_persisted("running", "")
-            tree = persisted.get("agent_tree")
-            self.assertIsInstance(tree, dict, persisted)
-            job_marker = tree.get("token")
-            self.assertTrue(job_marker, "Persistierte Baumkenntnis hat keinen Marker")
-
-            (
-                parent,
-                _p_ready,
-                spawn_marker,
-                c_pid_file,
-                c_marker,
-                d_pid_file,
-                d_marker,
-                e_pid_file,
-            ) = self.spawn_subreaper_chain(
-                job_marker, spawn_on_marker=True, reap_children=False
-            )
-            self.assertIsNone(parent.poll(), "Der Elternprozess P lief nicht")
-
-            wrapped, state = self.pause_proc_stat_on_enumeration(
-                c_pid_file, c_marker, d_pid_file, d_marker, e_pid_file
-            )
-            real_tree_gone = vibe_chat._tree_gone
-
-            def tree_gone_hook(proc, tracker):
-                if not spawn_marker.exists():
-                    spawn_marker.write_text("spawn", encoding="utf-8")
-                    deadline = time.time() + 5
-                    while (
-                        time.time() < deadline
-                        and not c_pid_file.exists()
-                    ):
-                        time.sleep(0.01)
-                return real_tree_gone(proc, tracker)
-
-            with (
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.8),
-                mock.patch.object(
-                    vibe_chat, "_tree_gone", side_effect=tree_gone_hook
-                ),
-                mock.patch.object(
-                    vibe_chat, "_proc_stat", side_effect=wrapped
-                ),
-            ):
-                if mode == "cancel":
-                    view = vibe_chat.cancel_job(self.sid)
-                else:
-                    view = self.wait_job("error", "job.timeout", timeout=15)
-            self.assertEqual(
-                2, state["paused"],
-                "Beide Enumerations-Stufen wurden nicht pausiert: " + repr(state),
-            )
-            self.assertTrue(
-                e_pid_file.exists(),
-                "D forkte E nicht im zweiten Zombie-Enumerations-Scan",
-            )
-            if d_pid_file.exists():
-                d_pid = int(d_pid_file.read_text(encoding="utf-8"))
-            e_pid = int(e_pid_file.read_text(encoding="utf-8"))
-            self.assertEqual(expected_state, view["state"], view)
-            self.assertEqual(expected_code, view.get("code"), view)
-            self.assertIsNone(
-                parent.poll(), "Der nicht erfasste Elternprozess P wurde beendet"
-            )
-            self.wait_pid_dead_or_zombie(
-                e_pid,
-                "Das in der Zombie-Enumerations-Lücke geforkte Kind E lebte nach dem Stopp noch",
-            )
-        finally:
-            for pid in (e_pid, d_pid, c_pid):
-                if pid is not None:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Zombie-Enumerations-Lücke nötig",
-    )
-    def test_cancel_zombie_in_listdir_fork_stops_e(self):
-        """Vorbedingung: Während der Abbruch-Bestätigung forken C und D zu
-        Zombies und E, bevor ihr erster Stat als Zombie zurückkehrt.
-
-        Aktion: ``cancel_job`` aufrufen.
-
-        Erwartung: Der Auftrag endet ``cancelled``/``job.cancelled`` und E ist
-        danach tot; P lebt weiter.
-        """
-        self.assert_stop_zombie_enumeration_vanish("cancel")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Zombie-Enumerations-Lücke nötig",
-    )
-    def test_timeout_zombie_in_listdir_fork_stops_e(self):
-        """Vorbedingung: Während der Timeout-Bestätigung forken C und D zu
-        Zombies und E, bevor ihr erster Stat als Zombie zurückkehrt.
-
-        Aktion: Das Zeitlimit abwarten.
-
-        Erwartung: Der Auftrag endet ``error``/``job.timeout`` und E ist
-        danach tot; P lebt weiter.
-        """
-        self.assert_stop_zombie_enumeration_vanish("timeout")
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Token im bwrap nötig",
-    )
-    def test_sandbox_clearenv_token_survives_leader_exit_reparenting(self):
-        """Vorbedingung: Assistant-Sandbox aktiv mit Fake-bwrap, der die
-        Umgebung leert und nur ``--setenv`` anwendet. Der Führer forkt nach der
-        Persistierung per Marker ein Kind in neuer Sitzung und endet dann
-        natürlich; das Kind wird dadurch umgehängt.
-
-        Aktion: bwrap-argv und Sicht nach dem Führerende prüfen, dann das Kind
-        beenden.
-
-        Erwartung: ``VIBE_CHAT_JOB_TOKEN`` steht in ``--setenv``, das
-        umgehängte Kind erbt ihn, bleibt nach dem Führerende blockierend
-        ``running`` (kein ``done``/``job.exit``/``cancelled``) und ein
-        Ersatzstart wird abgewiesen; nach dem Ende des Kindes ``done``.
-        """
-        fake_bwrap = Path(self.tmp.name) / "fake-bwrap-clearenv"
-        fake_bwrap.write_text(
-            "#!/usr/bin/env python3\n"
-            "import os, sys\n"
-            "args = sys.argv[1:]\n"
-            "setenv = {}\n"
-            "clearenv = False\n"
-            "command = []\n"
-            "index = 0\n"
-            "while index < len(args):\n"
-            "    item = args[index]\n"
-            "    if item == '--':\n"
-            "        command = args[index + 1:]\n"
-            "        break\n"
-            "    if item == '--setenv':\n"
-            "        setenv[args[index + 1]] = args[index + 2]\n"
-            "        index += 3\n"
-            "    elif item == '--clearenv':\n"
-            "        clearenv = True\n"
-            "        index += 1\n"
-            "    elif item in ('--tmpfs', '--proc', '--dev', '--dir', '--chdir'):\n"
-            "        index += 2\n"
-            "    elif item in ('--symlink', '--ro-bind', '--bind'):\n"
-            "        index += 3\n"
-            "    else:\n"
-            "        index += 1\n"
-            "if not command:\n"
-            "    sys.exit(2)\n"
-            "if clearenv:\n"
-            "    os.environ.clear()\n"
-            "os.environ.update(setenv)\n"
-            "os.execvpe(command[0], command, os.environ)\n",
-            encoding="utf-8",
-        )
-        fake_bwrap.chmod(0o755)
-        spawn, calls, spawned, child_pid_file, marker = (
-            self.spawn_delayed_fork_tree(
-                leader_exits_after_fork=True,
-                hold_stdout=False,
-                bwrap_clear_env=True,
-            )
-        )
-        child = None
-        try:
-            with mock.patch.dict(
-                os.environ,
-                {
-                    "VIBE_ASSISTANT_SANDBOX": "on",
-                    "VIBE_BWRAP": str(fake_bwrap),
-                    "HOME": str(self.tmp.name),
-                },
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                argv = calls[0]
-                setenv = {}
-                index = 0
-                while index < len(argv):
-                    if argv[index] == "--setenv" and index + 2 < len(argv):
-                        setenv[argv[index + 1]] = argv[index + 2]
-                        index += 3
-                    else:
-                        index += 1
-                self.assertIn(
-                    "VIBE_CHAT_JOB_TOKEN",
-                    setenv,
-                    "bwrap-argv enthält kein VIBE_CHAT_JOB_TOKEN: " + repr(argv),
-                )
-                self.assertTrue(
-                    setenv["VIBE_CHAT_JOB_TOKEN"],
-                    "VIBE_CHAT_JOB_TOKEN in bwrap --setenv ist leer",
-                )
-                marker.write_text("go", encoding="utf-8")
-                deadline = time.time() + 5
-                while time.time() < deadline and not child_pid_file.exists():
-                    time.sleep(0.01)
-                self.assertTrue(
-                    child_pid_file.exists(),
-                    "Der Marker-Fork meldete kein Kind mit PID",
-                )
-                child = int(child_pid_file.read_text(encoding="utf-8"))
-                leader = spawned[0]
-                leader.wait(timeout=5)
-                self.assertEqual(0, leader.returncode)
-                self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht")
-
-                time.sleep(0.2)
-                view = vibe_chat.job_view(self.runtime, self.sid)
-                self.assertIsNotNone(view)
-                self.assertEqual("running", view["state"], view)
-                self.assertNotIn(
-                    view.get("code"),
-                    ("job.exit", "job.cancelled", "job.timeout"),
-                    view,
-                )
-                retry_spawn = FakePopen(FakeProcess())
-                with self.assertRaises(ValueError):
-                    vibe_chat.start_job(
-                        self.runtime, self.sid, "Hallo", popen=retry_spawn
-                    )
-                self.assertEqual(
-                    [], retry_spawn.calls,
-                    "Trotz lebendem umgehängtem Kind wurde gestartet",
-                )
-
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-                self.wait_pid_dead(child, "Das Kind lebte nach SIGKILL noch")
-                final = self.wait_job_condition(
-                    lambda snapshot: snapshot["state"] != "running", timeout=5
-                )
-                self.assertEqual("done", final["state"], final)
-                self.assertEqual("", final.get("code"), final)
-        finally:
-            if child is not None:
-                try:
-                    os.kill(child, signal.SIGKILL)
-                except OSError:
-                    pass
-
-    @unittest.skipUnless(
-        os.name == "posix" and Path("/proc").is_dir(),
-        "Nicht-POSIX-Simulation mit realem Prozess braucht POSIX mit /proc",
-    )
-    def test_real_pid_on_non_posix_fails_closed_without_signalling(self):
-        """Vorbedingung: Ein realer Prozess und ein fremder Prozess laufen;
-        ``vibe_chat.os.name`` wird für Start und Abbruch auf einen
-        Nicht-POSIX-Wert gesetzt.
-
-        Aktion: Auftrag starten, ``cancel_job`` aufrufen und Ersatzstart
-        versuchen.
-
-        Erwartung: Weder Führer noch fremder Prozess werden signalisiert; der
-        Auftrag bleibt blockierend ``running``/``job.stop_failed`` und der
-        Ersatzstart wird ohne Spawn abgewiesen; der reale Prozess wird im
-        ``finally`` aufgeräumt.
-        """
-        script = (
-            "import pathlib, sys, time\n"
-            "pathlib.Path(sys.argv[1]).write_text('ready')\n"
-            "while True:\n"
-            "    time.sleep(1)\n"
-        )
-        spawn, calls, spawned = self.real_script_spawn(script)
-        outsider = self.spawn_outsider()
-        proc = None
-        try:
-            with (
-                mock.patch.object(vibe_chat.os, "name", "nt"),
-                mock.patch.object(vibe_chat, "STOP_GRACE", 0.1),
-            ):
-                job = vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=spawn
-                )
-                self.assertEqual("running", job["state"], job)
-                self.assertEqual(1, len(calls))
-                proc = spawned[0]
-                view = vibe_chat.cancel_job(self.sid)
-            self.assertIsNone(
-                proc.poll(), "Der reale Führer wurde unter Nicht-POSIX signalisiert"
-            )
-            self.assertIsNone(
-                outsider.poll(), "Der fremde Prozess wurde unter Nicht-POSIX signalisiert"
-            )
-            self.assertEqual("running", view["state"], view)
-            self.assertEqual("job.stop_failed", view.get("code"), view)
-            retry_spawn = FakePopen(FakeProcess())
-            with self.assertRaises(ValueError):
-                vibe_chat.start_job(
-                    self.runtime, self.sid, "Hallo", popen=retry_spawn
-                )
-            self.assertEqual(
-                [], retry_spawn.calls,
-                "Trotz Nicht-POSIX-Führer mit realer PID wurde gestartet",
-            )
-        finally:
-            if proc is not None and proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
 
     def test_non_posix_fake_process_without_pid_still_cancels(self):
         """Vorbedingung: Ein Ersatzprozess ohne PID blockiert; ``os.name`` ist
@@ -8473,158 +3964,6 @@ class ChatJobTest(unittest.TestCase):
         )
         self.assertIsInstance(new_data.get("agent_pgid"), int, new_data)
 
-    @unittest.skipUnless(
-        os.name == "posix" and Path("/proc").is_dir(),
-        "Prozessbaum-Identität braucht POSIX mit /proc",
-    )
-    def test_orphan_agent_tree_with_live_new_session_descendant_blocks_until_gone(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag hat einen toten
-        Besitzer, toten Führer und tote Führergruppe; ein Nachfahre in einer
-        neuen Sitzung lebt aber und steht mit PID+Startzeit in ``agent_tree``.
-
-        Aktion: ``job_view`` und ``start_job`` prüfen, dann den Nachfahren
-        beenden und erneut prüfen.
-
-        Erwartung: Solange der Baum-Nachfahre lebt, bleibt der Auftrag
-        ``running`` und der Ersatzstart wird ohne Spawn abgewiesen. Danach wird
-        er als ``error``/``job.failed`` abgeglichen und ein neuer Start gelingt.
-        """
-        vibe_chat.JOBS.clear()
-        self.job_file().unlink(missing_ok=True)
-        spawn, _calls, spawned, _ready, meta = self.spawn_new_session_tree(
-            child_ignores=True, grandchild_ignores=True
-        )
-        leader = spawn(
-            ["dummy"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            start_new_session=True,
-        )
-        data = json.loads(meta.read_text(encoding="utf-8"))
-        child, grandchild = data["child"], data["grandchild"]
-        leader.kill()
-        leader.wait(timeout=5)
-        self.assertTrue(self.pid_alive(child), "Das Kind lebte nicht")
-        self.assertTrue(self.pid_alive(grandchild), "Das Enkelkind lebte nicht")
-        closed = subprocess.Popen([sys.executable, "-c", "pass"])
-        closed.wait(timeout=10)
-        old_generation = 9
-        self.write_job_file(
-            job_id="cj_baum",
-            state="running",
-            code="",
-            params={},
-            message="",
-            started=time.time(),
-            ended=0,
-            generation=old_generation,
-            owner_pid=closed.pid,
-            agent_pid=leader.pid,
-            agent_pgid=leader.pid,
-            agent_tree={
-                "reliable": True,
-                "root_pid": leader.pid,
-                "root_group": leader.pid,
-                "pids": [
-                    [child, self.proc_starttime(child)],
-                    [grandchild, self.proc_starttime(grandchild)],
-                ],
-            },
-        )
-
-        view = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(view)
-        self.assertEqual("running", view["state"], view)
-        self.assertEqual("cj_baum", view["id"], view)
-        retry_spawn = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=retry_spawn
-            )
-        self.assertEqual(
-            [], retry_spawn.calls, "Trotz lebendem Baum-Nachfahren wurde gestartet"
-        )
-
-        for pid in (grandchild, child):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        self.wait_pid_dead(child, "Das Kind lebte nach dem SIGKILL noch")
-        self.wait_pid_dead(grandchild, "Das Enkelkind lebte nach dem SIGKILL noch")
-
-        reconciled = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(reconciled)
-        self.assertEqual("error", reconciled["state"], reconciled)
-        self.assertEqual("job.failed", reconciled["code"], reconciled)
-        self.assertTrue(reconciled["message"])
-        self.assertTrue(reconciled["params"])
-
-        new_spawn = FakePopen(FakeProcess())
-        job = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=new_spawn
-        )
-        self.assertEqual(
-            1, len(new_spawn.calls), "Der neue Auftrag startete nicht einmal"
-        )
-        self.assertNotEqual("cj_baum", job["id"])
-        self.wait_state("done")
-        new_data = self.wait_persisted("done", "")
-        self.assertGreater(new_data["generation"], old_generation, new_data)
-
-    def test_orphan_unreliable_agent_tree_stays_blocking(self):
-        """Vorbedingung: Ein persistierter laufender Auftrag hat einen toten
-        Besitzer und tote Agentenfelder, aber ``agent_tree.reliable`` ist
-        ``false`` (keine vollständige Baumkenntnis).
-
-        Aktion: ``job_view`` und ``start_job`` prüfen.
-
-        Erwartung: Auch ohne bekannte lebende Baum-PIDs bleibt der Auftrag
-        ``running`` und blockiert einen Ersatzstart ohne Spawn; es gibt keinen
-        terminalen Abgleich.
-        """
-        vibe_chat.JOBS.clear()
-        self.job_file().unlink(missing_ok=True)
-        closed = subprocess.Popen([sys.executable, "-c", "pass"])
-        closed.wait(timeout=10)
-        self.write_job_file(
-            job_id="cj_unsicher",
-            state="running",
-            code="",
-            params={},
-            message="",
-            started=time.time(),
-            ended=0,
-            generation=5,
-            owner_pid=closed.pid,
-            agent_pid=closed.pid,
-            agent_pgid=closed.pid,
-            agent_tree={
-                "reliable": False,
-                "root_pid": closed.pid,
-                "root_group": closed.pid,
-                "pids": [],
-            },
-        )
-
-        view = vibe_chat.job_view(self.runtime, self.sid)
-        self.assertIsNotNone(view)
-        self.assertEqual("running", view["state"], view)
-        self.assertEqual("cj_unsicher", view["id"], view)
-        spawn = FakePopen(FakeProcess())
-        with self.assertRaises(ValueError):
-            vibe_chat.start_job(
-                self.runtime, self.sid, "Hallo", popen=spawn
-            )
-        self.assertEqual(
-            [], spawn.calls, "Trotz unsicherer Baumkenntnis wurde gestartet"
-        )
-        data = json.loads(self.job_file().read_text(encoding="utf-8"))
-        self.assertEqual("running", data.get("state"), data)
-        self.assertEqual("cj_unsicher", data.get("id"), data)
-
     def test_exec_restart_with_same_pid_and_dead_agent_is_recovered(self):
         """Vorbedingung: Ein persistierter laufender Auftrag trägt dieselbe
         (noch lebende) PID wie der Testprozess, aber eine alte
@@ -8886,8 +4225,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual(retry["id"], persisted["id"])
 
     @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
+        os.name == "posix",
+        "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_initial_persist_failure_waits_for_delayed_sigterm_exit(self):
         """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
@@ -8944,8 +4283,8 @@ class ChatJobTest(unittest.TestCase):
         self.assertEqual(retry["id"], persisted["id"])
 
     @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
+        os.name == "posix",
+        "Signalbehandlung und Eskalation brauchen POSIX",
     )
     def test_initial_persist_failure_escalates_sigterm_ignoring_process(self):
         """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
@@ -8967,7 +4306,9 @@ class ChatJobTest(unittest.TestCase):
             "    time.sleep(1)\n"
         )
         spawn, calls, spawned = self.real_script_spawn(script)
-        with self.fail_job_file_writes():
+        with self.fail_job_file_writes(), mock.patch.object(
+            vibe_chat, "STOP_GRACE", 0.1
+        ):
             job = vibe_chat.start_job(
                 self.runtime, self.sid, "Hallo", popen=spawn
             )
@@ -8977,65 +4318,6 @@ class ChatJobTest(unittest.TestCase):
         self.assertIsNotNone(
             proc.poll(),
             "Der SIGTERM-ignorierende Prozess lief nach dem Startfehler noch",
-        )
-        self.assertEqual("error", job["state"], job)
-        self.assertEqual("job.failed", job["code"], job)
-        self.assertTrue(job["message"], "Der Persistenzfehler hat keine Meldung")
-        self.assertTrue(job["params"], "Der Persistenzfehler hat keine Parameter")
-
-        vibe_chat.JOBS.clear()
-        retry_spawn = FakePopen(FakeProcess())
-        retry = vibe_chat.start_job(
-            self.runtime, self.sid, "Hallo", popen=retry_spawn
-        )
-        self.assertEqual(
-            1,
-            len(retry_spawn.calls),
-            "Der erneute Start wurde durch den fehlgeschlagenen Versuch blockiert",
-        )
-        self.assertNotEqual(job["id"], retry["id"])
-        self.wait_state("done")
-        persisted = self.wait_persisted("done", "")
-        self.assertEqual(retry["id"], persisted["id"])
-
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_initial_persist_failure_waits_for_surviving_grandchild_group(self):
-        """Vorbedingung: Der erste Schreibvorgang der ``running``-Datei
-        scheitert nach dem Spawn eines echten Gruppenführers, der ein
-        SIGTERM-trotzendes Enkelkind in derselben Prozessgruppe gestartet hat.
-        Der Führer beendet sich auf SIGTERM, das Enkelkind bleibt.
-
-        Aktion: ``start_job`` aufrufen, danach das Enkelkind und die Gruppe
-        prüfen, ``JOBS`` leeren und erneut starten.
-
-        Erwartung: Der Startfehler kehrt erst zurück, nachdem die ganze
-        Gruppe per SIGKILL beendet und bestätigt ist; das Enkelkind lebt nicht
-        mehr, ``error``/``job.failed`` wird geliefert und der Wiederholungsstart
-        gelingt und endet mit ``done``.
-        """
-        spawn, calls, spawned, _ready, child_pid_file = (
-            self.spawn_session_with_grandchild()
-        )
-        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.2), self.fail_job_file_writes():
-            job = vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
-
-        self.assertEqual(1, len(calls), "Der Start erreichte den Spawn nicht")
-        leader = spawned[0]
-        self.assertIsNotNone(
-            leader.poll(),
-            "Der Führer lief nach dem Startfehler noch",
-        )
-        grandchild = int(child_pid_file.read_text(encoding="utf-8"))
-        self.assertFalse(
-            self.pid_alive(grandchild),
-            "Das Enkelkind lebte nach dem Startfehler noch",
-        )
-        self.assertFalse(
-            self.group_alive(leader.pid),
-            "Die Prozessgruppe lebte nach dem Startfehler noch",
         )
         self.assertEqual("error", job["state"], job)
         self.assertEqual("job.failed", job["code"], job)
@@ -9071,7 +4353,9 @@ class ChatJobTest(unittest.TestCase):
         """
         proc = UnconfirmableProcess()
         spawn = FakePopen(proc)
-        with self.fail_job_file_writes():
+        with self.fail_job_file_writes(), mock.patch.object(
+            vibe_chat, "STOP_GRACE", 0.05
+        ):
             job = vibe_chat.start_job(
                 self.runtime, self.sid, "Hallo", popen=spawn
             )
@@ -9229,38 +4513,45 @@ class ChatJobTest(unittest.TestCase):
             vibe_chat.start_job(self.runtime, "c000000000000", "Hallo", popen=spawn)
         self.assertEqual([], spawn.calls)
 
-    @unittest.skipUnless(
-        linux_pidfd_tree_available(),
-        "Linux pidfd und lesbares /proc für Prozessbaum-Stopp nötig",
-    )
-    def test_stop_kills_only_the_childs_process_group(self):
-        """Vorbedingung: Ein Kindprozess und ein fremder Prozess laufen, jeder
-        in einer eigenen Sitzung und damit eigenen Prozessgruppe.
 
-        Aktion: ``_stop`` auf den Kindprozess anwenden.
+class ChatJobSourceContractTest(unittest.TestCase):
+    """Quellvertrag: Auftragsbeendigung ohne ``/proc``-Tracker und Job-Token."""
 
-        Erwartung: Das Kind endet, der fremde Prozess läuft weiter. Der Abbruch
-        trifft also gezielt die Gruppe des Kindes (GH-278-Review, Minor 3).
+    def test_no_proc_environ_tracker_or_job_token_in_sources(self):
+        """Vorbedingung: Der aktuelle Quellstand unter ``src/vibe``.
+
+        Aktion: Alle Python-Quellen auf ``/proc/<pid>/environ``-Zugriffe und
+        Job-Token-Übergabe prüfen.
+
+        Erwartung: Keine Quelle liest ``/proc/<pid>/environ`` oder verwendet
+        ``VIBE_CHAT_JOB_TOKEN``; ``vibe_chat`` und ``vibe_assistant`` tragen
+        kein ``job_token`` mehr.
         """
-        outsider = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
-            start_new_session=True,
+        offenders = []
+        for path in sorted((SRC / "vibe").rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            rel = str(path.relative_to(REPO))
+            for number, line in enumerate(text.splitlines(), 1):
+                if (
+                    "/environ" in line
+                    or '"environ"' in line
+                    or "'environ'" in line
+                    or "VIBE_CHAT_JOB_TOKEN" in line
+                ):
+                    offenders.append(rel + ":" + str(number) + ": " + line.strip())
+        self.assertEqual(
+            [],
+            offenders,
+            "Quellen lesen /proc/<pid>/environ oder tragen VIBE_CHAT_JOB_TOKEN: "
+            + repr(offenders),
         )
-        child = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
-            start_new_session=True,
-        )
-        try:
-            vibe_chat._stop(child)
-            child.wait(timeout=10)
-            self.assertIsNotNone(child.returncode, "Der Kindprozess läuft noch")
-            self.assertIsNone(
-                outsider.poll(), "Der fremde Prozess wurde mitbeendet")
-        finally:
-            for proc in (child, outsider):
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=10)
+        for name in ("vibe_chat.py", "vibe_assistant.py"):
+            text = (SRC / "vibe" / name).read_text(encoding="utf-8")
+            self.assertNotIn(
+                "job_token",
+                text,
+                name + " enthält noch die entfernte Job-Token-Übergabe",
+            )
 
 
 class ChatAvailabilityTest(unittest.TestCase):

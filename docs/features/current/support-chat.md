@@ -153,8 +153,9 @@ versioned job-file schema are documented in the ADR
   a stored opencode session. It is never written to the chat session file; only
   the caller stores messages, unchanged.
 - Only one job runs per chat session. Every job has a total timeout measured
-  from its start (not an idle timeout) and is stopped as a process tree; a
-  cancel action is available through the API and through the UI cancel button.
+  from its start (not an idle timeout) and is stopped via its job leader
+  (`bwrap` when the sandbox is active); a cancel action is available through
+  the API and through the UI cancel button.
   The timeout defaults to `JOB_TIMEOUT = 300` seconds. It can be configured
   with the environment variable `VIBE_CHAT_TIMEOUT`; valid values are positive,
   finite numbers (float parsing, surrounding whitespace tolerated), and
@@ -163,7 +164,7 @@ versioned job-file schema are documented in the ADR
   normalization `max(0.05, float(...))`. Invalid values (empty, non-numeric,
   zero, negative, NaN or infinity) are ignored and fall back to the safe
   default, so the environment can never disable the protective limit. When the
-  limit expires, the whole process tree is stopped with confirmed SIGTERM/SIGKILL
+  limit expires, the leader is stopped with confirmed SIGTERM/SIGKILL
   escalation and only then does the job end as `error`/`job.timeout` with
   `params={"seconds": ...}`; continuing a job after a timeout is deliberately
   not implemented (see Agent jobs for the stop model). `vibe ui start` (including the
@@ -184,7 +185,7 @@ versioned job-file schema are documented in the ADR
 - Job metadata (`id`, `chat`, `state`, `session`, `message`, `code`, `params`,
   `timeout`, `timeout_source`, `started`, `ended`, `generation`, `owner_pid`,
   `owner_instance`, `agent_pid`, `agent_pgid`, `progress`, `stop_reason`,
-  `agent_tree`, without process or runtime objects) is written
+  without process or runtime objects) is written
   through the shared storage layer
   (`vibe_storage.write_text(..., mode=0o600)`) to
   `<runtime>/chat/jobs/<id>.json`. `timeout_source` is `default`, `env` or
@@ -243,74 +244,39 @@ versioned job-file schema are documented in the ADR
   state and rejects a running job without spawning another process, using the
   same error as the local single-job guard. A terminal persisted job remains
   replaceable by a new job. If persisting the initial `running` record fails
-  after the spawn, the start fails closed and no monitor or watchdog thread is
-  started. The process tree is identified and persisted from job spawn, not
-  only at stop: immediately after spawning, POSIX records descendants via
-  `/proc` PPID traversal (robust `/proc/<pid>/stat` parsing with PID start
-  times) plus members of captured descendant-led groups while such a group
-  still has a live captured member. Each job also gets a random inherited
-  token: `start_job` passes `VIBE_CHAT_JOB_TOKEN` in the child environment and
-  explicitly forwards only that token through the assistant sandbox's
-  `sandbox_env`/`bwrap_argv` construction as a `--setenv` entry after
-  `--clearenv` (optional `job_token` parameter; other host variables remain
-  excluded). Every scan additionally finds same-UID processes carrying that
-  token in `/proc/<pid>/environ`; delayed forks that outlive their parent,
-  including after reparenting into a new session and inside the sandbox, are
-  added with their PID/start time while they remain observable through the
-  inherited token or captured ancestry. A descendant that clears its inherited
-  environment and leaves the captured ancestry is not discoverable by this
-  userspace mechanism. This is necessary because the
-  assistant sandbox invokes `bwrap` with
-  `--unshare-pid --die-with-parent --new-session`: the inner `opencode`
-  process gets its own session and process group, so a signal only to the
-  leader's group can miss it. The job process is spawned from a persistent
-  daemon spawn thread (`GH-566`), not from the short-lived HTTP request handler
-  thread, so `--die-with-parent` (`PR_SET_PDEATHSIG`) only fires when the
+  after the spawn, the start fails closed, stops the leader via
+  `_stop_confirmed` and starts no monitor or watchdog thread. The process is
+  spawned from a persistent daemon spawn thread (`GH-566`) with
+  `start_new_session=True`, so the `bwrap` leader is the process/session group
+  leader; `--die-with-parent` (`PR_SET_PDEATHSIG`) only fires when the
   dashboard process itself exits, not when the request that started the job
-  returns; spawn exceptions still propagate unchanged to `start_job`. A
-  `/proc` snapshot with an unreadable or
-  unparseable numeric entry (or an unreadable same-UID environ with a real
-  command line) is treated as incomplete; a root that disappears, becomes a
-  zombie or changes start time during capture marks the tracker unreliable;
-  already vanished processes, zombies and transient freshly forked pre-exec
-  children (empty cmdline/no fds) are skipped as not-yet-settled.
-  Termination is bounded and confirmed for the leader AND its process tree:
-  real captured PIDs are signalled atomically via Linux pidfd (`pidfd_open`
-  plus start-time verification before and after open, then
-  `pidfd_send_signal`), never via numeric `killpg` or check-then-`kill`; a
-  start-time mismatch or any unreliability aborts the signalling pass without
-  signalling, so a reused PID/PGID cannot hit a foreign process. The tree is
-  re-scanned while members live, polled against a monotonic grace timeout
-  after SIGTERM, escalated to SIGKILL, and polled again; zombie-aware
-  confirmation requires two consecutive clean passes: each verifies tracked
-  PIDs are gone, performs a fresh token/PPID scan and rechecks. Any same-UID
-  process from the snapshot that vanishes (disappears, becomes a zombie or
-  changes start time) during a token scan invalidates the pass regardless of
-  its parent and forces another scan; the bounded retry fails closed as
-  blocking when churn persists. Leader exit alone is not success while tree
-  members survive; natural monitor completion and monitor output-stream
-  errors wait for that confirmed tree-gone check (stream errors finalize
-  `job.failed` only then), and an unreliable tracker stays non-terminal
-  instead of claiming `done`, `job.exit` or `job.failed`. If complete tree
-  membership cannot be established (leader missing/zombie at capture, `/proc`
-  or pidfd unavailable/unreadable, partial `/proc` read error, unresolved
-  churn, or an identity conflict), the operation fails closed: it stays
-  non-terminal and blocking rather than claiming a confirmed stop. Because
-  kernel namespace/cgroup containment is not available in this environment,
-  this confirmation is userspace `/proc`-based; persistent ambiguity remains
-  blocking rather than terminal. Before every signal the refreshed
-  tree identity and stop state must be persisted; a failed write aborts the
-  stop before any signal and leaves the job visibly blocking
-  (`job.stop_failed`). Only after confirmed tree stop does the local job
-  become terminal `error`/`job.failed` with message and parameters (and a
-  best-effort terminal write avoids a lingering running file), so the next
-  start can retry. If termination cannot be confirmed, the local job stays
-  `running` (blocking, without a retryable `job.failed`), and a subsequent
-  start is rejected. Fake handles without PIDs keep the handle-only
-  `terminate`/`kill` path; real PIDs on non-POSIX systems or without pidfd
-  receive no signals and fail closed as blocking. On filesystems without
-  working `flock`, this serialization is best effort like the rest of
-  `vibe_storage`.
+  returns, and spawn exceptions still propagate unchanged to `start_job`. Stop
+  is leader-based: `_signal_leader` sends SIGTERM (then SIGKILL after the
+  bounded grace) to the `bwrap` leader through its process handle
+  (`terminate()`/`kill()`, with a POSIX `os.kill` fallback only when no handle
+  method exists), and `_wait_leader` confirms the leader's exit with
+  `wait(timeout=...)`, reaping the child. `_stop_confirmed` escalates once
+  after the grace period. On the sandbox path, `bwrap --unshare-pid
+  --die-with-parent --new-session` keeps the job in a PID namespace; when the
+  leader (PID 1 of the namespace) dies, the kernel ends the remaining processes
+  in that namespace, so no userspace process-tree enumeration, pidfd
+  signalling, `/proc/<pid>/environ` token scan or job token is used. Popen
+  inherits the normal environment and no job token is passed to the sandbox.
+  Without the sandbox, descendant containment is a non-goal of this stop path
+  (follow-up R-2). Natural monitor completion calls `_wait(proc)` and finalizes
+  `done`, `job.exit` or `job.failed` only after the leader exited; there is no
+  tree-gone wait loop. Stream errors also wait for the leader exit and then
+  finalize `job.failed`. If the leader exit cannot be confirmed, the job stays
+  non-terminal and blocking rather than claiming a terminal stop. Before every
+  stop signal the stop state (`stop_reason`) must be persisted; a failed write
+  aborts the stop before any signal and leaves the job visibly blocking
+  (`job.stop_failed`). Only after a confirmed leader stop does the local job
+  become terminal with message and parameters (and a best-effort terminal
+  write avoids a lingering running file), so the next start can retry. If
+  termination cannot be confirmed, the local job stays `running` (blocking,
+  without a retryable `job.failed`), and a subsequent start is rejected. On
+  filesystems without working `flock`, this serialization is best effort like
+  the rest of `vibe_storage`.
 - Orphan recovery uses both the owner identity and the agent child. A persisted
   `running` job whose `owner_instance` equals the current process image is
   never reconciled and keeps blocking. A different nonempty `owner_instance`
@@ -332,39 +298,27 @@ versioned job-file schema are documented in the ADR
   `wait()`, while a surviving group member blocks replacement until it exits.
   `job_view` never terminates a surviving child. A legacy `running` job with
   missing/unknown owner (`owner_pid` 0 or still alive) also remains `running`
-  and blocking. New job records carry `stop_reason` and a persisted
-  `agent_tree` (`reliable`, `root_pid`, `root_group`, `pids` as
-  `[pid, starttime]` pairs plus the inherited job `token`), written already at
-  spawn and refreshed before any stop signal. Orphan recovery keeps a
-  `running` record blocking whenever that tree is unreliable, the key is
-  present but null/invalid, any listed PID with matching start time still
-  lives, or the job token still appears in a same-UID process environment; a
-  record with a nonempty `stop_reason` but no usable tree also stays blocking.
-  Only legacy records without the `agent_tree` key and without a stop reason
-  keep the old leader/group-only recovery. This keeps a second process from
-  reconciling and starting a replacement while a tracked or token-bearing
-  new-session descendant of the old job is still observable, including a
-  delayed fork that appeared after the persisted snapshot and owner loss
-  before any stop request. It does not cover a descendant that cleared its
-  inherited token and left captured ancestry; confirmation remains a bounded
-  userspace `/proc` check rather than kernel-enforced containment.
-- Cancellation and timeout use the same confirmed tree termination. Both
-  atomically record a stop reason (`cancel` or `timeout`) under `JOBS_LOCK`
-  before any signal, so the monitor cannot finish the job early as `done` or
-  `job.exit`, and late output/session/progress events after the stop was
-  requested are neither persisted nor appended to the transcript. Only after
-  `_stop_confirmed` confirms the leader and the whole captured tree are gone
-  does the job become `cancelled`/`job.cancelled` (cancel) or
-  `error`/`job.timeout` (timeout). If termination cannot be confirmed, the job
-  stays `running` and blocking and exposes the failed stop as
-  `code="job.stop_failed"`, a non-empty message and
+  and blocking. New job records carry `stop_reason`; there is no persisted
+  `agent_tree`. Orphan recovery therefore uses the owner identity and the
+  leader/group liveness check (`_agent_alive`) only: a running record of a gone
+  owner is reconciled only when `agent_pid`/`agent_pgid` no longer show a live
+  agent. This is bounded by PID/PGID reuse, as noted above.
+- Cancellation and timeout use the same leader stop. Both atomically record a
+  stop reason (`cancel` or `timeout`) under `JOBS_LOCK` before any signal, so
+  the monitor cannot finish the job early as `done` or `job.exit`, and late
+  output/session/progress events after the stop was requested are neither
+  persisted nor appended to the transcript. Only after `_stop_confirmed`
+  confirms the leader exited (via `wait()`, reaping it) does the job become
+  `cancelled`/`job.cancelled` (cancel) or `error`/`job.timeout` (timeout). If
+  termination cannot be confirmed, the job stays `running` and blocking and
+  exposes the failed stop as `code="job.stop_failed"`, a non-empty message and
   `params={"reason": "cancel"|"timeout"}` in the public view and persisted
   record; no terminal `job.cancelled` or `job.timeout` is persisted, and
   replacement starts are rejected without spawning. A cancel request for a
   locally running job remains retryable and can take over an inactive failed
-  timeout stop; a watcher finalizes a later confirmed exit according to the
-  stored stop reason (only for a reliable tracker), even if the monitor thread
-  already exited during the active stop. The session-capture write is
+  timeout stop; a watcher finalizes a later confirmed leader exit according to
+  the stored stop reason, even if the monitor thread already exited during the
+  active stop. The session-capture write is
   serialized under `JOBS_LOCK` with the stop check, so a late `session` event
   cannot overwrite the stored opencode session after cancel/timeout returned.
   Live process ownership remains with the starting process: a restarted or other
@@ -494,11 +448,13 @@ versioned job-file schema are documented in the ADR
   and blocking and is not cancellable from this dashboard (GH-472 ownership
   limit, see Agent jobs). A stop that cannot be confirmed keeps the job
   `running` and blocking with `job.stop_failed`, so no replacement job starts
-  on the same session while an old process might live. The tree stop relies on
-  Linux `/proc` and pidfd; where those are unavailable for a real process PID
-  the stop fails closed and stays blocking instead of claiming a terminal
-  state. A failed reliable stop leaves a daemon watcher polling until the tree
-  disappears or the job becomes terminal.
+  on the same session while an old leader might live. Stop confirmation uses
+  the `bwrap` leader's `wait()` and, on the sandbox path, kernel PID-namespace
+  termination; there is no userspace `/proc` or pidfd process-tree tracker, and
+  containment without the sandbox is a non-goal (R-2). If the leader exit
+  cannot be confirmed the job stays blocking instead of claiming a terminal
+  state. A failed stop leaves a daemon watcher polling until the leader exits
+  or the job becomes terminal.
 - Chat session and job files are written through the shared storage layer,
   which requests atomic replacement and owner-only permissions (`0600`); actual
   enforcement depends on the filesystem and is not guaranteed on FUSE/NTFS.
@@ -609,3 +565,8 @@ versioned job-file schema are documented in the ADR
   the six logical states and allowed transitions (`running`, `stopping`,
   `done`, `error`, `cancelled`, `stop_failed`) and schema version 1 of
   `chat/jobs/<sid>.json`. No code changed in this package.
+- `GH-569` replaces the userspace `/proc` process-tree tracker on the sandbox
+  path with leader-based stop and kernel PID-namespace termination: SIGTERM/
+  SIGKILL to the `bwrap` leader and confirmation via `wait()`, no pidfd or
+  `/proc/<pid>/environ` token scan, no `agent_tree` job field and no job token
+  propagation; containment without the sandbox remains a follow-up (R-2).

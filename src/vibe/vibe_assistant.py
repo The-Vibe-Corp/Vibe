@@ -409,14 +409,7 @@ def command_env(paths=None, environ=None, runtime=None, scratch=None):
     }
 
 
-def _job_token_value(job_token):
-    """Sicherer, nichtleerer String-Token oder ``""`` für ungültige Eingaben."""
-    if not isinstance(job_token, str):
-        return ""
-    return job_token if job_token.strip() else ""
-
-
-def sandbox_env(paths=None, environ=None, runtime=None, scratch=None, job_token=None):
+def sandbox_env(paths=None, environ=None, runtime=None, scratch=None):
     """Kontrollierte Kindumgebung: fester Grundstock statt des Host-Environments.
 
     Host-Zugangsdaten (Provider-Schlüssel, ``OPENCODE_PASSWORD``,
@@ -424,8 +417,7 @@ def sandbox_env(paths=None, environ=None, runtime=None, scratch=None, job_token=
     werden nur der sichere ``PATH``, Sprach-/Terminalvariablen, die
     Standard-Proxyvariablen (:data:`PROXY_ENV_KEYS`, getrimmt und nur wenn
     nicht leer) und die sandbox-lokalen Vibe-Pfade aus :func:`command_env`.
-    Proxywerte werden nicht ausgegeben. Ein explizit übergebener Job-Token
-    wird als einziger auftragsspezifischer Wert ergänzt.
+    Proxywerte werden nicht ausgegeben.
     """
     environ = _environ(environ)
     values = command_env(paths=paths, environ=environ, runtime=runtime, scratch=scratch)
@@ -435,9 +427,6 @@ def sandbox_env(paths=None, environ=None, runtime=None, scratch=None, job_token=
         value = str(environ.get(key) or "").strip()
         if value:
             values[key] = value
-    token = _job_token_value(job_token)
-    if token:
-        values["VIBE_CHAT_JOB_TOKEN"] = token
     return values
 
 
@@ -473,7 +462,6 @@ def bwrap_argv(
     scratch=None,
     chdir=None,
     unshare_net=None,
-    job_token=None,
 ):
     """Baut die deterministische bubblewrap-Argumentliste; fail closed."""
     command = list(command)
@@ -535,7 +523,6 @@ def bwrap_argv(
         environ=environ,
         runtime=runtime_path,
         scratch=scratch_path,
-        job_token=job_token,
     ).items():
         argv += ["--setenv", key, value]
     argv += ["--"] + command
@@ -651,7 +638,6 @@ def run(
     scratch=None,
     chdir=None,
     unshare_net=None,
-    job_token=None,
 ):
     """Startet den Befehl in der Sandbox über ``os.execvpe``; 2 bei Fehlern."""
     command = list(command)
@@ -686,7 +672,6 @@ def run(
             scratch=scratch,
             chdir=chdir,
             unshare_net=unshare_net,
-            job_token=job_token,
         )
     except ValueError as error:
         print(str(error), file=sys.stderr)
@@ -716,7 +701,6 @@ def wrap(
     runtime=None,
     scratch=None,
     unshare_net=None,
-    job_token=None,
 ):
     """Sandbox-argv bei aktiver Sandbox, sonst die unveränderte Eingabe.
 
@@ -744,5 +728,4 @@ def wrap(
         scratch=scratch,
         chdir=cwd,
         unshare_net=unshare_net,
-        job_token=job_token,
     )

@@ -305,6 +305,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-547.md](GH-547.md) — Home view renders project content without waiting for setup probes; guide card and fresh-install redirect follow asynchronously
 - [GH-566.md](GH-566.md) — chat jobs no longer die with exit `-9` when the starting HTTP request thread ends
 - [GH-568.md](GH-568.md) — ADR for the chat job lifecycle: state machine, transitions, job-file schema and operating assumptions
+- [GH-569.md](GH-569.md) — kernel-based chat job stop via the bwrap leader and PID namespace instead of the `/proc` process-tree tracker
 
 ### Cross-cutting and internal work
 
