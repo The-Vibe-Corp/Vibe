@@ -49,10 +49,11 @@ job with a new ID and a new generation. It is not a reattach of the old job.
 
 Consequences:
 
-- The timeout path runs the same confirmed process-tree stop as cancel. Only
-  after the tree is confirmed gone does the job become `error`/`job.timeout`;
-  if confirmation fails, the job stays on the `stop_failed` path (see state
-  model) and blocks a replacement start instead of claiming a terminal state.
+- The timeout path runs the same confirmed leader stop as cancel (with kernel
+  PID-namespace termination on the sandbox path). Only after the leader's exit
+  is confirmed does the job become `error`/`job.timeout`; if confirmation
+  fails, the job stays on the `stop_failed` path (see state model) and blocks a
+  replacement start instead of claiming a terminal state.
 - Late text, tool, progress and session events after the stop was requested
   are discarded and never reach the transcript, the job file or a terminal
   state.
@@ -79,8 +80,8 @@ Consequences:
   separate runtime directory.
 - A restarted or fresh process can read persisted terminal states and
   reconcile an orphaned `running` record (to `error`/`job.failed`) only when
-  the old owner image is gone and the agent tree is confirmed gone; otherwise
-  the record stays `running` and blocks replacement.
+  the old owner image is gone and the agent leader/group is confirmed gone;
+  otherwise the record stays `running` and blocks replacement.
 - Live progress, polling and cancellation belong to the owning dashboard
   (`can_cancel` is true only for a locally owned `running` job). A recovered
   `running` job of another or older process is not cancellable from another
@@ -116,10 +117,10 @@ work directory and existing project ticket stores) with network shared by
 default (`VIBE_ASSISTANT_NETWORK=isolated` adds `--unshare-net`), not full
 isolation. Reads and network are not restricted; atomic replacement, `0600`
 modes and file locks depend on filesystem support (best effort on FUSE/NTFS);
-process-tree stop is userspace `/proc`/pidfd confirmation and can remain
-unconfirmed (`stop_failed`); a descendant that clears its inherited
-environment and leaves the captured ancestry cannot be found by the token
-scan.
+stop confirmation is the sandbox leader's `wait()` and can remain unconfirmed
+(`stop_failed`), while on the sandbox path the `bwrap` PID namespace cleans up
+remaining processes when the leader dies; without the sandbox, descendant
+containment is a non-goal (R-2).
 
 Consequences:
 
@@ -131,6 +132,12 @@ Consequences:
 - Security guarantees are conditional; callers must not treat the sandbox as
   mandatory containment. The fail-closed `on` mode is the opt-in for strict
   deployments.
+- Follow-up R-1 (`GH-569`) replaces the userspace `/proc` process-tree tracker
+  on the sandbox path with leader-based stop and kernel PID-namespace
+  termination: SIGTERM/SIGKILL to the `bwrap` leader through its handle,
+  confirmation via the leader's `wait()`, no pidfd enumeration, no
+  `/proc/<pid>/environ` token scan, no job token and no persisted `agent_tree`
+  field.
 
 ### D4 — Timeout is a total limit from job start, not an idle timeout
 
@@ -163,12 +170,12 @@ The lifecycle has six logical states:
 
 | State | Meaning | Persisted projection in `chat/jobs/<sid>.json` | Terminal |
 | --- | --- | --- | --- |
-| `running` | Process started, no stop requested or a natural end is waiting for confirmed tree-gone. | `state="running"`, `stop_reason=""`, `code` not `job.stop_failed` | no |
+| `running` | Process started, no stop requested or a natural end is waiting for confirmed leader exit. | `state="running"`, `stop_reason=""`, `code` not `job.stop_failed` | no |
 | `stopping` | A stop (`cancel` or `timeout`) was recorded and its execution/confirmation is in progress in the owning process. | `state="running"`, `stop_reason="cancel"\|"timeout"`; `code` may still show `job.stop_failed` during a retry | no |
-| `stop_failed` | A stop was requested but could not be confirmed or persisted; descendants may still be alive. Blocks replacement. | `state="running"`, `stop_reason="cancel"\|"timeout"`, `code="job.stop_failed"`, `params={"reason": …}` | no |
-| `done` | Natural completion: exit code 0, no stream error, no stop pending, tree confirmed gone. | `state="done"`, `code=""` | yes |
+| `stop_failed` | A stop was requested but could not be confirmed or persisted; the leader may still be alive. Blocks replacement. | `state="running"`, `stop_reason="cancel"\|"timeout"`, `code="job.stop_failed"`, `params={"reason": …}` | no |
+| `done` | Natural completion: exit code 0, no stream error, no stop pending, leader exited. | `state="done"`, `code=""` | yes |
 | `error` | Start failure, non-zero exit (`job.exit`), stream failure (`job.failed`), confirmed timeout (`job.timeout`) or orphan reconciliation (`job.failed`). | `state="error"`, `code` set | yes |
-| `cancelled` | Cancel requested and tree stop confirmed. | `state="cancelled"`, `code="job.cancelled"` | yes |
+| `cancelled` | Cancel requested and leader stop confirmed. | `state="cancelled"`, `code="job.cancelled"` | yes |
 
 `stopping` and `stop_failed` are logical states of the running job. The job
 file keeps `state="running"` for both because the persisted `state` field is
@@ -176,10 +183,9 @@ the compatibility projection used by readers and the UI; the stop state is
 derived from `stop_reason` and `code`/`params`. Process-local flags
 (`stop_active`, `stop_persist_failed`, `cancel_pending`, `cancelled`) are not
 persisted and only coordinate the owning process. On the normal terminal
-transitions (`_finish`, T6–T8/T10/T11) the writer clears `stop_reason` to `""`
-and `agent_tree` to `null`; T2 writes `agent_tree: null`, while T3 and the
-orphan reconciliation rows T9/T15 may persist the last parsed tree (T15 also
-preserves a read `stop_reason`).
+transitions (`_finish`, T6–T8/T10/T11) the writer clears `stop_reason` to `""`;
+T2 writes `""`, while the orphan reconciliation rows T9/T15 may preserve a read
+`stop_reason` (T15). There is no persisted `agent_tree` field (`GH-569`).
 
 ### Allowed transitions
 
@@ -189,21 +195,21 @@ forbidden.
 
 | ID | From | To | Trigger / precondition | Code path (`src/vibe/vibe_chat.py`) | Persisted result |
 | --- | --- | --- | --- | --- | --- |
-| T1 | new | `running` | `start_job` accepted (session exists, no running job for the session), process spawned; initial record persisted. If persistence fails and the tree is not confirmed gone, the job stays locally `running` and blocking without a file and without monitor/watchdog threads. | `start_job` job creation + `_persist_job`; `_stop_confirmed` branch for unconfirmed persistence failure | `state="running"`, `generation` assigned, `owner_pid`, `owner_instance`, `agent_pid`, `agent_pgid`, `agent_tree` written |
+| T1 | new | `running` | `start_job` accepted (session exists, no running job for the session), process spawned; initial record persisted. If persistence fails and the leader is not confirmed gone, the job stays locally `running` and blocking without a file and without monitor/watchdog threads. | `start_job` job creation + `_persist_job`; `_stop_confirmed` branch for unconfirmed persistence failure | `state="running"`, `generation` assigned, `owner_pid`, `owner_instance`, `agent_pid`, `agent_pgid` written |
 | T2 | new | `error` | `OSError`/`ValueError` from sandbox/argv or `_spawn` before a running state is published (includes explicit `on` sandbox without `bwrap`). Other spawn exceptions propagate unchanged and publish no job state. | `start_job` `except (OSError, ValueError)` branch (`job.failed`) | `state="error"`, `code="job.failed"`, `params={"detail": …}`, `ended` set |
-| T3 | new | `error` | Initial `running` persistence fails and the spawned tree is confirmed gone. | `start_job` `if not persisted` + `_stop_confirmed` branch (`job.failed`) | `state="error"`, `code="job.failed"`, `params={"detail": "persist failed"}` |
-| T4 | `running` | `stopping` | Stop requested by `cancel_job` or `_watchdog` timeout expiry; `_acquire_stop` records `stop_reason` and persists the refreshed tree. (`_monitor` and `_watch_failed_stop` only retry an already recorded stop, which is T13.) | `_acquire_stop` → `_persist_stop_locked` (success) | `state` stays `"running"`, `stop_reason` set, `agent_tree` refreshed |
+| T3 | new | `error` | Initial `running` persistence fails and the spawned leader is confirmed gone. | `start_job` `if not persisted` + `_stop_confirmed` branch (`job.failed`) | `state="error"`, `code="job.failed"`, `params={"detail": "persist failed"}` |
+| T4 | `running` | `stopping` | Stop requested by `cancel_job` or `_watchdog` timeout expiry; `_acquire_stop` records `stop_reason` and persists it before any signal. (`_monitor` and `_watch_failed_stop` only retry an already recorded stop, which is T13.) | `_acquire_stop` → `_persist_job` (success) | `state` stays `"running"`, `stop_reason` set |
 | T5 | `running` | `stop_failed` | `_acquire_stop` cannot persist the stop state before any signal. | `_acquire_stop` (`not persisted`) → `_stop_failed_fields_locked` | `state="running"`, `code="job.stop_failed"`, `params={"reason": …}` (local only if persistence failed) |
-| T6 | `running` | `done` | Leader exited with code 0, no stream error, no stop pending, tree confirmed gone. | `_monitor` → `_finish(job, "done", "")` | `state="done"`, `code=""`, `ended` set |
-| T7 | `running` | `error` | Leader exited non-zero, no stream error, no stop pending, tree confirmed gone. | `_monitor` → `_finish(..., code="job.exit", params={"code": …})` | `state="error"`, `code="job.exit"`, `ended` set |
-| T8 | `running` | `error` | Stream error and tree confirmed gone, no stop pending. | `_monitor` → `_finish(..., code="job.failed", params={"detail": …})` | `state="error"`, `code="job.failed"`, `ended` set |
-| T9 | `running` | `error` | Orphan reconciliation on read: persisted `running` record of another/dead owner image, no `stop_reason`, agent/tree confirmed gone (reliable tree or legacy leader/group check). `_reconcile_orphan` computes a terminal record; write acceptance decides durability (see persistence-failure invariants). | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written. If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
-| T10 | `stopping` | `cancelled` | Cancel stop confirmed: leader and captured tree gone (two clean passes), stop reason is `cancel`. | `_run_owned_stop` → `_finish_stop("cancel")` → `_finish(..., "cancelled", code="job.cancelled", allow_pending=True)` | `state="cancelled"`, `code="job.cancelled"`, `ended` set |
-| T11 | `stopping` | `error` | Timeout stop confirmed: leader and captured tree gone, stop reason is `timeout`. | `_run_owned_stop` → `_finish_stop("timeout")` → `_finish(..., "error", code="job.timeout", allow_pending=True)` | `state="error"`, `code="job.timeout"`, `params={"seconds": …}`, `ended` set |
-| T12 | `stopping` | `stop_failed` | Stop not confirmed (unreliable tracker, live/unproven tree, missing `/proc` or pidfd, churn) or stop persistence fails during execution (`_run_owned_stop`/`sync_tracker`/`_mark_stop_failed`). | `_run_owned_stop` failure → `_mark_stop_failed`; `_watch_failed_stop` starts only for a reliable tracker | `state="running"`, `code="job.stop_failed"`, `params={"reason": …}` (local only if persistence failed) |
-| T13 | `stop_failed` | `stopping` | Retry/takeover: cancel takes over an inactive failed timeout stop (reason becomes `cancel`), cancel retries a failed cancel stop, or the watcher retries after a confirmed tree-gone; `_acquire_stop` persists the stop. | `cancel_job` / `_monitor` / `_watch_failed_stop` → `_acquire_stop` (success) | `state` stays `"running"`, `stop_reason` set, stop persistence refreshed |
+| T6 | `running` | `done` | Leader exited (confirmed via `wait()`) with code 0, no stream error, no stop pending. | `_monitor` → `_finish(job, "done", "")` | `state="done"`, `code=""`, `ended` set |
+| T7 | `running` | `error` | Leader exited non-zero, no stream error, no stop pending. | `_monitor` → `_finish(..., code="job.exit", params={"code": …})` | `state="error"`, `code="job.exit"`, `ended` set |
+| T8 | `running` | `error` | Stream error and leader exited, no stop pending. | `_monitor` → `_finish(..., code="job.failed", params={"detail": …})` | `state="error"`, `code="job.failed"`, `ended` set |
+| T9 | `running` | `error` | Orphan reconciliation on read: persisted `running` record of another/dead owner image, no `stop_reason`, agent leader/group confirmed gone (`_agent_alive`). `_reconcile_orphan` computes a terminal record; write acceptance decides durability (see persistence-failure invariants). | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written. If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
+| T10 | `stopping` | `cancelled` | Cancel stop confirmed: leader exit confirmed via `wait()`, stop reason is `cancel`. | `_run_owned_stop` → `_finish_stop("cancel")` → `_finish(..., "cancelled", code="job.cancelled", allow_pending=True)` | `state="cancelled"`, `code="job.cancelled"`, `ended` set |
+| T11 | `stopping` | `error` | Timeout stop confirmed: leader exit confirmed via `wait()`, stop reason is `timeout`. | `_run_owned_stop` → `_finish_stop("timeout")` → `_finish(..., "error", code="job.timeout", allow_pending=True)` | `state="error"`, `code="job.timeout"`, `params={"seconds": …}`, `ended` set |
+| T12 | `stopping` | `stop_failed` | Stop not confirmed (`_stop_confirmed` returns false: leader still alive after SIGTERM/SIGKILL and bounded wait) or stop persistence fails during execution. | `_run_owned_stop` failure → `_mark_stop_failed`; `_watch_failed_stop` observes a later leader exit | `state="running"`, `code="job.stop_failed"`, `params={"reason": …}` (local only if persistence failed) |
+| T13 | `stop_failed` | `stopping` | Retry/takeover: cancel takes over an inactive failed timeout stop (reason becomes `cancel`), cancel retries a failed cancel stop, or the watcher retries after the leader exits (`_process_exited`); `_acquire_stop` persists the stop. | `cancel_job` / `_monitor` / `_watch_failed_stop` → `_acquire_stop` (success) | `state` stays `"running"`, `stop_reason` set, stop persistence refreshed |
 | T14 | `stop_failed` | `stop_failed` | Retry/takeover cannot persist the stop state. | `_acquire_stop` (`not persisted`) → `_stop_failed_fields_locked` | stays `state="running"`, `code="job.stop_failed"` |
-| T15 | `stopping` / `stop_failed` | `error` | Orphan reconciliation on read: persisted `running` record with `stop_reason` of another/dead owner image, a reliable tree with no live PID/token, no live agent leader/group. `_reconcile_orphan` computes a terminal record; write acceptance decides durability. An unreliable or explicit-null/invalid tree stays blocking. | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written (the read `stop_reason` and `agent_tree` are preserved in that record). If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
+| T15 | `stopping` / `stop_failed` | `error` | Orphan reconciliation on read: persisted `running` record with `stop_reason` of another/dead owner image and no live agent leader/group. `_reconcile_orphan` computes a terminal record; write acceptance decides durability. | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written (the read `stop_reason` is preserved in that record). If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
 
 ### Diagram
 
@@ -213,7 +219,7 @@ stateDiagram-v2
     [*] --> error : T2 start failure / T3 persist failure + confirmed stop
     running --> stopping : T4 stop request persisted
     running --> stop_failed : T5 stop persistence failed
-    running --> done : T6 exit 0, tree gone
+    running --> done : T6 exit 0
     running --> error : T7 exit != 0 / T8 stream error / T9 orphan
     stopping --> cancelled : T10 cancel confirmed
     stopping --> error : T11 timeout confirmed
@@ -250,10 +256,10 @@ stateDiagram-v2
 - **Unconfirmed stop blocks replacement:** `stop_failed` stays `running` in
   the job file and `_running_job` rejects a new start for the session until a
   confirmed transition (T10, T11, T15) or a new process image reconciles a
-  verified tree-gone state.
-- **Natural end waits for tree-gone:** if the leader exited but the captured
-  tree is not proven gone (or the tracker is unreliable), the job stays
-  `running` without a terminal state; there is no terminal row for it.
+  verified leader-gone state.
+- **Natural end waits for leader exit:** if the leader exit cannot be
+  confirmed, the job stays `running` without a terminal state; there is no
+  terminal row for it.
 - **Cancel during an active stop** does not change the outcome of the
   running stop; cancel can only take over an inactive failed stop (T13).
 - **Stop/start persistence failures:** a failed stop persistence before any
@@ -261,10 +267,9 @@ stateDiagram-v2
   an initial-start persistence failure results in T3 when the stop is
   confirmed or in a locally blocking `running` job without a file when it is
   not (T1 note). On the stop paths (T4/T5/T12–T14) no signal is sent unless
-  the refreshed stop state was persisted (`_acquire_stop`/`sync_tracker`/
-  `_run_owned_stop` gate signalling on persistence); the T3 fail-closed
-  cleanup and the rejected-start cleanup after a spawn race signal only that
-  freshly spawned process without a persisted job state.
+  the stop state was persisted by `_acquire_stop`; the T3 fail-closed cleanup
+  and the rejected-start cleanup after a spawn race signal only that freshly
+  spawned process without a persisted job state.
 - **Terminal persistence is best effort:** `_finish` sets the terminal state
   in memory and persists it best-effort. If that write is rejected or fails,
   the owning process still reports the terminal state locally while a fresh
@@ -319,13 +324,13 @@ partial files.
 | `agent_pgid` | integer | yes | `0` | Leader process group (POSIX), fallback PID, `0` if unavailable. |
 | `progress` | object or `null` | yes (written) | `null` | `{"tool": <normalized string ≤ 80 chars>, "at": <epoch seconds>}`. A non-object value or a missing/non-string/empty `tool` reads as `null`; with a valid `tool`, a missing or invalid `at` becomes `0.0`. Tool arguments/results are never stored. |
 | `stop_reason` | string | yes | `""` | `""`, `cancel` or `timeout`; any other value reads as `""`. Set before any stop signal. `_finish` clears it to `""` on T6–T8/T10/T11; T15 orphan reconciliation preserves the read value, and T2/T3 start failures have `""`. |
-| `agent_tree` | object or `null` | yes (written) | key absent (legacy) | `{"reliable": bool, "root_pid": int, "root_group": int, "token": str, "pids": [[pid, starttime|null], …]}`. Written at spawn and refreshed before every stop signal. `_finish` clears it to `null` on T6–T8/T10/T11; T2 writes `null` (no tracker), while T3 and T9/T15 may write the last parsed tree. **Key presence is significant:** an absent key marks a legacy record; a present `null` or invalid object is a declared-but-unusable tree and stays blocking in orphan reconciliation. Invalid entries force `reliable=false`. |
+
+The former `agent_tree` field was dropped in `GH-569`; readers ignore it as an
+unknown extra field.
 
 Process-local fields that are **never** written to the job file: `proc`,
-`job_token`, `cancelled`, `cancel_pending`, `stop_active`, `stop_persist_failed`,
-`stop_token`, `stop_tracker`, `runtime`, and the public view field `can_cancel`.
-`_agent_tree_present` is a read-only marker added by `_read_job` to remember
-whether the `agent_tree` key existed; it is never written back.
+`cancelled`, `cancel_pending`, `stop_active`, `stop_persist_failed`,
+`stop_token`, `runtime`, and the public view field `can_cancel`.
 
 ### Example (terminal timeout)
 
@@ -348,8 +353,7 @@ whether the `agent_tree` key existed; it is never written back.
  "agent_pid": 1250,
  "agent_pgid": 1250,
  "progress": {"tool": "read", "at": 1798761650.0},
- "stop_reason": "",
- "agent_tree": null
+ "stop_reason": ""
 }
 ```
 
@@ -386,7 +390,8 @@ whether the `agent_tree` key existed; it is never written back.
   documented migration.
 - Parallel dashboards, job continuation after timeout, mandatory sandboxing
   or idle timeouts are not supported and need their own ADR and ticket.
-- The existing limitations remain: `/proc`-based stop confirmation is best
-  effort and can stay blocking; a descendant that clears its token and leaves
-  the captured ancestry is outside discoverability; second-dashboard
-  visibility remains a recorded known issue.
+- The existing limitations remain: leader-based stop confirmation via `wait()`
+  is best effort and can stay blocking; on the sandbox path kernel
+  PID-namespace termination cleans up descendants, while containment without
+  the sandbox is a non-goal (R-2); orphan reconciliation remains bounded by
+  PID/PGID reuse; second-dashboard visibility remains a recorded known issue.

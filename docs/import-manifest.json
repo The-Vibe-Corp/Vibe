@@ -1,6 +1,25 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-569",
+   "dateien": [
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_assistant.py",
+    "tests/unit/test_chat.py",
+    "docs/features/current/support-chat.md",
+    "docs/adr/chat-job-lifecycle.md",
+    "docs/features/GH-569.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-569-review-1.md",
+    "docs/reviews/GH-569-review-2.md",
+    "docs/reviews/GH-569-review-3.md",
+    "docs/reviews/GH-569-review-4.md"
+   ],
+   "datum": "2027-01-02",
+   "grund": "GH-569 (R-1 Kernel-basierte Beendigung statt /proc-Tracker im Sandbox-Pfad): src/vibe/vibe_chat.py startet den Job weiterhin mit start_new_session=True im dauerhaften Spawn-Thread, beendet aber nur noch den bwrap-Fuehrer per SIGTERM/SIGKILL ueber sein Prozesshandle und bestaetigt das Ende per wait(timeout=...); der Kernel beendet ueber bwrap --unshare-pid --die-with-parent den Rest des PID-Namespace. Entfernt wurden _proc_table, _scan_tree, _tree_gone, _agent_tree_has_live_pid, _signal_tree, saemtliche Tracker-/pidfd-/Zombie-/Churn-/Token-Helfer, das persistierte Feld agent_tree, job_token/VIBE_CHAT_JOB_TOKEN sowie jeder /proc/<pid>/environ-Zugriff. Cancel/Timeout werden erst nach bestaetigtem Fuehrerende terminal (cancelled/job.cancelled bzw. error/job.timeout), Ersatzstarts bleiben waehrend lebendem Altfuehrer blockiert, unbestaetigte Stopps bleiben running/job.stop_failed; Orphan-Reconciliation nutzt nur Besitzeridentitaet und zombie-bewusste Fuehrer-/Gruppenpruefung. src/vibe/vibe_assistant.py verliert _job_token_value und den job_token-Parameter in sandbox_env/bwrap_argv/run/wrap. tests/unit/test_chat.py bereinigt die GH-474-Tracker-/Token-Tests und ergaenzt Tests fuer Warten vor Terminalzustand, SIGKILL-Eskalation, Ersatzstart-Blockade, Stop-Fehler, start_new_session ohne Token, Persistenzschema ohne agent_tree/job_token, Quellvertrag ohne /proc/environ/Token und einen realen bwrap-Namespace-Kindbaum-Test mit Skip-Begruendung. support-chat.md und ADR beschreiben den Fuehrer-Stopp ohne agent_tree/Token und die R-2-Abgrenzung. Groesse/SHA-256 von src/vibe/vibe_chat.py (58896 Bytes, 1675 Zeilen vs. 86862 Bytes/2376 Zeilen in ec77a7d) und src/vibe/vibe_assistant.py aktualisiert; verify quick, package und autorisierter full (4929 Tests, 127/127 Module, failed_modules=0) gruen. Unabhaengige Reviews: Runde 1 CHANGES REQUIRED (fehlende generische stop_failed-Folgefaelle), Runde 2 CHANGES REQUIRED (Monitor-/Stop-Owner-Race in Tests), Runde 3 CHANGES REQUIRED (Watcher-Race im Cancel-Takeover-Test), Runde 4 PASS nach deterministischer Event-Synchronisation; Produktionscode blieb dabei unveraendert, fokussierte Chat-Suite 95 Tests OK (1 bwrap-Skip)."
+  },
+  {
    "arbeitspaket": "GH-568",
    "dateien": [
     "docs/adr/chat-job-lifecycle.md",
@@ -5492,9 +5511,9 @@
    "sha256": "3afa97676de7d45a5946faeee2e09d2b8fdbc9ecde2c30381131d2f76a55368f"
   },
   {
-   "bytes": 26251,
+   "bytes": 25665,
    "path": "src/vibe/vibe_assistant.py",
-   "sha256": "3d838c19d2a24188c43c5b22336e2ece42285d31864315b038a9d7791477303e"
+   "sha256": "77716818a16161e2d0ba659f8f934f3d2cad04ac9dcabea32b475eb57582cce7"
   },
   {
    "bytes": 7127,
@@ -5507,9 +5526,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 92997,
+   "bytes": 58896,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "e8754713989331354bc5c926c056052f4f51a24b540e74b94295589e25d39c0d"
+   "sha256": "065f3b67a75409bd37f1314078e2af9c7d464d0308e63ba4e5b53d3469b04c4e"
   },
   {
    "bytes": 139950,

@@ -449,73 +449,6 @@ def _stop_reason_value(value):
     return text if text in ("cancel", "timeout") else ""
 
 
-def _starttime_value(value):
-    """Startzeit einer PID als Ganzzahl oder ``None`` bei fehlender Angabe."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number >= 0 else None
-
-
-def _agent_tree_record(tracker):
-    """Serialisierbare Baumkenntnis ohne Prozessobjekte oder Dateideskriptoren."""
-    if not isinstance(tracker, dict):
-        return None
-    pids = []
-    for pid, starttime in sorted(tracker.get("pids", {}).items()):
-        pid = _owner_pid(pid)
-        if pid <= 0:
-            continue
-        pids.append([pid, _starttime_value(starttime)])
-    return {
-        "reliable": bool(tracker.get("reliable")),
-        "root_pid": _owner_pid(tracker.get("root_pid")),
-        "root_group": _owner_pid(tracker.get("root_group")),
-        "token": str(tracker.get("token") or ""),
-        "pids": pids,
-    }
-
-
-def _agent_tree_loaded(value):
-    """Geladene Baumkenntnis mit sicheren Standardwerten oder ``None``."""
-    if not isinstance(value, dict):
-        return None
-    raw_pids = value.get("pids")
-    if not isinstance(raw_pids, list):
-        return None
-    raw_token = value.get("token")
-    token = raw_token if isinstance(raw_token, str) else ""
-    reliable = bool(value.get("reliable"))
-    pids = []
-    for entry in raw_pids:
-        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-            reliable = False
-            continue
-        pid = _owner_pid(entry[0])
-        if pid <= 0:
-            reliable = False
-            continue
-        starttime = entry[1]
-        if starttime is None:
-            pids.append([pid, None])
-            continue
-        parsed = _starttime_value(starttime)
-        if parsed is None:
-            reliable = False
-            continue
-        pids.append([pid, parsed])
-    return {
-        "reliable": reliable,
-        "root_pid": _owner_pid(value.get("root_pid")),
-        "root_group": _owner_pid(value.get("root_group")),
-        "token": token,
-        "pids": pids,
-    }
-
-
 def _job_record(job):
     """Persistierbare Auftragsmetadaten ohne Prozess- oder Laufzeitobjekte."""
     params = job.get("params")
@@ -538,7 +471,6 @@ def _job_record(job):
         "agent_pgid": _owner_pid(job.get("agent_pgid")),
         "progress": _progress_value(job.get("progress")),
         "stop_reason": _stop_reason_value(job.get("stop_reason")),
-        "agent_tree": _agent_tree_record(job.get("stop_tracker")),
     }
 
 
@@ -623,8 +555,6 @@ def _read_job(runtime, sid):
         "agent_pgid": _owner_pid(record.get("agent_pgid")),
         "progress": _progress_value(record.get("progress")),
         "stop_reason": _stop_reason_value(record.get("stop_reason")),
-        "agent_tree": _agent_tree_loaded(record.get("agent_tree")),
-        "_agent_tree_present": "agent_tree" in record,
     }
 
 
@@ -734,21 +664,9 @@ def _reconcile_orphan(runtime, record):
         owner_pid = _owner_pid(record.get("owner_pid"))
         if owner_pid <= 0 or _pid_alive(owner_pid):
             return record
-    agent_tree = record.get("agent_tree")
-    tree_declared = bool(record.get("_agent_tree_present")) or agent_tree is not None
-    if tree_declared or record.get("stop_reason"):
-        # Neues Format oder laufender Stopp: ohne belastbare, vollständig
-        # aufgelöste Baumkenntnis nie auf Führer/Gruppe allein abgleichen.
-        if not isinstance(agent_tree, dict):
-            return record
-        if not agent_tree.get("reliable"):
-            return record
-        if _agent_tree_has_live_pid(agent_tree):
-            return record
     if _agent_alive(record.get("agent_pid"), record.get("agent_pgid")):
         return record
     reconciled = dict(record)
-    reconciled.pop("_agent_tree_present", None)
     reconciled["state"] = "error"
     reconciled["message"] = "Der Besitzerprozess des Auftrags ist beendet."
     reconciled["code"] = "job.failed"
@@ -819,721 +737,6 @@ def _running_job(runtime, sid):
     return effective is not None and effective.get("state") == "running"
 
 
-def _proc_stat(pid):
-    """Liest ``state``, ``ppid``, ``pgrp`` und Startzeit aus ``/proc/<pid>/stat``.
-
-    Der Komm-Name kann Leerzeichen und Klammern enthalten; deshalb wird erst
-    ab der letzten schließenden Klammer in Felder zerlegt. ``None`` bedeutet,
-    dass der Prozess nicht (mehr) lesbar ist oder das Format unerwartet ist.
-    """
-    try:
-        with open("/proc/" + str(pid) + "/stat", encoding="utf-8", errors="replace") as handle:
-            stat_text = handle.read()
-    except OSError:
-        return None
-    start = stat_text.find("(")
-    end = stat_text.rfind(")")
-    if start < 0 or end < start or end + 2 >= len(stat_text):
-        return None
-    rest = stat_text[end + 2 :].split()
-    if len(rest) < 20:
-        return None
-    try:
-        return {
-            "state": rest[0],
-            "ppid": int(rest[1]),
-            "pgrp": int(rest[2]),
-            "starttime": int(rest[19]),
-        }
-    except (TypeError, ValueError):
-        return None
-
-
-def _proc_read_error(pid):
-    """Unterscheidet verschwundenen Prozess von einem ``/proc``-Lesefehler.
-
-    ``FileNotFoundError`` bedeutet, dass der Prozess nicht mehr existiert.
-    Jeder andere Fehler (z. B. ``PermissionError``) ist unbekannt und zählt
-    fail-closed als potenziell lebendig.
-    """
-    try:
-        with open("/proc/" + str(pid) + "/stat", encoding="utf-8", errors="replace") as handle:
-            handle.read()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
-def _pidfd_available():
-    """Wahr, wenn POSIX-pidfd und atomares Signalisieren verfügbar sind."""
-    return (
-        os.name == "posix"
-        and callable(getattr(os, "pidfd_open", None))
-        and callable(getattr(signal, "pidfd_send_signal", None))
-    )
-
-
-def _proc_transition_state(pid):
-    """Erkennt ein frisch geforktes Pre-exec-Kind zwischen Fork und Exec.
-
-    Während dieser Übergangsphase liefert Linux für ``/environ`` häufig
-    ``PermissionError``, obwohl der Prozess weder verschwunden noch dauerhaft
-    unlesbar ist. Solche Prozesse haben typischerweise eine leere Kommandozeile
-    oder ``FDSize: 0`` in ``/proc/<pid>/status``. Rückgabe: ``"transient"``,
-    ``"gone"`` oder ``"live"``.
-    """
-    path = "/proc/" + str(pid)
-    try:
-        with open(path + "/cmdline", "rb") as handle:
-            cmdline = handle.read()
-    except FileNotFoundError:
-        return "gone"
-    except OSError:
-        cmdline = None
-    if cmdline == b"":
-        return "transient"
-    try:
-        with open(path + "/status", encoding="utf-8", errors="replace") as handle:
-            status_text = handle.read()
-    except FileNotFoundError:
-        return "gone"
-    except OSError:
-        status_text = ""
-    for line in status_text.splitlines():
-        if line.startswith("FDSize:"):
-            try:
-                if int(line.split(":", 1)[1].strip()) == 0:
-                    return "transient"
-            except (IndexError, ValueError):
-                pass
-            break
-    return "live"
-
-
-def _proc_error_result(pid):
-    """Klassifiziert einen ``/proc``-Lesefehler nach der aktuellen Prozesslage.
-
-    Ein inzwischen verschwundener Prozess, ein Zombie oder ein frisch
-    geforktes Pre-exec-Kind (leere cmdline bzw. ``FDSize: 0``) ist kein Fehler
-    der Baumkenntnis. Nur ein noch lebender Prozess mit echter Kommandozeile,
-    der weiterhin unlesbar bleibt, gilt fail-closed als ``"error"``.
-    """
-    info = _proc_stat(pid)
-    if info is None:
-        if _proc_read_error(pid):
-            return "error"
-        return "none"
-    if info["state"] == "Z":
-        return "skip"
-    transition = _proc_transition_state(pid)
-    if transition == "gone":
-        return "none"
-    if transition == "transient":
-        return "skip"
-    return "error"
-
-
-def _proc_environ_token(pid, token):
-    """Prüft, ob ein Prozess derselben UID ``VIBE_CHAT_JOB_TOKEN`` trägt.
-
-    Rückgabe: ``"match"``, ``"none"``, ``"skip"`` (andere UID oder Zombie),
-    oder ``"error"`` bei unlesbarer/unparsebarer Umgebung. Die UID wird über
-    ``os.stat('/proc/<pid>')`` geprüft, damit fremde Prozesse unberührt bleiben.
-    """
-    path = "/proc/" + str(pid)
-    try:
-        status = os.stat(path)
-    except FileNotFoundError:
-        return "none"
-    except OSError:
-        return _proc_error_result(pid)
-    try:
-        if status.st_uid != os.geteuid():
-            return "skip"
-    except (AttributeError, OSError):
-        return _proc_error_result(pid)
-    try:
-        with open(path + "/environ", "rb") as handle:
-            raw = handle.read()
-    except FileNotFoundError:
-        return "none"
-    except OSError:
-        return _proc_error_result(pid)
-    if not isinstance(raw, (bytes, bytearray)):
-        return _proc_error_result(pid)
-    entries = bytes(raw).split(b"\x00")
-    needle = ("VIBE_CHAT_JOB_TOKEN=" + str(token)).encode("utf-8")
-    return "match" if needle in entries else "none"
-
-
-def _post_token_liveness(pid, snapshot):
-    """Nach einem Token-Env-Lesevorgang: lebt der Prozess noch unverändert?
-
-    Rückgabe: ``"alive"``, ``"vanished"`` (verschwunden, Zombie geworden oder
-    Startzeit geändert) oder ``"unknown"`` bei weiterhin unlesbarem ``/proc``.
-    """
-    after = _proc_stat(pid)
-    if after is None:
-        if _proc_read_error(pid):
-            return "unknown"
-        return "vanished"
-    snap_start = snapshot.get("starttime") if isinstance(snapshot, dict) else None
-    if snap_start is not None and after.get("starttime") != snap_start:
-        return "vanished"
-    if after.get("state") == "Z":
-        if not isinstance(snapshot, dict) or snapshot.get("state") != "Z":
-            return "vanished"
-        return "alive"
-    return "alive"
-
-
-def _vanish_is_suspicious(snapshot, table, captured_pids):
-    """Jeder verschwundene Token-Kandidat macht einen Scan-Durchlauf unrein.
-
-    Ein während des Token-Scans verschwundener, zum Zombie gewordener oder
-    durch PID-Wiederverwendung ersetzter Prozess derselben UID kann kurz
-    zuvor Nachfahren in einer neuen Sitzung geforkt haben. Die Eltern-PID im
-    Schnappschuss ist dafür kein verlässlicher Ausschluss (externe Subreaper
-    können als lebende, nicht erfasste Eltern erscheinen). Deshalb blockiert
-    jede solche Beobachtung den sauberen Abschluss dieses Durchlaufs; die
-    Bestätigung wiederholt den Scan bounded statt fail-open abzuschließen.
-    """
-    return True
-
-
-def _agent_tree_pids_live(tree):
-    """Prüft, ob eine in ``agent_tree`` persistierte PID noch lebt."""
-    entries = tree.get("pids")
-    if not isinstance(entries, list):
-        return True
-    for entry in entries:
-        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-            return True
-        pid = _owner_pid(entry[0])
-        if pid <= 0:
-            continue
-        starttime = _starttime_value(entry[1]) if entry[1] is not None else None
-        if os.name != "posix" or not os.path.isdir("/proc"):
-            return True
-        info = _proc_stat(pid)
-        if info is None:
-            if _proc_read_error(pid):
-                return True
-            continue
-        if starttime is not None and info["starttime"] != starttime:
-            continue
-        if info["state"] != "Z":
-            return True
-    return False
-
-
-def _agent_tree_has_live_pid(tree):
-    """Wahr, wenn eine persistierte Baum-PID oder das Job-Token noch lebt.
-
-    PID und Startzeit müssen übereinstimmen; eine wiederverwendete PID zählt
-    nicht als alter Baummiglied. Zusätzlich werden Prozesse derselben UID mit
-    dem geerbten Job-Token gesucht, damit verzögerte Nachfahren auch dann
-    blockieren, wenn die persistierte PID-Liste sie noch nicht enthält. Bei
-    vorhandenem Token verlangt die Abwesenheitsbestätigung zwei aufeinander-
-    folgende saubere Scan-Durchläufe; Lesefehler, fehlendes ``/proc`` oder
-    anhaltende Unentschiedenheit gelten fail-closed als lebendig/blockierend.
-    """
-    if not isinstance(tree, dict) or not isinstance(tree.get("pids"), list):
-        return True
-    token = str(tree.get("token") or "")
-    if not token:
-        return _agent_tree_pids_live(tree)
-    if os.name != "posix" or not os.path.isdir("/proc"):
-        return True
-    captured_pids = set()
-    for entry in tree.get("pids", []):
-        if isinstance(entry, (list, tuple)) and len(entry) == 2:
-            pid = _owner_pid(entry[0])
-            if pid > 0:
-                captured_pids.add(pid)
-    known_zombies = set()
-    clean_passes = 0
-    # Unter Parallellast können fremde kurzlebige Prozesse wiederholt neue
-    # Zombie-/Vanish-Übergänge erzeugen; bounded weiter scannen, nie fail-open.
-    for _attempt in range(24):
-        if _agent_tree_pids_live(tree):
-            return True
-        snapshot = _proc_table()
-        if snapshot is None:
-            return True
-        if isinstance(snapshot, tuple) and len(snapshot) == 2:
-            table, enumeration_churn = snapshot
-        else:
-            table, enumeration_churn = snapshot, False
-        churn = bool(enumeration_churn)
-        for pid, info in table.items():
-            if info["state"] == "Z":
-                zombie_key = (pid, info.get("starttime"))
-                if zombie_key not in known_zombies:
-                    known_zombies.add(zombie_key)
-                    churn = True
-                continue
-            result = _proc_environ_token(pid, token)
-            if result == "match" or result == "error":
-                return True
-            post = _post_token_liveness(pid, info)
-            if post == "unknown":
-                return True
-            if post == "vanished" and _vanish_is_suspicious(info, table, captured_pids):
-                churn = True
-        if _agent_tree_pids_live(tree):
-            return True
-        if churn:
-            clean_passes = 0
-            continue
-        clean_passes += 1
-        if clean_passes >= 2:
-            return False
-    return True
-
-
-def _proc_table():
-    """Schnappschuss aller lesbaren Prozesse aus ``/proc``.
-
-    Rückgabe ist ``None`` bei nicht nutzbarem ``/proc`` oder einem
-    unlesbaren/unparsebaren Eintrag (fail closed) und sonst ``(table, churn)``.
-    Die Process-ID ist der Schlüssel; der Wert enthält ``state``, ``ppid``,
-    ``pgrp`` und ``starttime``. ``churn`` ist wahr, wenn eine in der
-    ``listdir``-Momentaufnahme vorhandene numerische PID bis zum ``stat``-Lesen
-    verschwunden ist: der Schnappschuss kann dann Nachfahren verpassen und darf
-    nicht als sauberer Durchlauf zählen.
-    """
-    if not os.path.isdir("/proc"):
-        return None
-    try:
-        names = os.listdir("/proc")
-    except OSError:
-        return None
-    table = {}
-    churn = False
-    for name in names:
-        if not name.isdigit():
-            continue
-        pid = int(name)
-        info = _proc_stat(pid)
-        if info is None:
-            if _proc_read_error(pid):
-                # Unlesbarer oder unparsebarer Eintrag: der Schnappschuss ist
-                # unvollständig und darf nie als vollständige Baumkenntnis
-                # gelten.
-                return None
-            # Zwischen listdir und stat verschwunden: Enumerations-Churn.
-            churn = True
-            continue
-        table[pid] = info
-    return table, churn
-
-
-def _new_tree_tracker(proc, pgid=0, token=""):
-    """Erfasst den Prozessbaum vor dem ersten Signal.
-
-    Wegen ``bwrap --unshare-pid --die-with-parent --new-session`` kann der
-    innere ``opencode``-Prozess in einer eigenen Sitzung und Prozessgruppe
-    laufen. Ein Signal nur an die Gruppe des Führers erreicht ihn dann nicht.
-    Deshalb werden Nachfahren über die PPID-Kette aus ``/proc`` gesammelt und
-    zusätzlich Mitglieder erfasster Gruppen einzeln aufgenommen. Gruppen und
-    PIDs außerhalb dieses Baums bleiben unberührt; die Startzeit schützt vor
-    dem Signalisieren einer wiederverwendeten PID.
-
-    ``reliable`` ist nur wahr, wenn ein echter Führer auf POSIX beobachtet
-    wurde, ``/proc`` nutzbar und pidfd-Signalisieren verfügbar ist und der
-    Führer beim Erfassen nicht bereits fehlte oder ein Zombie war. Fake-Handles
-    ohne PID bleiben handle-basiert zuverlässig.
-    """
-    pid = _owner_pid(getattr(proc, "pid", 0) or 0)
-    group = _owner_pid(pgid) or pid
-    tracker = {
-        "reliable": pid <= 0,
-        "pids": {},
-        "groups": set(),
-        "root_pid": pid,
-        "root_group": group,
-        "token": str(token or ""),
-        "known_zombies": set(),
-    }
-    if os.name != "posix" or pid <= 0:
-        return tracker
-    if not os.path.isdir("/proc") or not _pidfd_available():
-        return tracker
-    info = _proc_stat(pid)
-    if info is None:
-        return tracker
-    tracker["pids"][pid] = info["starttime"]
-    if info["state"] == "Z":
-        return tracker
-    tracker["reliable"] = True
-    if group > 0:
-        tracker["groups"].add(group)
-    if info["pgrp"] > 0:
-        tracker["groups"].add(info["pgrp"])
-    # Erfassungsfenster: Der Führer kann während des Scans beendet werden
-    # oder die /proc-Enumeration kann Prozesse verpassen. Solange Churn
-    # besteht, wird bounded neu gescannt (16 Versuche für Lastspitzen);
-    # bleibt er ungelöst, fail closed. Der Normalfall endet im ersten Versuch.
-    settled = False
-    for _attempt in range(16):
-        _scan_tree(tracker)
-        if not tracker.get("reliable"):
-            break
-        check = _proc_stat(pid)
-        if check is None or check["state"] == "Z" or check["starttime"] != tracker["pids"].get(pid):
-            tracker["reliable"] = False
-            break
-        if not tracker.get("scan_churn"):
-            settled = True
-            break
-    if tracker.get("reliable") and not settled:
-        tracker["reliable"] = False
-    return tracker
-
-
-def _pid_entry_matches(pid, starttime, table):
-    """Wahr, wenn PID und Startzeit noch zum erfassten Baummiglied passen."""
-    info = table.get(pid) if table is not None else None
-    if info is None:
-        return False
-    return starttime is None or info["starttime"] == starttime
-
-
-def _scan_tree(tracker):
-    """Ergänzt den Tracker um inzwischen geforkte Nachfahren und Gruppenmitglieder.
-
-    Läuft wiederholt während eines Stopps. Nur Nachfahren bereits erfasster
-    PIDs und Mitglieder von Gruppen mit einem noch lebenden erfassten Mitglied
-    kommen hinzu; fremde Prozesse werden nie aufgenommen. Ein
-    Startzeit-Konflikt für eine erfasste PID bedeutet PID-Wiederverwendung und
-    macht den Tracker dauerhaft unzuverlässig (fail closed).
-    """
-    if isinstance(tracker, dict):
-        tracker["scan_churn"] = False
-    if os.name != "posix":
-        return
-    pids = tracker.get("pids")
-    if not isinstance(pids, dict):
-        pids = {}
-        tracker["pids"] = pids
-    token = str(tracker.get("token") or "")
-    if not pids and not token:
-        return
-    snapshot = _proc_table()
-    if snapshot is None:
-        tracker["reliable"] = False
-        return
-    if isinstance(snapshot, tuple) and len(snapshot) == 2:
-        table, enumeration_churn = snapshot
-    else:
-        table, enumeration_churn = snapshot, False
-    if enumeration_churn:
-        tracker["scan_churn"] = True
-    known_zombies = tracker.get("known_zombies")
-    if not isinstance(known_zombies, set):
-        known_zombies = set()
-        tracker["known_zombies"] = known_zombies
-    for pid, info in table.items():
-        if info["state"] == "Z":
-            zombie_key = (pid, info.get("starttime"))
-            if zombie_key not in known_zombies:
-                known_zombies.add(zombie_key)
-                tracker["scan_churn"] = True
-    for pid, starttime in list(pids.items()):
-        info = table.get(pid)
-        if info is not None and starttime is not None:
-            if info["starttime"] != starttime:
-                tracker["reliable"] = False
-    children = {}
-    for pid, info in table.items():
-        children.setdefault(info["ppid"], []).append(pid)
-    live = [
-        pid for pid, starttime in list(pids.items()) if _pid_entry_matches(pid, starttime, table)
-    ]
-    stack = list(live)
-    while stack:
-        parent = stack.pop()
-        for child in children.get(parent, ()):
-            if child in pids:
-                continue
-            info = table.get(child)
-            if info is None:
-                continue
-            pids[child] = info["starttime"]
-            stack.append(child)
-    root_group = tracker.get("root_group") or 0
-    for pid in list(pids):
-        info = table.get(pid)
-        if info is None:
-            continue
-        starttime = pids.get(pid)
-        if starttime is not None and info["starttime"] != starttime:
-            tracker["reliable"] = False
-            continue
-        pgrp = info["pgrp"]
-        if pgrp <= 0:
-            continue
-        owned_group = pgrp == root_group or (
-            pgrp in pids and _pid_entry_matches(pgrp, pids.get(pgrp), table)
-        )
-        if owned_group:
-            tracker["groups"].add(pgrp)
-    if tracker.get("reliable"):
-        try:
-            own_group = os.getpgrp()
-        except OSError:
-            own_group = 0
-        for group in list(tracker.get("groups", ())):
-            if group <= 0 or group == own_group:
-                continue
-            has_live_member = False
-            for pid in list(pids):
-                info = table.get(pid)
-                if info is None:
-                    continue
-                starttime = pids.get(pid)
-                if starttime is not None and info["starttime"] != starttime:
-                    continue
-                if info["pgrp"] == group and info["state"] != "Z":
-                    has_live_member = True
-                    break
-            if not has_live_member:
-                continue
-            for member, info in table.items():
-                if info["pgrp"] != group:
-                    continue
-                if member in pids:
-                    starttime = pids.get(member)
-                    if starttime is not None and info["starttime"] != starttime:
-                        tracker["reliable"] = False
-                    continue
-                pids[member] = info["starttime"]
-    if token:
-        for pid, info in table.items():
-            if pid in pids:
-                continue
-            if info["state"] == "Z":
-                continue
-            result = _proc_environ_token(pid, token)
-            if result == "error":
-                tracker["reliable"] = False
-                return
-            post = _post_token_liveness(pid, info)
-            if post == "unknown":
-                tracker["reliable"] = False
-                return
-            if post == "vanished":
-                if _vanish_is_suspicious(info, table, set(pids.keys())):
-                    tracker["scan_churn"] = True
-                continue
-            if result == "match":
-                pids[pid] = info["starttime"]
-
-
-def _signal_tree(proc, tracker, sig):
-    """Signalisiert erfasste PIDs atomar über pidfd, nie numerisch per PID.
-
-    Für echte PIDs auf POSIX wird zuerst die Startzeit geprüft, dann ein
-    pidfd geöffnet und direkt danach die aktuelle ``/proc``-Startzeit erneut
-    geprüft; erst danach geht das Signal über den pidfd. Eine abweichende
-    Startzeit (PID-Wiederverwendung) wird weder aktualisiert noch signalisiert,
-    sondern macht den Tracker unzuverlässig (fail closed). Numerisches
-    ``os.killpg`` oder prüf-dann-``os.kill`` kommt für echte PIDs nicht vor.
-    """
-    pid = _owner_pid(getattr(proc, "pid", 0) or 0)
-    if pid <= 0:
-        try:
-            if sig == signal.SIGKILL:
-                proc.kill()
-            else:
-                proc.terminate()
-        except (AttributeError, OSError, ProcessLookupError):
-            pass
-        return
-    # Echte PIDs werden nie über einen Handle-Fallback oder numerisch
-    # signalisiert. Außerhalb von POSIX gibt es keinen sicheren pidfd-Weg;
-    # der Stopp bleibt dann fail-closed ohne Signal.
-    if os.name != "posix":
-        return
-    if not _pidfd_available() or not isinstance(tracker, dict):
-        return
-    if not tracker.get("reliable"):
-        return
-    own_pid = os.getpid()
-    pids = tracker.get("pids")
-    if not isinstance(pids, dict):
-        return
-    # Erst alle PIDs vollständig prüfen und pidfds öffnen; bei jedem
-    # Lesefehler oder Identitätskonflikt wird der ganze Stopp fail-closed
-    # abgebrochen, ohne irgendein Signal zu senden.
-    handles = []
-    try:
-        for target, starttime in sorted(pids.items()):
-            target = _owner_pid(target)
-            if target <= 0 or target == own_pid:
-                continue
-            if starttime is None:
-                tracker["reliable"] = False
-                break
-            info = _proc_stat(target)
-            if info is None:
-                if _proc_read_error(target):
-                    tracker["reliable"] = False
-                    break
-                continue
-            if info["starttime"] != starttime:
-                tracker["reliable"] = False
-                break
-            if info["state"] == "Z":
-                continue
-            try:
-                handle = os.pidfd_open(target)
-            except ProcessLookupError:
-                continue
-            except OSError:
-                tracker["reliable"] = False
-                break
-            check = _proc_stat(target)
-            if check is None:
-                try:
-                    os.close(handle)
-                except OSError:
-                    pass
-                if _proc_read_error(target):
-                    tracker["reliable"] = False
-                    break
-                continue
-            if check["starttime"] != starttime:
-                try:
-                    os.close(handle)
-                except OSError:
-                    pass
-                tracker["reliable"] = False
-                break
-            if check["state"] == "Z":
-                try:
-                    os.close(handle)
-                except OSError:
-                    pass
-                continue
-            handles.append(handle)
-        if not tracker.get("reliable"):
-            return
-        for handle in handles:
-            try:
-                signal.pidfd_send_signal(handle, sig)
-            except OSError:
-                pass
-    finally:
-        for handle in handles:
-            try:
-                os.close(handle)
-            except OSError:
-                pass
-
-
-def _tracked_pids_gone(tracker):
-    """Prüft, dass keine erfasste PID mit passender Startzeit noch lebt."""
-    pids = tracker.get("pids")
-    if not isinstance(pids, dict):
-        return False
-    for pid, starttime in list(pids.items()):
-        pid = _owner_pid(pid)
-        if pid <= 0:
-            continue
-        info = _proc_stat(pid)
-        if info is None:
-            if _proc_read_error(pid):
-                return False
-            continue
-        if starttime is None:
-            tracker["reliable"] = False
-            return False
-        if info["starttime"] != starttime:
-            tracker["reliable"] = False
-            return False
-        if info["state"] != "Z":
-            return False
-    return True
-
-
-def _tree_gone(proc, tracker):
-    """Bestätigt Führerende und das Verschwinden des gesamten erfassten Baums.
-
-    Die Bestätigung verlangt einen zuverlässigen Tracker, den Exit des Führers
-    und dass keine erfasste PID mit passender Startzeit mehr lebt (Zombies
-    zählen als beendet). Anschließend wird frisch gescannt (inklusive Token-
-    und PPID-Erkennung), erneut geprüft und bei neu hinzugekommenen PIDs
-    wiederholt, damit ein Fork im Bestätigungsfenster nicht übersehen wird.
-    ``/proc``-Lesefehler und Identitätskonflikte gelten fail-closed als nicht
-    bestätigt; numerische Gruppenprüfungen werden nicht verwendet.
-    """
-    if not isinstance(tracker, dict) or not tracker.get("reliable"):
-        return False
-    if not _process_exited(proc):
-        return False
-    root_pid = _owner_pid(getattr(proc, "pid", 0) or tracker.get("root_pid") or 0)
-    if root_pid <= 0:
-        return True
-    if os.name != "posix" or not os.path.isdir("/proc"):
-        return False
-    if not isinstance(tracker.get("pids"), dict):
-        return False
-    clean_passes = 0
-    # Unter Parallellast können fremde kurzlebige Prozesse wiederholt neue
-    # Zombie-/Vanish-Übergänge erzeugen; bounded weiter scannen, nie fail-open.
-    for _attempt in range(16):
-        if not tracker.get("reliable"):
-            return False
-        if not _tracked_pids_gone(tracker):
-            return False
-        if not tracker.get("reliable"):
-            return False
-        before = set(tracker["pids"].keys())
-        _scan_tree(tracker)
-        if not tracker.get("reliable"):
-            return False
-        if not _tracked_pids_gone(tracker):
-            return False
-        if tracker.get("scan_churn"):
-            clean_passes = 0
-            continue
-        if set(tracker["pids"].keys()) != before:
-            clean_passes = 0
-            continue
-        clean_passes += 1
-        if clean_passes >= 2:
-            return True
-    return False
-
-
-def _stop(proc, pgid=0, tracker=None, scan=True):
-    """Beendet Führer samt erfasstem Prozessbaum per SIGTERM/``terminate``.
-
-    Ein direktes ``_stop`` erfasst den Baum vor dem Signal. ``--new-session``
-    im Sandbox-Wrapper kann Nachfahren in eine eigene Sitzung/Prozessgruppe
-    verschieben; sie werden über die PPID-Kette und erfasste Gruppen gefunden
-    und atomar per pidfd einzeln signalisiert.
-    """
-    if tracker is None:
-        tracker = _new_tree_tracker(proc, pgid)
-    elif scan:
-        _scan_tree(tracker)
-    _signal_tree(proc, tracker, signal.SIGTERM)
-
-
-def _kill(proc, pgid=0, tracker=None, scan=True):
-    """Eskaliert auf SIGKILL für den gesamten erfassten Prozessbaum."""
-    if tracker is None:
-        tracker = _new_tree_tracker(proc, pgid)
-    elif scan:
-        _scan_tree(tracker)
-    _signal_tree(proc, tracker, signal.SIGKILL)
-
-
 def _process_exited(proc):
     """Bestätigt das Prozessende über ``poll()`` (reapt echte Kinder)."""
     poll = getattr(proc, "poll", None)
@@ -1545,18 +748,46 @@ def _process_exited(proc):
     return getattr(proc, "returncode", None) is not None
 
 
-def _wait_stopped(proc, pgid, timeout, tracker=None):
-    """Wartet bis Führer und erfasster Baum fort sind; echte monotone Uhr.
+def _signal_leader(proc, sig):
+    """Signalisiert den bwrap-Führer über sein Handle (SIGTERM/SIGKILL)."""
+    if proc is None:
+        return
+    method = getattr(proc, "kill" if sig == signal.SIGKILL else "terminate", None)
+    if callable(method):
+        try:
+            method()
+        except OSError:
+            pass
+        return
+    if os.name != "posix":
+        return
+    pid = _owner_pid(getattr(proc, "pid", 0) or 0)
+    if pid <= 0:
+        return
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        pass
 
-    Solange der Baum noch lebt, werden neue Nachfahren nachgetragen. Die
-    Bestätigung verlangt einen zuverlässigen Tracker sowie Führer- und
-    PID-Ende; Zombies zählen dabei nicht als lebendig.
-    """
-    if tracker is None:
-        tracker = _new_tree_tracker(proc, pgid)
+
+def _wait_leader(proc, timeout):
+    """Bestätigt das Ende des Führers über ``wait`` (reapt das Kind)."""
+    if proc is None:
+        return True
+    wait = getattr(proc, "wait", None)
+    if callable(wait):
+        try:
+            wait(timeout=max(0.0, timeout))
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+        except TypeError:
+            pass
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
     deadline = time.monotonic() + max(0.0, timeout)
     while True:
-        if _tree_gone(proc, tracker):
+        if _process_exited(proc):
             return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1564,33 +795,18 @@ def _wait_stopped(proc, pgid, timeout, tracker=None):
         time.sleep(min(STOP_POLL, remaining))
 
 
-def _stop_confirmed(proc, pgid=0, grace=None, tracker=None, on_tracker=None, token=""):
-    """Beendet ``proc`` samt Prozessbaum und bestätigt den Tod mit Eskalation.
-
-    Zuerst SIGTERM an den gesamten erfassten Baum, danach begrenzte Gnadenzeit
-    (``STOP_GRACE``). Bestätigt sich der Tod nicht, folgt SIGKILL auf dieselben
-    erfassten PIDs und eine weitere begrenzte Bestätigungszeit. ``on_tracker``
-    wird vor jedem Signal aufgerufen und muss die Persistenz bestätigen
-    (``True``); bei ``False`` wird vor dem jeweiligen Signal fail-closed
-    abgebrochen.
-    """
+def _stop_confirmed(proc, grace=None):
+    """Beendet den Führer per SIGTERM/SIGKILL und bestätigt sein Ende."""
     if proc is None:
         return True
     grace = STOP_GRACE if grace is None else grace
-    if tracker is None:
-        tracker = _new_tree_tracker(proc, pgid, token=token)
-    _scan_tree(tracker)
-    if on_tracker is not None and not on_tracker(tracker):
-        return False
-    _stop(proc, pgid, tracker=tracker, scan=False)
-    if _wait_stopped(proc, pgid, grace, tracker=tracker):
+    _signal_leader(proc, signal.SIGTERM)
+    if _wait_leader(proc, grace):
         return True
-    if tracker.get("reliable"):
-        _scan_tree(tracker)
-    if on_tracker is not None and not on_tracker(tracker):
-        return False
-    _kill(proc, pgid, tracker=tracker, scan=False)
-    return _wait_stopped(proc, pgid, grace, tracker=tracker)
+    if _process_exited(proc):
+        return True
+    _signal_leader(proc, signal.SIGKILL)
+    return _wait_leader(proc, grace)
 
 
 def _stop_requested(job):
@@ -1604,7 +820,7 @@ def _finish(job, state, message, code="", params=None, allow_pending=False):
 
     Sobald ein Stopp vorgemerkt ist (Abbruch oder Timeout), darf der
     Monitor-Thread keinen Endzustand mehr setzen und keine späten Ereignisse
-    persistieren. Nur die Stopp-Logik schließt nach bestätigtem Baumende mit
+    persistieren. Nur die Stopp-Logik schließt nach bestätigtem Führerende mit
     ``allow_pending`` ab; so entstehen keine widersprüchlichen Zustände wie
     gleichzeitig ``done`` und ``job.timeout``.
     """
@@ -1621,7 +837,6 @@ def _finish(job, state, message, code="", params=None, allow_pending=False):
         job["ended"] = time.time()
         job["cancel_pending"] = False
         job["stop_reason"] = ""
-        job["stop_tracker"] = None
         job["stop_persist_failed"] = False
         job["stop_active"] = False
         _audit_job_end(job)
@@ -1630,7 +845,7 @@ def _finish(job, state, message, code="", params=None, allow_pending=False):
 
 
 def _finish_stop(job, reason):
-    """Schließt einen Auftrag nach bestätigtem Baumstopp gemäß Stoppgrund."""
+    """Schließt einen Auftrag nach bestätigtem Führerende gemäß Stoppgrund."""
     if reason == "timeout":
         _finish(
             job,
@@ -1656,18 +871,20 @@ def _stop_failed_fields_locked(job, reason):
     """Setzt den sichtbaren, blockierenden ``job.stop_failed``-Zustand."""
     job["stop_active"] = False
     job["code"] = "job.stop_failed"
-    job["message"] = "Der Prozessbaum konnte nicht bestätigt beendet werden (" + str(reason) + ")."
+    job["message"] = (
+        "Der Agentenprozess konnte nicht bestätigt beendet werden (" + str(reason) + ")."
+    )
     job["params"] = {"reason": str(reason)}
 
 
 def _mark_stop_failed(job, reason, persist=True):
     """Macht einen unbestätigten Stopp sichtbar, ohne den Auftrag zu beenden.
 
-    Solange ein Prozess des Baums leben könnte, bleibt der Zustand ``running``
-    und blockiert einen Ersatzstart. ``code``/``params`` benennen den Grund,
-    damit Oberfläche und Persistenz denselben blockierenden Zustand zeigen.
-    Der Stopp gilt ab dem Sichtbarwerden als inaktiv, damit ein sofortiger
-    ``cancel_job`` den fehlgeschlagenen Stopp zuverlässig übernehmen kann.
+    Solange der Führer leben könnte, bleibt der Zustand ``running`` und
+    blockiert einen Ersatzstart. ``code``/``params`` benennen den Grund, damit
+    Oberfläche und Persistenz denselben blockierenden Zustand zeigen. Der Stopp
+    gilt ab dem Sichtbarwerden als inaktiv, damit ein sofortiger ``cancel_job``
+    den fehlgeschlagenen Stopp zuverlässig übernehmen kann.
     """
     with JOBS_LOCK:
         if job.get("state") != "running":
@@ -1678,39 +895,17 @@ def _mark_stop_failed(job, reason, persist=True):
         return False
 
 
-def _persist_stop_locked(job):
-    """Erfasst/aktualisiert den Baum und persistiert den Stopp unter ``JOBS_LOCK``.
-
-    Wird vor jedem Signal aufgerufen, damit eine zweite Prozessinstanz den
-    laufenden Stopp samt Baumkenntnis in der Auftragsdatei sieht. Der Aufrufer
-    hält ``JOBS_LOCK``; Prozessobjekte oder Fds werden nie persistiert.
-    Rückgabe ist ``(tracker, persisted)``.
-    """
-    tracker = job.get("stop_tracker")
-    if not isinstance(tracker, dict):
-        tracker = _new_tree_tracker(
-            job.get("proc"),
-            job.get("agent_pgid") or 0,
-            token=job.get("job_token") or "",
-        )
-        job["stop_tracker"] = tracker
-    else:
-        _scan_tree(tracker)
-    persisted = bool(_persist_job(job))
-    return tracker, persisted
-
-
 def _acquire_stop(job, reason, cancelled=False):
     """Vermerkt atomar einen Stoppgrund und übernimmt die Stopp-Ausführung.
 
-    ``stop_reason`` und die serialisierte Baumkenntnis werden unter
-    ``JOBS_LOCK`` gesetzt und persistiert, bevor irgendein Signal geht. Dadurch
-    sieht der Monitor den Stopp garantiert vor möglicher später Ausgabe und
-    kann weder ``done`` noch ``job.exit`` finalisieren. Ein inaktiver,
-    fehlgeschlagener Stopp (auch Timeout) kann von einem Abbruch übernommen
-    werden; läuft bereits ein Stopp, übernimmt kein zweiter Thread. Scheitert
-    die Persistenz, wird vor jedem Signal abgebrochen und der blockierende
-    Fehlerzustand nur lokal gesetzt; der Monitor versucht keinen Auto-Retry.
+    ``stop_reason`` wird unter ``JOBS_LOCK`` gesetzt und persistiert, bevor
+    irgendein Signal geht. Dadurch sieht der Monitor den Stopp garantiert vor
+    möglicher später Ausgabe und kann weder ``done`` noch ``job.exit``
+    finalisieren. Ein inaktiver, fehlgeschlagener Stopp (auch Timeout) kann von
+    einem Abbruch übernommen werden; läuft bereits ein Stopp, übernimmt kein
+    zweiter Thread. Scheitert die Persistenz, wird vor jedem Signal abgebrochen
+    und der blockierende Fehlerzustand nur lokal gesetzt; der Monitor versucht
+    keinen Auto-Retry.
     """
     with JOBS_LOCK:
         if job.get("state") != "running":
@@ -1735,8 +930,7 @@ def _acquire_stop(job, reason, cancelled=False):
             job["stop_persist_failed"] = False
         job["stop_active"] = True
         job["stop_token"] = int(job.get("stop_token") or 0) + 1
-        _tracker, persisted = _persist_stop_locked(job)
-        if not persisted:
+        if not _persist_job(job):
             job["stop_persist_failed"] = True
             _stop_failed_fields_locked(job, effective)
             return None
@@ -1748,42 +942,16 @@ def _run_owned_stop(job, reason):
     with JOBS_LOCK:
         token = job.get("stop_token")
         proc = job.get("proc")
-        pgid = job.get("agent_pgid") or 0
-        tracker = job.get("stop_tracker")
-        aborted = False
-        if not isinstance(tracker, dict):
-            tracker, persisted = _persist_stop_locked(job)
-            aborted = not persisted
-        elif tracker.get("reliable"):
-            _scan_tree(tracker)
-            aborted = not bool(_persist_job(job))
-        if aborted:
-            job["stop_persist_failed"] = True
-            _stop_failed_fields_locked(job, reason)
-            return False
-
-    def sync_tracker(current):
-        with JOBS_LOCK:
-            if job.get("state") != "running" or job.get("stop_tracker") is not current:
-                return False
-            if _persist_job(job):
-                return True
-            job["stop_persist_failed"] = True
-            _stop_failed_fields_locked(job, reason)
-            return False
-
     try:
-        if _stop_confirmed(proc, pgid, tracker=tracker, on_tracker=sync_tracker):
+        if _stop_confirmed(proc):
             _finish_stop(job, reason)
             return True
         with JOBS_LOCK:
             persist_failed = bool(job.get("stop_persist_failed"))
         _mark_stop_failed(job, reason, persist=not persist_failed)
         with JOBS_LOCK:
-            reliable = bool((job.get("stop_tracker") or {}).get("reliable")) and not bool(
-                job.get("stop_persist_failed")
-            )
-        if reliable:
+            abort = bool(job.get("stop_persist_failed"))
+        if not abort:
             threading.Thread(target=_watch_failed_stop, args=(job, reason), daemon=True).start()
         return False
     finally:
@@ -1793,12 +961,11 @@ def _run_owned_stop(job, reason):
 
 
 def _watch_failed_stop(job, reason):
-    """Beobachtet einen unbestätigten Stopp bis zum späteren bestätigten Ende.
+    """Beobachtet einen unbestätigten Stopp bis zum späteren Führerende.
 
-    Nur ein zuverlässiger Tracker darf automatisch abschließen; unzuverlässige
-    Baumkenntnis bleibt dauerhaft blockierend. Eine kurze Einschwingzeit lässt
-    einen unmittelbar folgenden expliziten ``cancel_job`` den Stopp übernehmen,
-    bevor ein Timeout automatisch finalisiert.
+    Eine kurze Einschwingzeit lässt einen unmittelbar folgenden expliziten
+    ``cancel_job`` den Stopp übernehmen, bevor ein Timeout automatisch
+    finalisiert.
     """
     time.sleep(STOP_WATCH_SETTLE)
     while True:
@@ -1808,11 +975,8 @@ def _watch_failed_stop(job, reason):
             current = job.get("stop_reason") or ""
             if not current or job.get("stop_active") or job.get("stop_persist_failed"):
                 return
-            tracker = job.get("stop_tracker")
-            if not isinstance(tracker, dict) or not tracker.get("reliable"):
-                return
             proc = job.get("proc")
-        if _process_exited(proc) and _tree_gone(proc, tracker):
+        if _process_exited(proc):
             owned = _acquire_stop(job, current)
             if owned is None:
                 with JOBS_LOCK:
@@ -1821,7 +985,7 @@ def _watch_failed_stop(job, reason):
                 time.sleep(STOP_WATCH_INTERVAL)
                 continue
             try:
-                if _process_exited(proc) and _tree_gone(proc, tracker):
+                if _process_exited(proc):
                     _finish_stop(job, owned)
                     return
             finally:
@@ -2098,10 +1262,10 @@ def _monitor(job):
         code = _wait(proc)
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as error:
         # Ein Streamfehler beendet den Auftrag nicht sofort: erst wenn der
-        # Prozessbaum nachweislich fort ist, wird er als job.failed gemeldet.
+        # Führer beendet ist, wird er als job.failed gemeldet.
         stream_error = error
         code = _wait(proc)
-    if code is None and stream_error is None:
+    if code is None:
         # Kein bestätigtes Prozessende (z. B. nicht bestätigbare Beendigung):
         # der Auftrag bleibt laufend, statt fälschlich ``done`` zu melden.
         return
@@ -2120,50 +1284,10 @@ def _monitor(job):
         # Stopp-Persistenz gibt es keinen automatischen Signal-Retry.
         if active or persist_failed:
             return
-        tracker = job.get("stop_tracker")
-        if not isinstance(tracker, dict) or not tracker.get("reliable"):
-            return
         owned = _acquire_stop(job, reason or "cancel")
         if owned:
             _run_owned_stop(job, owned)
         return
-    tracker = job.get("stop_tracker")
-    if not isinstance(tracker, dict):
-        tracker = _new_tree_tracker(
-            proc,
-            job.get("agent_pgid") or 0,
-            token=job.get("job_token") or "",
-        )
-        with JOBS_LOCK:
-            if (
-                job.get("state") == "running"
-                and job.get("stop_tracker") is None
-                and not job.get("stop_reason")
-            ):
-                job["stop_tracker"] = tracker
-                _persist_job(job)
-    # Natürliches Ende des Führers: erst abschließen, wenn der erfasste
-    # Prozessbaum nachweislich fort ist. Ein überlebender Nachfahre (z. B. in
-    # eigener Sitzung durch ``--new-session``) hält den Auftrag blockierend
-    # ``running``; ein unzuverlässiger Tracker wird nie automatisch terminal.
-    while True:
-        with JOBS_LOCK:
-            if job.get("state") != "running":
-                return
-            reason = job.get("stop_reason") or ("cancel" if job.get("cancelled") else "")
-            pending = bool(reason or job.get("cancel_pending"))
-            active = bool(job.get("stop_active"))
-            persist_failed = bool(job.get("stop_persist_failed"))
-        if pending:
-            if active or persist_failed:
-                return
-            owned = _acquire_stop(job, reason or "cancel")
-            if owned:
-                _run_owned_stop(job, owned)
-            return
-        if _process_exited(proc) and _tree_gone(proc, tracker):
-            break
-        time.sleep(STOP_POLL)
     if stream_error is not None:
         _finish(
             job,
@@ -2268,18 +1392,14 @@ def _spawn_worker():
         return _SPAWN_WORKER
 
 
-def _spawn(argv, runtime, popen, env=None):
-    """Startet den Agentenprozess mit unveränderter Umgebung plus Zusatzwerten.
+def _spawn(argv, runtime, popen):
+    """Startet den Agentenprozess mit der geerbten Umgebung.
 
     Der Spawn läuft im dauerhaften Spawn-Thread, damit ``--die-with-parent``
     (PR_SET_PDEATHSIG) erst beim Ende des Dashboard-Prozesses und nicht beim
     Ende des kurzlebigen Aufrufer-Threads feuert.
     """
     spawn = popen or subprocess.Popen
-    child_env = dict(os.environ)
-    if isinstance(env, dict):
-        for key, value in env.items():
-            child_env[str(key)] = str(value)
     request = _SpawnRequest(
         spawn,
         argv,
@@ -2290,7 +1410,6 @@ def _spawn(argv, runtime, popen, env=None):
             "text": True,
             "errors": "replace",
             "start_new_session": True,
-            "env": child_env,
         },
     )
     _spawn_worker()
@@ -2343,21 +1462,19 @@ def _command(agent, model, oc_session, prompt):
     return argv
 
 
-def _assistant_argv(argv, runtime, job_token=""):
+def _assistant_argv(argv, runtime):
     """Wrappt den opencode-Aufruf in die Assistant-Sandbox, falls verfügbar.
 
     Ein fehlendes Assistant-Modul darf den Chat nicht brechen: dann bleibt der
     Aufruf unverändert. Ist die Sandbox ausdrücklich aktiviert und kann ihre
     Grenze nicht bauen, propagiert ``wrap`` ein ``ValueError``; der Aufrufer
-    meldet das als Startfehler (fail closed). Ein Job-Token wird in die
-    Sandbox-Umgebung weitergereicht, damit Nachfahren trotz ``--clearenv``
-    identifizierbar bleiben.
+    meldet das als Startfehler (fail closed).
     """
     try:
         from vibe import vibe_assistant
     except ImportError:
         return argv
-    return vibe_assistant.wrap(argv, cwd=runtime, job_token=job_token)
+    return vibe_assistant.wrap(argv, cwd=runtime)
 
 
 def _env_timeout():
@@ -2432,8 +1549,6 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
             "stop_active": False,
             "stop_persist_failed": False,
             "stop_token": 0,
-            "stop_tracker": None,
-            "job_token": uuid.uuid4().hex,
             "timeout": limit,
             "timeout_source": limit_source,
             "started": time.time(),
@@ -2450,7 +1565,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
         try:
             original_argv = argv
             try:
-                argv = _assistant_argv(argv, os.fspath(runtime), job["job_token"])
+                argv = _assistant_argv(argv, os.fspath(runtime))
             except ValueError as error:
                 _audit(
                     job,
@@ -2469,12 +1584,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     args=_job_context(job),
                     decision="allow",
                 )
-            job["proc"] = _spawn(
-                argv,
-                os.fspath(runtime),
-                popen,
-                env={"VIBE_CHAT_JOB_TOKEN": job["job_token"]},
-            )
+            job["proc"] = _spawn(argv, os.fspath(runtime), popen)
             agent_pid = _owner_pid(getattr(job["proc"], "pid", 0) or 0)
             job["agent_pid"] = agent_pid
             if os.name == "posix" and agent_pid > 0:
@@ -2484,11 +1594,6 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                     job["agent_pgid"] = agent_pid
             else:
                 job["agent_pgid"] = agent_pid
-            job["stop_tracker"] = _new_tree_tracker(
-                job["proc"],
-                job.get("agent_pgid") or 0,
-                token=job["job_token"],
-            )
         except (OSError, ValueError) as error:
             job["state"] = "error"
             job["message"] = "Der Agent konnte nicht gestartet werden: " + str(error)
@@ -2503,25 +1608,24 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
                 JOBS[sid] = job
                 _persist_job(job)
             return _public(job, can_cancel=False)
+        duplicate = False
         persisted = True
         with JOBS_LOCK:
             existing = JOBS.get(sid)
             if existing is not None and existing["state"] == "running":
-                _stop(job["proc"], job.get("agent_pgid") or 0)
-                raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
-            JOBS[sid] = job
-            persisted = _persist_job(job)
+                duplicate = True
+            else:
+                JOBS[sid] = job
+                persisted = _persist_job(job)
+        if duplicate:
+            _stop_confirmed(job["proc"])
+            raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
         if not persisted:
             # Fail closed: kein Prozess und keine Hintergrundthreads ohne
             # persistierten Laufzustand weiterlaufen lassen. Erst ein
             # bestätigtes Ende macht den Fehler wiederholbar; sonst bleibt
             # der Auftrag blockierend laufend.
-            if _stop_confirmed(
-                job["proc"],
-                job.get("agent_pgid") or 0,
-                tracker=job.get("stop_tracker"),
-                token=job.get("job_token") or "",
-            ):
+            if _stop_confirmed(job["proc"]):
                 with JOBS_LOCK:
                     job["state"] = "error"
                     job["message"] = "Der Auftrag konnte nicht gespeichert werden."
@@ -2549,14 +1653,14 @@ def job_view(runtime, sid):
 
 
 def cancel_job(sid):
-    """Bricht den laufenden Auftrag nach bestätigtem Prozessbaumende ab.
+    """Bricht den laufenden Auftrag nach bestätigtem Führerende ab.
 
     Der Stoppgrund wird atomar unter ``JOBS_LOCK`` vorgemerkt, bevor Signale
-    an den erfassten Baum gehen. Bleibt das Ende von Führer, Nachfahren und
-    Gruppen unbestätigt, bleibt der Auftrag blockierend ``running`` mit dem
-    sichtbaren Code ``job.stop_failed`` und kann erneut abgebrochen werden; es
-    wird kein ``job.cancelled`` gesetzt. Ein späteres bestätigtes Ende schließt
-    den Auftrag gemäß dem vorgemerkten Grund ab.
+    an den Führer gehen. Bleibt dessen Ende unbestätigt, bleibt der Auftrag
+    blockierend ``running`` mit dem sichtbaren Code ``job.stop_failed`` und
+    kann erneut abgebrochen werden; es wird kein ``job.cancelled`` gesetzt. Ein
+    späteres bestätigtes Ende schließt den Auftrag gemäß dem vorgemerkten
+    Grund ab.
     """
     with JOBS_LOCK:
         job = JOBS.get(str(sid))
