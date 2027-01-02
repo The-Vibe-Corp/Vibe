@@ -1,6 +1,24 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-574",
+   "dateien": [
+    "bin/web/nova-chat.js",
+    "docs/adr/chat-job-lifecycle.md",
+    "docs/features/GH-574.md",
+    "docs/features/README.md",
+    "docs/features/current/support-chat.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-574-review-1.md",
+    "docs/reviews/GH-574-review-2.md",
+    "src/vibe/vibe_chat.py",
+    "tests/browser/test_chat_ui.py",
+    "tests/unit/test_chat.py"
+   ],
+   "datum": "2027-01-02",
+   "grund": "GH-574 (R-6 UI-Statusmodell und Aktualisierung an den Zustandsautomaten binden; inkl. Review-Runde-1-Fixes): _public() liefert abgeleiteten logischen status (running/stopping/stop_failed/done/error/cancelled) aus state/stop_reason/code; leere/fehlende/unbekannte Zustaende normalisieren auf status=error bei erhaltenem Roh-state; _acquire_stop leert beim erfolgreichen Eintritt in stopping (T4/T13) veraltete job.stop_failed-Felder (code/message/params), gescheiterte Erwerbe (T5/T14) und T12 behalten sie, T15 bleibt error; Kompatibilitaets-state und Schema v2 bleiben unveraendert. bin/web/nova-chat.js bindet data-state, genau einen lokalisierten Text je Zustand, Senden-Button und Abbruchknopf (Abbrechen in running, Erneut abbrechen in stop_failed) an den Status; Polling nur in running/stopping mit genau einem Abschluss-Refresh nach aktiv->inaktiv und danach keinen automatischen Sitzungs-GETs; gespeichert-offene Sitzungen nutzen beim Boot die Boot-Antwort ohne zweiten Session-GET; GH-475-Hintergrundstatus, 30s/Slow-Polling, Late-Reply-Hinweis und Fokus/visibilitychange-Refresh entfernt. Tests (tester-owned): Unit-Vertrag fuer alle sechs Status inkl. persistierter Ableitung, T13-Retry-status=stopping, Empty/Unknown->error; Browser-Tests je Zustand mit Text/Buttons, Polling-/Abschluss-Refresh, Terminal-Ohne-Polling, Saved-Open-Single-GET, Unknown/Empty-UI-Fallback und statische Abwesenheitspruefung; GH-475-Tests durch neue Vertragstests ersetzt (Red vor Implementierung und erneute Red-Evidenz vor Runde-1-Fixes). Doku: support-chat.md, ADR-Statusmodell/public view, GH-574-Record, README-Eintrag. Pruefungen: test_chat+test_i18n_coverage 162 OK (1 Skip), fokussierte Browser 17 OK, gesamte Browser-Chat-Suite 45 OK, ruff Format/Check OK, documentation_contract+code_quality 22 OK, check-import-manifest 143 OK, verify quick Exit 0, erster autorisierter verify full vor Feature-/README-/Manifest-Ergaenzungen 5005 Tests/128 Module/0 failed, finale autorisierte verify full nach Runde-1-Fixes 5006 Tests/128 Module/0 failed ohne Baseline-Abhaengigkeit, nachgelagerter Doku-Fokuslauf 30 Tests OK. Unabhaengiges Review Runde 1 CHANGES REQUIRED (docs/reviews/GH-574-review-1.md), fokussierte Re-Review Runde 2 PASS (docs/reviews/GH-574-review-2.md)."
+  },
+  {
    "arbeitspaket": "GH-573",
    "dateien": [
     "docs/features/GH-573.md",
@@ -5463,9 +5481,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 56363,
+   "bytes": 54926,
    "path": "bin/web/nova-chat.js",
-   "sha256": "714025b71b847601b5890d3f8c4ddab011bfcc9afee3b5383cb329e16513fe0f"
+   "sha256": "7684ce3ba87aa278e641ec1bfd07f085b37192037f5c9e7a0203f7e95ad6b2b0"
   },
   {
    "bytes": 28564,
@@ -5708,9 +5726,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 84939,
+   "bytes": 86305,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "34f9240e9b9fe01b9ff80ad7bae40b8042c1932b789f33b00c58f4161a77cd95"
+   "sha256": "5a501e2cfac488be4325976d6998727615d75b2738e4e1429e42c54600fbb4e6"
   },
   {
    "bytes": 139950,

@@ -936,6 +936,21 @@ class ChatJobTest(ChatJobFixture):
                 lambda snapshot: snapshot.get("state") == "running"
                 and snapshot.get("stop_reason") == "cancel"
             )
+            # T13: Der erfolgreiche Retry trägt keinen alten stop_failed-Zustand
+            # mehr; lokal und persistiert ist er eindeutig ``stopping``.
+            self.assertEqual("running", persisted.get("state"), persisted)
+            self.assertEqual("cancel", persisted.get("stop_reason"), persisted)
+            self.assertEqual("", persisted.get("code"), persisted)
+            self.assertEqual("", persisted.get("message"), persisted)
+            self.assertEqual({}, persisted.get("params"), persisted)
+            persisted_public = vibe_chat._public(
+                vibe_chat._migrate_job_record(persisted, self.sid)
+            )
+            self.assertEqual("stopping", persisted_public.get("status"), persisted_public)
+            self.assertEqual("running", persisted_public["state"], persisted_public)
+            self.assertEqual("", stopping.get("code"), stopping)
+            self.assertEqual("", stopping.get("message"), stopping)
+            self.assertEqual({}, stopping.get("params"), stopping)
             proc.finish(0)
             worker.join(5)
         self.assertFalse(worker.is_alive(), "cancel_job kehrte nicht zurück")
@@ -5329,6 +5344,205 @@ class ChatJobTest(ChatJobFixture):
         self.assertEqual([], spawn.calls)
 
 
+class ChatPublicJobStatusTest(ChatJobFixture):
+    """Öffentliche Auftragssicht: abgeleiteter logischer ``status`` (sechs Zustände).
+
+    ``state`` bleibt die kompatible Persistenzprojektion (``running`` für
+    ``stopping``/``stop_failed``); ``status`` trägt den logischen Zustand der
+    Übergangstabelle (ADR ``chat-job-lifecycle``).
+    """
+
+    SIX_STATUSES = frozenset({
+        "running",
+        "stopping",
+        "stop_failed",
+        "done",
+        "error",
+        "cancelled",
+    })
+
+    def persisted_view(self, **overrides):
+        """Schreibt einen persistierten Auftrag und liest die öffentliche Sicht."""
+        self.reset_job_files()
+        fields = {
+            "job_id": "cj_status",
+            "state": "running",
+            "code": "",
+            "params": {},
+            "message": "",
+            "started": time.time() - 5,
+            "ended": 0,
+            "generation": 3,
+            "owner_pid": os.getpid(),
+            "owner_instance": "other-dashboard-instance",
+            "agent_pid": os.getpid(),
+        }
+        fields.update(overrides)
+        self.write_job_file(**fields)
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(view, "Die Auftragsdatei liefert keine Sicht")
+        self.assertIn(view.get("status"), self.SIX_STATUSES, view)
+        return view
+
+    def test_persisted_running_job_exposes_running_status(self):
+        """Persistiert ``running`` ohne Stoppgrund und ohne ``job.stop_failed``."""
+        view = self.persisted_view()
+        self.assertEqual("running", view.get("status"), view)
+        self.assertEqual("running", view["state"], view)
+
+    def test_persisted_stop_request_exposes_stopping_status(self):
+        """Persistiert ``running`` mit ``stop_reason`` (cancel/timeout) ist logisch ``stopping``."""
+        for reason in ("cancel", "timeout"):
+            with self.subTest(stop_reason=reason):
+                view = self.persisted_view(code="", stop_reason=reason)
+                self.assertEqual("stopping", view.get("status"), view)
+                self.assertEqual(
+                    "running", view["state"],
+                    "Die Kompatibilitätsprojektion muss running bleiben: " + repr(view),
+                )
+
+    def test_persisted_failed_stop_exposes_stop_failed_status(self):
+        """Persistiert ``running`` mit ``code=job.stop_failed`` ist logisch ``stop_failed``.
+
+        Das gilt auch, wenn ``stop_reason`` aus einem zuvor persistierten
+        Stoppversuch erhalten bleibt.
+        """
+        cases = (
+            ("fresh", "cancel", ""),
+            ("cancel", "cancel", "cancel"),
+            ("timeout", "timeout", "timeout"),
+            ("failed_retry", "cancel", "timeout"),
+        )
+        for label, reason, stop_reason in cases:
+            with self.subTest(case=label):
+                view = self.persisted_view(
+                    code="job.stop_failed",
+                    params={"reason": reason},
+                    stop_reason=stop_reason,
+                    message="Der Agentenprozess konnte nicht bestätigt "
+                            "beendet werden (" + reason + ").",
+                )
+                self.assertEqual("stop_failed", view.get("status"), view)
+                self.assertEqual("running", view["state"], view)
+                self.assertEqual("job.stop_failed", view["code"], view)
+
+    def test_persisted_empty_missing_or_unknown_state_normalizes_to_error_status(self):
+        """Leerer, fehlender oder unbekannter ``state`` bleibt roh im Kompatibilitätsfeld,
+        wird öffentlich aber sicher als terminaler ``error``-Zustand abgebildet."""
+        for label, state in (("empty", ""), ("unknown", "weird")):
+            with self.subTest(state=label):
+                view = self.persisted_view(state=state)
+                self.assertEqual("error", view.get("status"), view)
+                self.assertEqual(state, view["state"], view)
+                self.assertIs(False, view.get("can_cancel"), view)
+
+        self.reset_job_files()
+        self.write_job_file(
+            job_id="cj_status",
+            state="running",
+            code="",
+            params={},
+            message="",
+            started=time.time() - 5,
+            ended=0,
+            generation=3,
+            owner_pid=os.getpid(),
+            owner_instance="other-dashboard-instance",
+            agent_pid=os.getpid(),
+        )
+        raw = json.loads(self.job_file().read_text(encoding="utf-8"))
+        raw.pop("state", None)
+        self.job_file().write_text(
+            json.dumps(raw, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        view = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(view, "Die Auftragsdatei liefert keine Sicht")
+        self.assertEqual("error", view.get("status"), view)
+        self.assertEqual("", view["state"], view)
+        self.assertIs(False, view.get("can_cancel"), view)
+
+    def test_persisted_terminal_records_expose_terminal_status(self):
+        """``done``/``error``/``cancelled`` werden direkt auf denselben Status abgebildet."""
+        cases = (
+            ("done", "done", "", {}),
+            ("timeout", "error", "job.timeout", {"seconds": "300"}),
+            ("exit", "error", "job.exit", {"code": "2"}),
+            ("failed", "error", "job.failed", {"detail": "kaputt"}),
+            ("cancelled", "cancelled", "job.cancelled", {}),
+        )
+        for label, state, code, params in cases:
+            with self.subTest(case=label):
+                view = self.persisted_view(
+                    state=state, code=code, params=params, ended=time.time()
+                )
+                self.assertEqual(state, view.get("status"), view)
+                self.assertEqual(state, view["state"], view)
+
+    def test_persisted_error_with_preserved_stop_reason_keeps_error_status(self):
+        """Ein terminaler Fehler mit erhaltenem ``stop_reason`` (T15) bleibt ``error``."""
+        view = self.persisted_view(
+            state="error",
+            code="job.failed",
+            params={"detail": "owner exited"},
+            stop_reason="cancel",
+            message="Der Besitzerprozess des Auftrags ist beendet.",
+            ended=time.time(),
+        )
+        self.assertEqual("error", view.get("status"), view)
+        self.assertEqual("error", view["state"], view)
+
+    def test_local_raw_states_project_to_public_status(self):
+        """Die sechs lokalen Klarzustände erscheinen als ``status``; ``state`` bleibt kompatibel."""
+        cases = (
+            ("running", "running", "running"),
+            ("stopping", "stopping", "running"),
+            ("stop_failed", "stop_failed", "running"),
+            ("done", "done", "done"),
+            ("error", "error", "error"),
+            ("cancelled", "cancelled", "cancelled"),
+        )
+        for raw, status, compat in cases:
+            with self.subTest(state=raw):
+                view = vibe_chat._public({
+                    "id": "cj_lokal",
+                    "state": raw,
+                    "stop_reason": "cancel" if raw == "stopping" else "",
+                })
+                self.assertIn(view.get("status"), self.SIX_STATUSES, view)
+                self.assertEqual(status, view.get("status"), view)
+                self.assertEqual(compat, view["state"], view)
+
+    def test_started_job_view_exposes_running_status(self):
+        """Ein gestarteter lokaler Auftrag liefert ``status=running``."""
+        _job, _proc, _spawn = self.start(block=True)
+        view = self.wait_state("running")
+        self.assertEqual("running", view.get("status"), view)
+        self.assertEqual("running", view["state"], view)
+
+    def test_unconfirmed_local_stop_view_exposes_stop_failed_status(self):
+        """Ein lokal blockierender Stopp liefert ``status=stop_failed`` bei ``state=running``."""
+        proc = UnconfirmableProcess()
+        spawn = FakePopen(proc)
+        vibe_chat.start_job(self.runtime, self.sid, "Hallo", popen=spawn)
+
+        with mock.patch.object(vibe_chat, "STOP_GRACE", 0.05):
+            view = vibe_chat.cancel_job(self.sid)
+
+        self.assertIsNotNone(view)
+        self.assertEqual("stop_failed", view.get("status"), view)
+        self.assertEqual("running", view["state"], view)
+        self.wait_local_job_condition(
+            lambda snapshot: snapshot.get("state") == "stop_failed"
+            and snapshot.get("stop_reason") == "cancel",
+            timeout=5,
+        )
+        public = vibe_chat.job_view(self.runtime, self.sid)
+        self.assertIsNotNone(public)
+        self.assertEqual("stop_failed", public.get("status"), public)
+        self.assertEqual("running", public["state"], public)
+
+
 JOB_SCHEMA_FIELDS = {
     "schema_version",
     "id",
@@ -5974,6 +6188,7 @@ class ChatApiEnvelopeTest(ChatApiFixture):
         self.assertEqual(200, status, chat)
         job = chat.get("job") or {}
         self.assertEqual("running", job.get("state"), job)
+        self.assertEqual("running", job.get("status"), job)
         self.assertIs(False, job.get("can_cancel"), job)
 
     def test_cancel_rejects_a_recovered_running_job_with_a_stable_code(self):
@@ -6278,12 +6493,14 @@ class ChatApiEnvelopeTest(ChatApiFixture):
         self.assertTrue(body.get("ok"), body)
         job = body.get("job") or {}
         self.assertEqual("error", job.get("state"), body)
+        self.assertEqual("error", job.get("status"), body)
         self.assertEqual("job.exit", job.get("code"), body)
         self.assertEqual({"code": "4"}, job.get("params"), body)
         self.assertTrue(job.get("message"), body)
         for field in (
             "id",
             "state",
+            "status",
             "session",
             "message",
             "code",

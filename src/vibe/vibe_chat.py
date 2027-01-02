@@ -477,6 +477,28 @@ def _project_job_state(state):
     return "running" if text in ("stopping", "stop_failed") else text
 
 
+def _job_status(job):
+    """Logischer Zustand der öffentlichen Sicht (sechs Zustände der ADR).
+
+    Lokale Stopp-Zustände werden direkt abgebildet. Persistierte oder
+    projizierte ``running``-Sätze werden aus ``code`` und ``stop_reason``
+    abgeleitet; ``error`` mit erhaltenem ``stop_reason`` bleibt ``error``.
+    Leere oder unbekannte Rohzustände normalisieren öffentlich auf ``error``.
+    """
+    raw = str(job.get("state") or "")
+    if raw in ("stopping", "stop_failed"):
+        return raw
+    if raw == "running":
+        if str(job.get("code") or "") == "job.stop_failed":
+            return "stop_failed"
+        if _stop_reason_value(job.get("stop_reason")):
+            return "stopping"
+        return "running"
+    if raw in ("done", "error", "cancelled"):
+        return raw
+    return "error"
+
+
 def _valid_job_schema(record):
     """Wahr, wenn die ``schema_version`` eines Jobdatensatzes unterstützt wird.
 
@@ -624,6 +646,9 @@ def _read_job(runtime, sid):
 def _public(job, can_cancel=False):
     """Öffentliche Auftragssicht mit stabilem ``code`` und ``params`` für die UI.
 
+    ``status`` trägt den abgeleiteten logischen Zustand (``running``,
+    ``stopping``, ``stop_failed``, ``done``, ``error``, ``cancelled``);
+    ``state`` bleibt die kompatible Projektion auf das persistierte Schema.
     ``can_cancel`` ist nur für einen laufenden Auftrag mit lokalem Eintrag im
     aktuellen Prozess wahr; der Aufrufer bestimmt das anhand des gewählten
     Auftrags und der lokalen ``JOBS``-Zuordnung.
@@ -632,6 +657,7 @@ def _public(job, can_cancel=False):
     return {
         "id": job.get("id", ""),
         "state": _project_job_state(job.get("state")),
+        "status": _job_status(job),
         "session": job.get("session", "") or "",
         "message": job.get("message", "") or "",
         "code": job.get("code", "") or "",
@@ -1288,13 +1314,16 @@ def _acquire_stop(job, reason, report=False):
     """Vermerkt atomar einen Stoppgrund und startet die Stopp-Phase.
 
     ``stop_reason`` wird unter ``JOBS_LOCK`` gesetzt und persistiert, bevor
-    irgendein Signal geht. Dadurch sieht der Lebenszyklus-Thread den Stopp
+    irgendein Signal geht; veraltete ``job.stop_failed``-Felder (``code``,
+    ``message``, ``params``) werden für den erfolgreichen ``stopping``-Eintrag
+    geleert. Dadurch sieht der Lebenszyklus-Thread den Stopp
     garantiert vor möglicher später Ausgabe und kann weder ``done`` noch
     ``job.exit`` finalisieren. Ein inaktiver fehlgeschlagener Stopp kann nur
     von einem Abbruch übernommen werden; läuft bereits ein Stopp, übernimmt
     kein zweiter Aufruf. Scheitert die Persistenz, wird der frühere
     ``stop_reason`` wiederhergestellt (``""`` beim Erstwopp, der bisherige Grund
-    beim Wiederholungsversuch), damit nur ein persistierter/signalisierter
+    beim Wiederholungsversuch) und der blockierende ``job.stop_failed``-Zustand
+    wieder gesetzt, damit nur ein persistierter/signalisierter
     ``stop_failed``-Zustand später automatisch abschließen darf. Für jeden
     erfolgreichen Versuch entsteht ein neues ``stop_done``-Event; ein alter
     Versuch kann den neuen Wartenden nicht wecken. Mit ``report=True`` liefert
@@ -1314,6 +1343,9 @@ def _acquire_stop(job, reason, report=False):
             return None
         job["state"] = "stopping"
         job["stop_reason"] = effective
+        job["code"] = ""
+        job["message"] = ""
+        job["params"] = {}
         if not _persist_job(job):
             job["stop_reason"] = previous_reason
             _stop_failed_fields_locked(job, previous_reason or effective)

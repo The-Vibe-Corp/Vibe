@@ -310,6 +310,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-570.md](GH-570.md) — unsandboxed chat job fallback: process-group stop, empty-group confirmation, best-effort child subreaper, documented guarantees and limits
 - [GH-571.md](GH-571.md) — chat job file schema v2 with one migration, runtime flock owner lock and one-rule orphan reconciliation
 - [GH-572.md](GH-572.md) — simplified stop coordination with one logical job state, one lifecycle thread and a single late-event gate
+- [GH-574.md](GH-574.md) — chat UI status model bound to the six logical states, active-only polling with one completion refresh, visible `stop_failed` retry, and removal of background/late-reply UI paths
 
 ### Cross-cutting and internal work
 

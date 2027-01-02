@@ -42,62 +42,74 @@ conversation, size and scroll position when the user switches views.
   stays in `sessionStorage`.
 - The panel has a header (title, new session, minimize, close), a session
   selector, the message log, open questions, an optional apply area, the
-  composer (with a cancel button shown while a job runs), and a status line.
-- While a job is `running`, the status line shows the localized progress base
-  (`Der Assistent antwortet …` / `The assistant is replying …`), the last tool
-  name when one has been reported (` · letztes Werkzeug: <tool>` / ` · last
-  tool: <tool>`) and the elapsed time since the job started
-  (` · seit <N> s` / ` · <N> s elapsed`). The elapsed seconds are refreshed by
-  the existing one-second timer while the chat stays open, not only when an API
-  response arrives. Only the normalized tool name is shown; tool arguments,
-  descriptions, paths and results never appear.
-- The cancel button is visible only while a job is running and cancellable from
-  the current dashboard (`job.can_cancel` is not `false`), and carries the
-  localized label `Abbrechen` / `Cancel`. It triggers the same cancel action as
-  the API (`action: cancel` for the active session); after the confirmed stop
-  the status shows `Abgebrochen.` / `Cancelled.`, the button disappears and
-  sending is enabled again (`GH-473`). A recovered running job of another or
-  older process has `can_cancel: false`: the button is hidden and the running
-  status appends the localized hint `Abbruch nur im startenden Dashboard
-  möglich` / `cancellation only possible in the starting dashboard`. If the
-  cancel action is rejected by the API (`data.ok === false`, for example
+  composer (with a cancel button while the job is cancellable), and a status
+  line.
+- The status line is bound to the logical `status` of the public job view
+  (`running`, `stopping`, `stop_failed`, `done`, `error`, `cancelled`) and
+  sets `data-state` to that status. Each state has exactly one localized text:
+  - `running`: the localized progress base
+    (`Der Assistent antwortet …` / `The assistant is replying …`), the last
+    tool name when reported (` · letztes Werkzeug: <tool>` / ` · last tool:
+    <tool>`) and the elapsed time since job start (` · seit <N> s` / ` · <N> s
+    elapsed`). A recovered running job of another or older process has
+    `can_cancel: false` and appends the localized hint `Abbruch nur im
+    startenden Dashboard möglich` / `cancellation only possible in the
+    starting dashboard`. The elapsed seconds are refreshed by the one-second
+    timer while the chat stays open, not only when an API response arrives.
+    Only the normalized tool name is shown; tool arguments, descriptions,
+    paths and results never appear.
+  - `stopping`: `Der Auftrag wird beendet …` / `Stopping the job …`.
+  - `stop_failed`:
+    `Der Agentenprozess konnte nicht bestätigt beendet werden.` / `The agent
+    process could not be confirmed as stopped.`
+  - `done`: `Abgeschlossen.` / `Completed.`, shown even when the session
+    already contains messages.
+  - `error`: the code-based localized error text (`Zeitüberschreitung: …` /
+    `Timeout: …`, exit code, failure detail, or fallback `Fehler` / `Error`).
+    An empty, missing or unknown persisted job `state` is normalized to
+    public `status="error"` (the compatibility `state` keeps the raw value);
+    the older frontend fallback without a valid `status` derives the same
+    `error` state, shows the fallback error text, hides cancel and enables
+    sending instead of showing the empty-message placeholder.
+  - `cancelled`: `Abgebrochen.` / `Cancelled.`
+- Busy statuses (`running`, `stopping`, `stop_failed`) disable the send
+  button; `done`, `error` and `cancelled` enable it.
+- The cancel button is visible only in `running` and `stop_failed` when
+  `job.can_cancel` is not `false`; it carries `Abbrechen` / `Cancel` in
+  `running` and `Erneut abbrechen` / `Cancel again` in `stop_failed` as text,
+  `aria-label` and `title`. It triggers the same cancel action as the API
+  (`action: cancel` for the active session). In `stopping` it is hidden, and a
+  recovered `stop_failed` job with `can_cancel: false` also hides it. After the
+  confirmed stop the status shows `Abgebrochen.` / `Cancelled.`, the button
+  disappears and sending is enabled again (`GH-473`); a click on `Erneut
+  abbrechen` retries the failed stop and updates the status from the response.
+  If the cancel action is rejected by the API (`data.ok === false`, for example
   `chat.job_not_cancellable`), the localized error is shown with
   `data-state=error` and kept across the one-second poll until a new send, a
   session switch or a successful cancel clears it.
-- Session updates are not limited to `job.state === 'running'` (`GH-475`).
-  While the chat is open with a session, it polls the session every second
-  while a job runs, and after a job reaches a terminal state (`done`,
-  `error`/timeout or `cancelled`) it keeps polling for a 30-second
-  background/transitional phase and then on every fifth one-second tick while
-  the terminal job stays bound to the session. A separate visible status
-  element `[data-nv-chat-background]` shows the localized hint
-  `Auftrag im Hintergrund – neue Antwort wird automatisch geladen.` /
-  `Job in the background – new reply will be loaded automatically.` during the
-  background phase after a timeout/error end state; it is hidden when no job
-  exists, while a job runs and after the phase ends, and never replaces the
-  localized error status, which stays visible with `data-state="error"` across
-  further polling, late renderings, refreshes and reloads.
+- Polling contract (`GH-574`): while the chat is open with a session, the
+  one-second timer always refreshes elapsed time and open questions, but
+  `GET /api/chat?session=<id>` runs only while the logical status is `running`
+  or `stopping`. When a poll or send response changes the job from an active
+  status (`running`/`stopping`) to a non-active status (`done`, `error`,
+  `cancelled`, `stop_failed`), exactly one completion refresh GET follows;
+  after that no automatic session GETs occur for that job until a mutation
+  (send, cancel, select, new session). Opening or selecting a session whose job
+  is already terminal or `stop_failed` performs only the initial load and no
+  periodic session polls; restoring a saved-open chat uses the already applied
+  boot response and issues no second session GET. There is no automatic
+  refresh on window focus or
+  visible `visibilitychange`, no late-reply hint and no separate background
+  status; late persisted replies after a terminal job are not loaded
+  automatically (`GH-475` scenarios removed per ADR D1/D2).
 - Unchanged session polls only update session data, job and status; they do not
   replace the message DOM or reset `scrollTop`, so scroll position, selection
-  and focus in the transcript survive terminal polling. Changed sessions still
+  and focus in the transcript survive unchanged polls. Changed sessions still
   render and scroll to the bottom as needed.
-- Window `focus` and `document` `visibilitychange` (while the document is
-  visible) immediately fetch the active session when the chat is open with a
-  bound job. Responses for a switched session are ignored, while an explicit
-  refresh click always starts a fresh fetch. Starting a send, a session
+- Responses for a switched session are ignored. Starting a send, a session
   selection, a new session or a cancel invalidates older in-flight session
   polls (and the send result invalidates polls started during its POST), so a
   pre-mutation snapshot cannot overwrite the newer running/composer state.
-- When a non-running job's session changes while the chat is open, new or
-  changed messages (detected from the session `updated` value, message count
-  and last message identity/content) are rendered automatically and a visible
-  clickable `button[data-nv-chat-refresh]` shows the localized hint
-  `Neue Antwort eingegangen – aktualisieren` / `New reply received – refresh`.
-  Clicking it immediately fetches the active session, renders the result,
-  scrolls to the bottom and clears the hint without re-showing it for that
-  refresh. The hint is cleared on a new send, a session switch or a new
-  session; normal completion of a running job still renders the reply and
-  triggers the one-time assist completion refresh.
 - The widget is styled with the Nova design tokens and follows light, dark and
   accent themes. The chat is fully localized (German source keys, English
   translations).
@@ -191,9 +203,14 @@ versioned job-file schema are documented in the ADR
   (`vibe_storage.write_text(..., mode=0o600)`) to
   `<runtime>/chat/jobs/<id>.json`. `timeout_source` is `default`, `env` or
   `argument`. The public job view returned by `_public`, `job_view`,
-  `GET /api/chat` and `POST /api/chat` exposes `timeout`, `timeout_source`,
-  `started`, `progress` and the boolean `can_cancel` in addition to the
-  existing fields. `can_cancel` is `true` only for a `running` job with a local
+  `GET /api/chat` and `POST /api/chat` exposes the derived logical `status`
+  (always one of `running`, `stopping`, `stop_failed`, `done`, `error` or
+  `cancelled`; empty, missing or unknown persisted `state` values normalize to
+  `error` while `state` stays the compatible persisted projection preserving
+  the raw value and remains `running` for `stopping`/`stop_failed`),
+  `timeout`, `timeout_source`, `started`, `progress`
+  and the boolean `can_cancel` in addition to the existing fields. `can_cancel`
+  is `true` only for a `running` job with a local
   `JOBS` entry of the current process; persisted/recovered running jobs without
   a local entry and all non-running states report `false`. All historical or
   partial job files (missing `schema_version` means legacy version 1, explicit
@@ -339,6 +356,11 @@ versioned job-file schema are documented in the ADR
   `state` (`running`, `stopping`, `stop_failed`, `done`, `error`, `cancelled`)
   plus `stop_reason`; the persisted job file and public view project
   `stopping`/`stop_failed` to `state="running"` with `code`/`params` as before.
+  A successful stop acquisition (including a retry/takeover of a failed stop)
+  clears stale stop-failure `code`/`message`/`params`, so the persisted
+  `stopping` record (`state="running"`, `stop_reason="cancel"|"timeout"`,
+  empty code) derives unambiguously as `stopping`; a failed acquisition keeps
+  or restores the blocking `job.stop_failed` fields.
   Only after a confirmed leader stop does the local job become terminal with
   message and parameters (and a best-effort terminal write avoids a lingering
   running file), so the next start can retry. If termination cannot be
@@ -380,8 +402,11 @@ versioned job-file schema are documented in the ADR
 - Cancellation and timeout use the same leader stop. Both atomically record a
   stop reason (`cancel` or `timeout`) under `JOBS_LOCK` before any signal, so
   the lifecycle thread cannot finish the job early as `done` or `job.exit`.
-  A failed stop-persistence restores the previous `stop_reason` while `code`/`params`
-  still show `job.stop_failed` with the attempted/preserved reason: a fresh
+  A successful stop acquisition clears stale stop-failure
+  `code`/`message`/`params` so the persisted `stopping` record derives as
+  `stopping`. A failed stop-persistence restores the previous `stop_reason`
+  while `code`/`message`/`params` keep or restore `job.stop_failed` with the
+  attempted/preserved reason: a fresh
   failure leaves `""` and never auto-finalizes, while a failed cancel retry of
   an earlier signaled timeout restores `timeout`, allowing that earlier
   signaled attempt to finalize as `error`/`job.timeout` after confirmed leader
@@ -398,9 +423,10 @@ versioned job-file schema are documented in the ADR
   view and persisted record; no terminal `job.cancelled` or `job.timeout` is
   persisted, and replacement starts are rejected without spawning. A cancel
   request for a locally running job remains retryable and can take over an
-  inactive failed timeout stop; each successful stop acquisition creates its
-  own `stop_done` event, so an old failed attempt cannot release a newer
-  cancel retry. The same single lifecycle thread finalizes a later confirmed
+  inactive failed timeout stop; each successful stop acquisition clears stale
+  stop-failure `code`/`message`/`params` and creates its own `stop_done` event,
+  so an old failed attempt cannot release a newer cancel retry and the retry is
+  persisted unambiguously as `stopping`. The same single lifecycle thread finalizes a later confirmed
   leader exit according to the stored non-empty stop reason without another
   signal; a stop_failed with empty `stop_reason` (persistence failed before any
   signal) stays blocking instead of auto-finalizing. A cancel during an active
@@ -762,3 +788,17 @@ Best effort and explicit limits:
   and cancel uses the synchronous fallback when no lifecycle handle exists.
   Late text/session/progress/audit events are discarded at the single central
   gate `_event_gate`. The binding lock order is documented at the module head.
+- `GH-574` binds the chat UI to the ADR state model (R-6): the public job view
+  adds the derived logical `status` field (always one of six states; empty,
+  missing or unknown persisted states normalize to `error` while the
+  compatibility `state` preserves the raw value and the schema is unchanged),
+  and the status line uses it for `data-state` and one localized text per
+  state (including `stopping`, `stop_failed`, `done` and `cancelled`). The
+  cancel button is shown in `running` and `stop_failed` when `can_cancel`
+  permits, with `Erneut abbrechen` / `Cancel again` retrying the failed stop;
+  sending is disabled for the busy states and enabled for terminal states.
+  Session polling runs only in `running` or `stopping` and performs exactly one
+  completion refresh after the transition to a non-active state; a saved-open
+  boot uses the applied boot response without a second session GET; the
+  removed `GH-475` background status, late-reply refresh hint and
+  focus/`visibilitychange` session refresh are gone.

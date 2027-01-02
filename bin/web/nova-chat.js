@@ -27,9 +27,6 @@ var NV_CHAT = {
   pollSeq: 0,
   pollAppliedSeq: 0,
   pollInFlightSeq: 0,
-  pollTick: 0,
-  backgroundJobKey: '',
-  backgroundUntil: 0,
   sessionFingerprint: ''
 };
 
@@ -41,11 +38,6 @@ var CHAT_SIZE_KEY = 'nv-chat-size';
 /* GH-462: the active session is remembered per tab so a reload during a
    running answer restores the conversation and resumes polling. */
 var CHAT_SESSION_KEY = 'nv-chat-session';
-/* GH-475: a terminal job keeps polling the open session for a bounded
-   background phase, then at a slower cadence so late persisted replies still
-   appear without a manual reload. */
-var CHAT_BACKGROUND_MS = 30000;
-var CHAT_SLOW_POLL_EVERY = 5;
 
 /* GH-278: chat strings (key = German source text). */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
@@ -63,9 +55,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Sitzung': 'Keine Sitzung',
       'Noch keine Nachrichten.': 'Noch keine Nachrichten.',
       'Der Assistent antwortet …': 'Der Assistent antwortet …',
+      'Der Auftrag wird beendet …': 'Der Auftrag wird beendet …',
+      'Der Agentenprozess konnte nicht bestätigt beendet werden.':
+        'Der Agentenprozess konnte nicht bestätigt beendet werden.',
+      'Abgeschlossen.': 'Abgeschlossen.',
       'letztes Werkzeug: {{tool}}': 'letztes Werkzeug: {{tool}}',
       'seit {{seconds}} s': 'seit {{seconds}} s',
       'Abbrechen': 'Abbrechen',
+      'Erneut abbrechen': 'Erneut abbrechen',
       'Abbruch nur im startenden Dashboard möglich':
         'Abbruch nur im startenden Dashboard möglich',
       'Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.':
@@ -106,11 +103,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Nach links verschieben': 'Nach links verschieben',
       'Nach rechts verschieben': 'Nach rechts verschieben',
       'Bildschirmfüllend anzeigen': 'Bildschirmfüllend anzeigen',
-      'Fenster anzeigen': 'Fenster anzeigen',
-      'Auftrag im Hintergrund – neue Antwort wird automatisch geladen.':
-        'Auftrag im Hintergrund – neue Antwort wird automatisch geladen.',
-      'Neue Antwort eingegangen – aktualisieren':
-        'Neue Antwort eingegangen – aktualisieren'
+      'Fenster anzeigen': 'Fenster anzeigen'
     },
     en: {
       'Vibe-Assistent öffnen': 'Open Vibe assistant',
@@ -125,9 +118,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Sitzung': 'No session',
       'Noch keine Nachrichten.': 'No messages yet.',
       'Der Assistent antwortet …': 'The assistant is replying …',
+      'Der Auftrag wird beendet …': 'Stopping the job …',
+      'Der Agentenprozess konnte nicht bestätigt beendet werden.':
+        'The agent process could not be confirmed as stopped.',
+      'Abgeschlossen.': 'Completed.',
       'letztes Werkzeug: {{tool}}': 'last tool: {{tool}}',
       'seit {{seconds}} s': '{{seconds}} s elapsed',
       'Abbrechen': 'Cancel',
+      'Erneut abbrechen': 'Cancel again',
       'Abbruch nur im startenden Dashboard möglich':
         'cancellation only possible in the starting dashboard',
       'Dieser laufende Auftrag kann nicht von diesem Dashboard abgebrochen werden.':
@@ -168,11 +166,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Nach links verschieben': 'Move to the left',
       'Nach rechts verschieben': 'Move to the right',
       'Bildschirmfüllend anzeigen': 'Show full screen',
-      'Fenster anzeigen': 'Show window',
-      'Auftrag im Hintergrund – neue Antwort wird automatisch geladen.':
-        'Job in the background – new reply will be loaded automatically.',
-      'Neue Antwort eingegangen – aktualisieren':
-        'New reply received – refresh'
+      'Fenster anzeigen': 'Show window'
     }
   });
 }
@@ -252,11 +246,6 @@ var chatQuestions = el('div', {class: 'nv-chat-questions', 'data-nv-chat-questio
 var chatAssist = el('div', {class: 'nv-chat-assist', 'data-nv-chat-assist': '', hidden: ''});
 var chatStatus = el('div', {class: 'nv-chat-status', 'data-nv-chat-status': '',
   role: 'status', hidden: ''});
-var chatBackground = el('div', {class: 'nv-chat-background',
-  'data-nv-chat-background': '', role: 'status', hidden: ''});
-var chatRefreshHint = el('button', {class: 'nv-btn nv-ghost nv-chat-refresh',
-  type: 'button', 'data-nv-chat-refresh': '', hidden: ''},
-  tr('Neue Antwort eingegangen – aktualisieren'));
 
 var chatInput = el('textarea', {class: 'nv-chat-input', 'data-nv-chat-input': '',
   rows: '2', 'aria-label': tr('Nachricht an den Assistenten …'),
@@ -282,9 +271,7 @@ var chatPanel = el('section', {class: 'nv-chat-panel', 'data-nv-chat-panel': '',
   chatMessages,
   chatQuestions,
   chatAssist,
-  chatRefreshHint,
   chatComposer,
-  chatBackground,
   chatStatus);
 
 var chatRoot = el('div', {class: 'nv-chat', 'data-nv-chat': '',
@@ -381,53 +368,46 @@ function chatSetStatus(text, state) {
   setTx(chatStatus, text);
 }
 
-function chatJobTerminal(job) {
-  return !!(job && typeof job.state === 'string' && job.state !== 'running');
-}
+/* Logical job status derived from the public view; older payloads without
+   a valid ``status`` fall back to the persisted ``state``/``code``/
+   ``stop_reason`` and treat an unknown or empty state as ``error``. */
+var CHAT_JOB_STATUSES = ['running', 'stopping', 'stop_failed', 'done', 'error',
+  'cancelled'];
 
-function chatClearRefreshHint() {
-  chatRefreshHint.hidden = true;
-}
-
-function chatShowRefreshHint() {
-  if (NV_CHAT.state !== 'open') return;
-  setTx(chatRefreshHint, tr('Neue Antwort eingegangen – aktualisieren'));
-  chatRefreshHint.hidden = false;
-}
-
-function chatSyncBackground() {
-  var job = NV_CHAT.job;
-  var terminal = chatJobTerminal(job);
-  if (!terminal || !NV_CHAT.sessionId) {
-    NV_CHAT.backgroundJobKey = '';
-    NV_CHAT.backgroundUntil = 0;
-  } else {
-    var key = [
-      NV_CHAT.sessionId,
-      job.id != null ? String(job.id) : '',
-      job.state,
-      job.code != null ? String(job.code) : '',
-      job.ended != null ? String(job.ended) : '',
-      job.generation != null ? String(job.generation) : ''
-    ].join('|');
-    if (key !== NV_CHAT.backgroundJobKey) {
-      NV_CHAT.backgroundJobKey = key;
-      NV_CHAT.backgroundUntil = Date.now() + CHAT_BACKGROUND_MS;
-      NV_CHAT.pollTick = 0;
-    }
+function chatJobStatus(job) {
+  if (!job || typeof job !== 'object') return '';
+  var status = String(job.status || '');
+  if (CHAT_JOB_STATUSES.indexOf(status) >= 0) return status;
+  var state = String(job.state || '');
+  if (state === 'running') {
+    if (String(job.code || '') === 'job.stop_failed') return 'stop_failed';
+    var reason = String(job.stop_reason || '');
+    if (reason === 'cancel' || reason === 'timeout') return 'stopping';
+    return 'running';
   }
-  var show = !!(terminal && job.state === 'error'
-    && NV_CHAT.backgroundUntil > Date.now());
-  if (show) {
-    setTx(chatBackground, tr('Auftrag im Hintergrund – neue Antwort wird automatisch geladen.'));
-    chatBackground.hidden = false;
-  } else {
-    chatBackground.hidden = true;
+  if (state === 'stopping' || state === 'stop_failed' || state === 'done'
+      || state === 'error' || state === 'cancelled') {
+    return state;
   }
+  return 'error';
 }
 
-function chatRunning() {
-  return !!(NV_CHAT.job && NV_CHAT.job.state === 'running');
+/* Session polling runs only while the job is logically running or stopping. */
+function chatJobActive(job) {
+  var status = chatJobStatus(job);
+  return status === 'running' || status === 'stopping';
+}
+
+function chatJobBusy(job) {
+  var status = chatJobStatus(job);
+  return status === 'running' || status === 'stopping'
+    || status === 'stop_failed';
+}
+
+function chatJobCanCancel(job) {
+  if (!job || job.can_cancel === false) return false;
+  var status = chatJobStatus(job);
+  return status === 'running' || status === 'stop_failed';
 }
 
 function chatSetBusy(busy) {
@@ -460,23 +440,35 @@ function chatRunningStatusText() {
 }
 
 function chatSyncRunning() {
-  chatSyncBackground();
-  var busy = chatRunning();
-  chatSetBusy(busy);
-  var canCancel = busy && !(NV_CHAT.job && NV_CHAT.job.can_cancel === false);
+  var job = NV_CHAT.job || null;
+  var status = chatJobStatus(job);
+  chatSetBusy(chatJobBusy(job));
+  var canCancel = chatJobCanCancel(job);
+  var cancelLabel = status === 'stop_failed' ? 'Erneut abbrechen' : 'Abbrechen';
+  setTx(chatCancel, tr(cancelLabel));
+  setAttrTx(chatCancel, 'aria-label', cancelLabel);
+  setAttrTx(chatCancel, 'title', cancelLabel);
   chatCancel.hidden = !canCancel;
   chatCancel.disabled = !canCancel || !!NV_CHAT.cancelPending;
   if (NV_CHAT.statusError) {
     chatSetStatus(NV_CHAT.statusError, 'error');
     return;
   }
-  if (busy) {
+  if (status === 'running') {
     chatSetStatus(chatRunningStatusText(), 'running');
-  } else if (NV_CHAT.job && NV_CHAT.job.state === 'error') {
-    chatSetStatus(String(chatText(NV_CHAT.job.code, NV_CHAT.job.params,
-      NV_CHAT.job.message) || tr('Fehler')), 'error');
-  } else if (NV_CHAT.job && NV_CHAT.job.state === 'cancelled') {
-    chatSetStatus(String(chatText('job.cancelled', null, '')), 'cancelled');
+  } else if (status === 'stopping') {
+    chatSetStatus(String(tr('Der Auftrag wird beendet …')), 'stopping');
+  } else if (status === 'stop_failed') {
+    chatSetStatus(String(tr('Der Agentenprozess konnte nicht bestätigt beendet werden.')),
+      'stop_failed');
+  } else if (status === 'done') {
+    chatSetStatus(String(tr('Abgeschlossen.')), 'done');
+  } else if (status === 'error') {
+    chatSetStatus(String(chatText(job.code, job.params, job.message)
+      || tr('Fehler')), 'error');
+  } else if (status === 'cancelled') {
+    chatSetStatus(String(chatText('job.cancelled', null, '') || tr('Abgebrochen.')),
+      'cancelled');
   } else {
     var session = NV_CHAT.session || null;
     if (session && Array.isArray(session.messages) && session.messages.length) {
@@ -495,7 +487,7 @@ function chatSetState(next) {
   if (state === 'open') {
     setAttrTx(chatLauncher, 'aria-label', 'Vibe-Assistent maximieren');
     setAttrTx(chatLauncher, 'title', 'Vibe-Assistent maximieren');
-    chatSetBusy(chatRunning());
+    chatSetBusy(chatJobBusy(NV_CHAT.job));
   } else {
     setAttrTx(chatLauncher, 'aria-label', 'Vibe-Assistent öffnen');
     setAttrTx(chatLauncher, 'title', 'Vibe-Assistent öffnen');
@@ -600,15 +592,10 @@ function chatApplySession(data) {
     chatRenderSessions(data.sessions, data.session && data.session.id);
   }
   if (data.session && data.session.id) {
-    var sessionId = String(data.session.id);
-    if (NV_CHAT.sessionId && NV_CHAT.sessionId !== sessionId) {
-      chatClearRefreshHint();
-    }
-    NV_CHAT.sessionId = sessionId;
+    NV_CHAT.sessionId = String(data.session.id);
     chatStoreSessionId(NV_CHAT.sessionId);
     chatRenderMessages(data.session);
   } else if (data.session === null) {
-    chatClearRefreshHint();
     NV_CHAT.sessionId = '';
     NV_CHAT.session = null;
     chatStoreSessionId('');
@@ -628,7 +615,6 @@ function chatApplyPost(data) {
     return false;
   }
   chatInvalidatePolls();
-  chatClearRefreshHint();
   if (Array.isArray(data.sessions)) {
     chatRenderSessions(data.sessions, data.session && data.session.id);
   }
@@ -652,10 +638,6 @@ function chatSetUnavailable() {
   NV_CHAT.available = false;
   NV_CHAT.job = null;
   NV_CHAT.statusError = null;
-  NV_CHAT.backgroundJobKey = '';
-  NV_CHAT.backgroundUntil = 0;
-  chatBackground.hidden = true;
-  chatClearRefreshHint();
   chatRoot.hidden = true;
   chatStopTimer();
   chatClearAssist();
@@ -680,7 +662,6 @@ function chatNewSession(fresh) {
   if (!NV_CHAT.available) return Promise.resolve(false);
   if (fresh) chatClearAssist();
   NV_CHAT.statusError = null;
-  chatClearRefreshHint();
   chatInvalidatePolls();
   return api('/api/chat', {action: 'new'}).then(function (data) {
     if (!chatApplyPost(data)) return false;
@@ -697,7 +678,6 @@ function chatSelectSession(id) {
   if (!sid || sid === NV_CHAT.sessionId) return Promise.resolve(false);
   chatClearAssist();
   NV_CHAT.statusError = null;
-  chatClearRefreshHint();
   chatInvalidatePolls();
   return api('/api/chat', {action: 'select', session: sid}).then(function (data) {
     if (!chatApplyPost(data)) return false;
@@ -721,9 +701,8 @@ function chatEnsureSession() {
 function chatSendText(raw) {
   var text = String(raw == null ? '' : raw).trim();
   if (!text) return Promise.resolve(false);
-  if (chatRunning()) return Promise.resolve(false);
+  if (chatJobBusy(NV_CHAT.job)) return Promise.resolve(false);
   NV_CHAT.statusError = null;
-  chatClearRefreshHint();
   chatInvalidatePolls();
   return chatEnsureSession().then(function (sid) {
     if (!sid) {
@@ -753,7 +732,7 @@ function chatSendText(raw) {
     NV_CHAT.job = data.job || null;
     chatSyncRunning();
     chatStartTimer();
-    if (!chatRunning()) chatPollChat('completion');
+    if (!chatJobActive(NV_CHAT.job)) chatPollChat('completion');
     return true;
   }).catch(function (error) {
     chatSetBusy(false);
@@ -815,19 +794,10 @@ function chatPoll() {
     chatStopTimer();
     return;
   }
-  if (chatRunning()) chatSyncRunning();
-  chatSyncBackground();
+  if (chatJobActive(NV_CHAT.job)) chatSyncRunning();
   chatRefreshQuestions();
-  NV_CHAT.pollTick += 1;
   if (!NV_CHAT.sessionId) return;
-  if (chatRunning()) {
-    chatPollChat('timer');
-  } else if (chatJobTerminal(NV_CHAT.job)) {
-    if (NV_CHAT.backgroundUntil > Date.now()
-        || (NV_CHAT.pollTick % CHAT_SLOW_POLL_EVERY) === 0) {
-      chatPollChat('timer');
-    }
-  }
+  if (chatJobActive(NV_CHAT.job)) chatPollChat('timer');
 }
 
 /* Any mutation (send, select, new session) invalidates older in-flight
@@ -856,7 +826,7 @@ function chatPollChat(reason) {
     if (data.session && data.session.id
         && String(data.session.id) !== sid) return;
     var previousFingerprint = NV_CHAT.sessionFingerprint;
-    var wasTerminal = chatJobTerminal(NV_CHAT.job);
+    var wasActive = chatJobActive(NV_CHAT.job);
     if (Array.isArray(data.sessions)) {
       chatRenderSessions(data.sessions, data.session && data.session.id);
     }
@@ -864,7 +834,7 @@ function chatPollChat(reason) {
     var incomingFingerprint = hasSession
       ? chatSessionFingerprint(data.session) : previousFingerprint;
     var sessionIdChanged = hasSession && NV_CHAT.sessionId !== String(data.session.id);
-    var needsRender = hasSession && (reason === 'refresh' || sessionIdChanged
+    var needsRender = hasSession && (sessionIdChanged
       || !NV_CHAT.sessionFingerprint
       || NV_CHAT.sessionFingerprint !== incomingFingerprint);
     if (hasSession) {
@@ -879,19 +849,10 @@ function chatPollChat(reason) {
     if (Object.prototype.hasOwnProperty.call(data, 'job')) {
       NV_CHAT.job = data.job || null;
     }
-    var changed = hasSession && previousFingerprint !== ''
-      && incomingFingerprint !== previousFingerprint;
+    var isActive = chatJobActive(NV_CHAT.job);
     chatSyncRunning();
-    if (!chatRunning()) chatFinishAssist(data.session);
-    if (reason === 'refresh') {
-      chatClearRefreshHint();
-      if (hasSession && !needsRender) {
-        chatMessages.scrollTop = chatMessages.scrollHeight;
-      }
-    } else if (changed && wasTerminal && chatJobTerminal(NV_CHAT.job)
-        && reason !== 'completion') {
-      chatShowRefreshHint();
-    }
+    if (!chatJobBusy(NV_CHAT.job)) chatFinishAssist(data.session);
+    if (wasActive && !isActive) chatPollChat('completion');
   }).catch(function () {
     done();
     /* keep the last state; the next tick retries */
@@ -1406,23 +1367,8 @@ chatSend.addEventListener('click', function () {
   });
 });
 chatCancel.addEventListener('click', function () {
-  if (!chatRunning() || NV_CHAT.cancelPending) return;
+  if (!chatJobCanCancel(NV_CHAT.job) || NV_CHAT.cancelPending) return;
   chatCancelCurrent();
-});
-chatRefreshHint.addEventListener('click', function () {
-  chatClearRefreshHint();
-  if (!NV_CHAT.available || NV_CHAT.state !== 'open' || !NV_CHAT.sessionId) return;
-  chatPollChat('refresh');
-});
-
-function chatRefreshOnActivate() {
-  if (!NV_CHAT.available || NV_CHAT.state !== 'open') return;
-  if (!NV_CHAT.sessionId || !NV_CHAT.job) return;
-  chatPollChat('activate');
-}
-window.addEventListener('focus', chatRefreshOnActivate);
-document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState === 'visible') chatRefreshOnActivate();
 });
 chatInput.addEventListener('keydown', function (event) {
   if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return;
@@ -1503,7 +1449,7 @@ api(chatBootPath).then(function (data) {
   var saved = chatReadState();
   if (saved === 'open') {
     chatSetState('open');
-    chatLoad();
+    chatRefreshQuestions();
   } else if (saved === 'min') {
     chatSetState('min');
   } else {
