@@ -2220,6 +2220,181 @@ class PrepareRuntimeOwnerTest(unittest.TestCase):
         )
         return process, port, self.health_at(port)
 
+    def start_runtime_lock_holder(self, runtime):
+        """Startet einen Kindprozess, der den Runtime-Lock hält und wartet."""
+        script = (
+            "import sys\n"
+            "from vibe import vibe_storage\n"
+            "path = vibe_storage.runtime_lock_path(sys.argv[1])\n"
+            "if not vibe_storage.acquire_held_lock(path):\n"
+            "    print('LOCK_FAILED', flush=True)\n"
+            "    raise SystemExit(2)\n"
+            "print('LOCKED', flush=True)\n"
+            "sys.stdin.readline()\n"
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(runtime)],
+            env=self.web_env(free_port()),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.processes.append(process)
+        self.log_handles.extend(
+            stream for stream in (process.stdin, process.stdout) if stream is not None
+        )
+        line = process.stdout.readline().strip()
+        if line != "LOCKED":
+            rest = process.stdout.read()
+            self.fail(
+                "Lock-Halter konnte den Runtime-Lock nicht erwerben: "
+                + repr(line + rest)
+            )
+        return process
+
+    def start_fcntl_free_owner(self):
+        """Startet einen Owner-Prozess mit deaktiviertem ``fcntl``."""
+        script = (
+            "import os, sys\n"
+            "from vibe import vibe_paths, vibe_storage, vibe_web\n"
+            "vibe_storage.fcntl = None\n"
+            "paths = vibe_paths.resolve(environ=dict(os.environ))\n"
+            "token, instance = vibe_web.prepare_runtime(paths)\n"
+            "print('READY ' + instance, flush=True)\n"
+            "sys.stdin.readline()\n"
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", script],
+            env=self.web_env(free_port()),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.processes.append(process)
+        self.log_handles.extend(
+            stream for stream in (process.stdin, process.stdout) if stream is not None
+        )
+        line = process.stdout.readline().strip()
+        if not line.startswith("READY "):
+            rest = process.stdout.read()
+            self.fail(
+                "fcntl-loser Owner startete nicht: " + repr(line + rest)
+            )
+        return process, line.split(" ", 1)[1]
+
+    def test_live_owner_blocks_binding_without_fcntl(self):
+        """Vorbedingung: Ein Owner-Prozess mit ``fcntl=None`` hält die
+        Laufzeitbindung und lebt; Token, Instanz und ``web.owner`` sind
+        geschrieben.
+
+        Aktion: ``prepare_runtime`` im Testprozess ebenfalls mit
+        ``fcntl=None`` aufrufen; danach den Owner beenden und erneut
+        ``prepare_runtime`` mit ``fcntl=None`` aufrufen.
+
+        Erwartung: Ohne ``fcntl`` greift der bisherige Lebend-Besitzer-Schutz:
+        ``SystemExit`` mit "Dashboard läuft bereits", Token, Instanz und
+        ``web.owner`` bleiben unverändert. Nach dem Ende des Owners ist die
+        Übernahme möglich.
+        """
+        owner, instance = self.start_fcntl_free_owner()
+        token_path = self.runtime / "web.token"
+        instance_path = self.runtime / "web.instance"
+        owner_path = self.runtime / "web.owner"
+        token_before = token_path.read_text(encoding="utf-8").strip()
+        instance_before = instance_path.read_text(encoding="utf-8").strip()
+        owner_before = owner_path.read_text(encoding="utf-8")
+        self.assertEqual(instance, instance_before)
+        self.assertTrue(token_before)
+
+        with mock.patch.object(self.web.vibe_storage, "fcntl", None):
+            with self.assertRaises((SystemExit, RuntimeError)) as caught:
+                self.web.prepare_runtime(self.web.test_paths)
+
+        error = caught.exception
+        message = str(error) if str(error) else str(getattr(error, "code", ""))
+        self.assertIn("Dashboard läuft bereits", message)
+        self.assertEqual(
+            token_before, token_path.read_text(encoding="utf-8").strip()
+        )
+        self.assertEqual(
+            instance_before, instance_path.read_text(encoding="utf-8").strip()
+        )
+        self.assertEqual(
+            owner_before, owner_path.read_text(encoding="utf-8")
+        )
+
+        owner.terminate()
+        owner.wait(timeout=5)
+        with mock.patch.object(self.web.vibe_storage, "fcntl", None):
+            token, new_instance = self.web.prepare_runtime(self.web.test_paths)
+        self.addCleanup(
+            self.web.release_runtime_owner, self.web.test_paths, new_instance
+        )
+        self.assertTrue(token)
+        self.assertNotEqual(token_before, token)
+        self.assertNotEqual(instance_before, new_instance)
+
+    def test_runtime_lock_conflict_blocks_binding_without_pid_heuristics(self):
+        """Vorbedingung: Ein Kindprozess hält den Runtime-Lock; Token,
+        Instanz und ``web.owner`` eines früheren Laufs liegen mit toter PID
+        (0) in der Laufzeit.
+
+        Aktion: ``prepare_runtime`` im Testprozess aufrufen, danach den
+        Lock-Halter beenden und erneut ``prepare_runtime`` aufrufen.
+
+        Erwartung: Der Konflikt wird deterministisch über den Lock erkannt:
+        ``SystemExit`` mit "Dashboard läuft bereits", ohne Token, Instanz oder
+        ``web.owner`` zu verändern. Nach dem Ende des Halters ist die Übernahme
+        möglich.
+        """
+        lock_path = self.runtime / "runtime.lock"
+        token_path = self.runtime / "web.token"
+        instance_path = self.runtime / "web.instance"
+        owner_path = self.runtime / "web.owner"
+        token_path.write_text("TOKEN-BESTAND\n", encoding="utf-8")
+        instance_path.write_text("INSTANCE-BESTAND\n", encoding="utf-8")
+        owner_record = {
+            "pid": 0,
+            "instance": "INSTANCE-BESTAND",
+            "bind": "127.0.0.1",
+            "port": 8787,
+        }
+        owner_path.write_text(
+            json.dumps(owner_record) + "\n", encoding="utf-8"
+        )
+        holder = self.start_runtime_lock_holder(self.runtime)
+        self.assertTrue(
+            lock_path.exists(), "Der Runtime-Lock wurde nicht angelegt"
+        )
+
+        with self.assertRaises(SystemExit) as caught:
+            self.web.prepare_runtime(self.web.test_paths)
+
+        self.assertIn("Dashboard läuft bereits", str(caught.exception))
+        self.assertEqual(
+            "TOKEN-BESTAND", token_path.read_text(encoding="utf-8").strip()
+        )
+        self.assertEqual(
+            "INSTANCE-BESTAND", instance_path.read_text(encoding="utf-8").strip()
+        )
+        self.assertEqual(
+            owner_record, json.loads(owner_path.read_text(encoding="utf-8"))
+        )
+
+        holder.terminate()
+        holder.wait(timeout=5)
+
+        token, instance = self.web.prepare_runtime(self.web.test_paths)
+        self.addCleanup(
+            self.web.release_runtime_owner, self.web.test_paths, instance
+        )
+        self.assertTrue(token)
+        self.assertTrue(instance)
+        self.assertNotEqual("TOKEN-BESTAND", token)
+        self.assertNotEqual("INSTANCE-BESTAND", instance)
+
     def test_live_owner_blocks_binding_and_preserves_instance_and_token(self):
         owner, port, health = self.start_owner()
         instance_before = health.get("instance")

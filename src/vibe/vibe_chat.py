@@ -29,6 +29,7 @@ from vibe import vibe_agents, vibe_storage
 SESSION_LIMIT = 5
 MAX_TEXT = 8000
 JOB_TIMEOUT = 300
+JOB_SCHEMA_VERSION = 2
 STOP_GRACE = 1.0
 STOP_POLL = 0.02
 STOP_WATCH_SETTLE = 0.15
@@ -393,7 +394,7 @@ def _generation_number(value):
         return 0
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return number if number > 0 else 0
 
@@ -404,7 +405,7 @@ def _owner_pid(value):
         return 0
     try:
         pid = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return pid if pid > 0 else 0
 
@@ -415,7 +416,7 @@ def _timestamp_value(value):
         return 0.0
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     if number != number or number in (float("inf"), float("-inf")):
         return 0.0
@@ -453,29 +454,72 @@ def _stop_reason_value(value):
     return text if text in ("cancel", "timeout") else ""
 
 
+def _valid_job_schema(record):
+    """Wahr, wenn die ``schema_version`` eines Jobdatensatzes unterstützt wird.
+
+    Fehlendes ``schema_version`` zählt als Altformat Version 1; explizit sind
+    nur die Ganzzahlen 1 und 2 gültig (kein Bool, kein String, kein ``None``).
+    """
+    if "schema_version" not in record:
+        return True
+    version = record.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        return False
+    return version in (1, JOB_SCHEMA_VERSION)
+
+
+def _has_unsupported_job_schema(runtime, sid):
+    """Wahr, wenn die Jobdatei lesbar, aber ihr Schema nicht unterstützt ist."""
+    if not _valid_sid(sid):
+        return False
+    try:
+        with open(_job_path(runtime, sid), encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(record, dict) and not _valid_job_schema(record)
+
+
+def _migrate_job_record(record, sid):
+    """Einzige Migration/Normalisierung für Jobdateien auf Schema-Version 2.
+
+    Akzeptiert Altformate ohne ``schema_version`` (implizit Version 1) sowie
+    explizites Version 1 oder 2 und ergänzt fehlende Felder mit sicheren
+    Defaults. Künftige, ältere oder ungültige Versionsangaben liefern ``None``.
+    Unbekannte Altfelder (z. B. ``agent_tree``) werden verworfen; die Ausgabe
+    enthält immer genau die Felder des Schemas v2.
+    """
+    if not isinstance(record, dict):
+        return None
+    if not _valid_job_schema(record):
+        return None
+    params = record.get("params")
+    return {
+        "schema_version": JOB_SCHEMA_VERSION,
+        "id": str(record.get("id") or ""),
+        "chat": str(record.get("chat") or sid or ""),
+        "state": str(record.get("state") or ""),
+        "session": str(record.get("session") or ""),
+        "message": str(record.get("message") or ""),
+        "code": str(record.get("code") or ""),
+        "params": dict(params) if isinstance(params, dict) else {},
+        "timeout": _timestamp_value(record.get("timeout")),
+        "timeout_source": _timeout_source_value(record.get("timeout_source")),
+        "started": _timestamp_value(record.get("started")),
+        "ended": _timestamp_value(record.get("ended")),
+        "generation": _generation_number(record.get("generation")),
+        "owner_pid": _owner_pid(record.get("owner_pid")),
+        "owner_instance": str(record.get("owner_instance") or ""),
+        "agent_pid": _owner_pid(record.get("agent_pid")),
+        "agent_pgid": _owner_pid(record.get("agent_pgid")),
+        "progress": _progress_value(record.get("progress")),
+        "stop_reason": _stop_reason_value(record.get("stop_reason")),
+    }
+
+
 def _job_record(job):
     """Persistierbare Auftragsmetadaten ohne Prozess- oder Laufzeitobjekte."""
-    params = job.get("params")
-    return {
-        "id": str(job.get("id") or ""),
-        "chat": str(job.get("chat") or ""),
-        "state": str(job.get("state") or ""),
-        "session": str(job.get("session") or ""),
-        "message": str(job.get("message") or ""),
-        "code": str(job.get("code") or ""),
-        "params": dict(params) if isinstance(params, dict) else {},
-        "timeout": _timestamp_value(job.get("timeout")),
-        "timeout_source": _timeout_source_value(job.get("timeout_source")),
-        "started": _timestamp_value(job.get("started")),
-        "ended": job.get("ended", 0),
-        "generation": _job_generation(job),
-        "owner_pid": _owner_pid(job.get("owner_pid")),
-        "owner_instance": str(job.get("owner_instance") or ""),
-        "agent_pid": _owner_pid(job.get("agent_pid")),
-        "agent_pgid": _owner_pid(job.get("agent_pgid")),
-        "progress": _progress_value(job.get("progress")),
-        "stop_reason": _stop_reason_value(job.get("stop_reason")),
-    }
+    return _migrate_job_record(job, str(job.get("chat") or ""))
 
 
 def _should_replace(current, candidate):
@@ -498,13 +542,18 @@ def _persist_record(runtime, sid, record):
     """Schreibt ``record`` geordnet; ältere Stände überschreiben nichts Neueres."""
     if not runtime or not _valid_sid(sid):
         return False
+    migrated = _migrate_job_record(record, sid)
+    if migrated is None:
+        return False
     try:
         with STORE_LOCK:
             with vibe_storage.locked(_job_write_lock_path(runtime, sid)):
-                current = _read_job(runtime, sid)
-                if current is not None and not _should_replace(current, record):
+                if _has_unsupported_job_schema(runtime, sid):
                     return False
-                payload = json.dumps(record, ensure_ascii=False, indent=1) + "\n"
+                current = _read_job(runtime, sid)
+                if current is not None and not _should_replace(current, migrated):
+                    return False
+                payload = json.dumps(migrated, ensure_ascii=False, indent=1) + "\n"
                 vibe_storage.write_text(_job_path(runtime, sid), payload, mode=0o600)
                 return True
     except OSError:
@@ -525,11 +574,14 @@ def _persist_job(job):
     sid = str(job.get("chat") or "")
     if not runtime or not _valid_sid(sid):
         return False
-    return _persist_record(runtime, sid, _job_record(job))
+    record = _job_record(job)
+    if record is None:
+        return False
+    return _persist_record(runtime, sid, record)
 
 
 def _read_job(runtime, sid):
-    """Persistierter Auftrag oder ``None``; fehlende Felder erhalten Defaults."""
+    """Persistierter Auftrag oder ``None``; Altformate werden auf v2 migriert."""
     if not _valid_sid(sid):
         return None
     try:
@@ -537,29 +589,7 @@ def _read_job(runtime, sid):
             record = json.load(handle)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if not isinstance(record, dict):
-        return None
-    params = record.get("params")
-    return {
-        "id": str(record.get("id") or ""),
-        "chat": str(record.get("chat") or sid),
-        "state": str(record.get("state") or ""),
-        "session": str(record.get("session") or ""),
-        "message": str(record.get("message") or ""),
-        "code": str(record.get("code") or ""),
-        "params": dict(params) if isinstance(params, dict) else {},
-        "timeout": _timestamp_value(record.get("timeout")),
-        "timeout_source": _timeout_source_value(record.get("timeout_source")),
-        "started": _timestamp_value(record.get("started")),
-        "ended": record.get("ended", 0),
-        "generation": _generation_number(record.get("generation")),
-        "owner_pid": _owner_pid(record.get("owner_pid")),
-        "owner_instance": str(record.get("owner_instance") or ""),
-        "agent_pid": _owner_pid(record.get("agent_pid")),
-        "agent_pgid": _owner_pid(record.get("agent_pgid")),
-        "progress": _progress_value(record.get("progress")),
-        "stop_reason": _stop_reason_value(record.get("stop_reason")),
-    }
+    return _migrate_job_record(record, sid)
 
 
 def _public(job, can_cancel=False):
@@ -881,23 +911,40 @@ def _agent_alive(pid, pgid=0):
     return _pid_alive(pid)
 
 
+def _local_job_matches(record):
+    """Wahr, wenn ``JOBS`` denselben Auftrag lokal führt.
+
+    Neben einem laufenden Auftrag schützt auch ein bereits terminaler lokaler
+    Eintrag mit derselben Kennung: Ein paralleler Leser darf einen noch nicht
+    aktualisierten ``running``-Dateistand nicht als Waisen abgleichen und damit
+    den gerade geschriebenen Endzustand überschreiben.
+    """
+    sid = str(record.get("chat") or "")
+    job_id = str(record.get("id") or "")
+    with JOBS_LOCK:
+        local = JOBS.get(sid)
+        return isinstance(local, dict) and str(local.get("id") or "") == job_id
+
+
 def _reconcile_orphan(runtime, record):
     """Wandelt einen verwaisten laufenden Auftrag in terminal ``job.failed``.
 
-    Eine laufende Instanz desselben Prozessbilds wird nie abgeglichen. Eine
-    andere Besitzerinstanz (auch bei gleicher PID nach ``execv``) oder ein
-    nachweislich toter Altbesitzer wird nur dann abgeglichen, wenn auch der
-    Agent nicht mehr lebt; ein überlebendes Kind blockiert weiter.
+    Ein persistierter laufender Auftrag bleibt unverändert, solange ein
+    fremder Prozess den Runtime-Lock hält, derselbe Auftrag lokal in ``JOBS``
+    läuft oder der Agentenführer bzw. seine Prozessgruppe noch lebt. Der
+    eigene, neu gehaltene Runtime-Lock einer Ersatzinstanz schützt einen
+    nicht-lokalen Altbestand nicht. Ohne fremden Lock, lokalen Lauf und
+    lebenden Agenten wird der Auftrag terminal ``error``/``job.failed``;
+    Besitzerfelder wie ``owner_pid`` oder ``owner_instance`` entscheiden
+    dabei nicht.
     """
     if not isinstance(record, dict) or record.get("state") != "running":
         return record
-    owner_instance = str(record.get("owner_instance") or "")
-    if owner_instance == OWNER_INSTANCE:
+    lock_path = vibe_storage.runtime_lock_path(runtime)
+    if vibe_storage.held_lock_foreign(lock_path):
         return record
-    if not owner_instance:
-        owner_pid = _owner_pid(record.get("owner_pid"))
-        if owner_pid <= 0 or _pid_alive(owner_pid):
-            return record
+    if _local_job_matches(record):
+        return record
     if _agent_alive(record.get("agent_pid"), record.get("agent_pgid")):
         return record
     reconciled = dict(record)
@@ -961,7 +1008,13 @@ def _next_generation(runtime, sid):
 
 
 def _running_job(runtime, sid):
-    """Wahr, wenn lokal oder wirksam persistiert ein Auftrag läuft."""
+    """Wahr, wenn lokal oder wirksam persistiert ein Auftrag läuft.
+
+    Eine vorhandene Jobdatei mit nicht unterstütztem Schema blockiert
+    fail-closed ebenfalls.
+    """
+    if _has_unsupported_job_schema(runtime, sid):
+        return True
     with JOBS_LOCK:
         local = JOBS.get(str(sid))
         local_running = local is not None and local.get("state") == "running"
@@ -1801,6 +1854,10 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
     if record is None:
         raise ValueError("Chat-Session nicht gefunden: " + str(sid))
     with vibe_storage.locked(_job_start_lock_path(runtime, sid)):
+        if _has_unsupported_job_schema(runtime, sid):
+            raise ValueError(
+                "Die Auftragsdatei dieser Chat-Session hat ein nicht unterstütztes Schema."
+            )
         if _running_job(runtime, sid):
             raise ValueError("Für diese Chat-Session läuft bereits ein Auftrag.")
         generation = _next_generation(runtime, sid)

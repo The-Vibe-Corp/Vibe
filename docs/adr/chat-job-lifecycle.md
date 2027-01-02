@@ -65,23 +65,36 @@ Consequences:
 ### D2 — Exactly one dashboard per runtime (lock); ownership is crash recovery only
 
 **Decision (Entscheidung):** Exactly one dashboard process is supported and allowed per
-runtime directory. This is enforced by the runtime binding lock
-(`vibe_web.prepare_runtime()`, `web.lock`/`web.owner`, GH-479): a second
-dashboard for the same runtime is refused before it can change the token,
-instance or owner binding. The job ownership fields (`owner_pid`,
-`owner_instance`) do **not** implement a multi-dashboard ownership model.
-They identify the process image that started a job, support crash/orphan
-reconciliation and limit cancellation to the owning process.
+runtime directory. This is enforced by the process-lifetime runtime lock
+(`vibe_web.prepare_runtime()`, `<runtime>/runtime.lock` via exclusive
+non-blocking `flock` in `vibe_storage`, GH-571): a second dashboard for the
+same runtime is refused before it can change the token, instance or owner
+binding. `web.lock` remains a short critical section for owner-file updates
+and `web.owner` carries display metadata used in the refusal message; a dead
+owner is taken over because the kernel releases its `flock`. The job ownership
+fields (`owner_pid`, `owner_instance`) do **not** implement a multi-dashboard
+ownership model and do not decide orphan reconciliation. They identify the
+process image that started a job as metadata and limit cancellation to the
+owning process.
 
 Consequences:
 
 - A second dashboard for the same runtime is rejected with the existing
-  "Dashboard läuft bereits" message; concurrent dashboards would need a
-  separate runtime directory.
+  "Dashboard läuft bereits" message using `web.owner` fields with fallbacks
+  (`?`, configured bind/port); concurrent dashboards would need a separate
+  runtime directory. Without `fcntl`/`flock` the dashboard conflict falls back
+  to the previous live-owner check (`active_web_owner(..., ignore_pid=...)`)
+  before modifying token, instance or owner, so the binding is still refused.
 - A restarted or fresh process can read persisted terminal states and
-  reconcile an orphaned `running` record (to `error`/`job.failed`) only when
-  the old owner image is gone and the agent leader/group is confirmed gone;
-  otherwise the record stays `running` and blocks replacement.
+  reconcile an orphaned `running` record (to `error`/`job.failed`) only when no
+  **foreign** process holds the runtime lock, no matching local job exists and
+  the agent leader/group is confirmed gone; otherwise the record stays
+  `running` and blocks replacement. The replacement dashboard's own newly
+  acquired lock does **not** protect a non-local old record, so crash/restart
+  recovery works in the two-process cycle. `owner_pid` and `owner_instance` are
+  metadata, not part of that decision. Without `fcntl` lock ownership cannot be
+  determined and orphan reconciliation fails closed (no automatic
+  reconciliation).
 - Live progress, polling and cancellation belong to the owning dashboard
   (`can_cancel` is true only for a locally owned `running` job). A recovered
   `running` job of another or older process is not cancellable from another
@@ -94,8 +107,18 @@ Consequences:
   remaining limitation is recorded in
   [known issues](../known-issues.md).
 - Supporting parallel dashboards later requires a separate ticket that
-  changes this decision, the SPEC start-menu contract and the owner guard;
-  it would also have to define cross-process cancel and live ownership.
+  changes this decision, the SPEC start-menu contract and the runtime lock;
+  it would also have to define cross-process cancel, live ownership and a
+  lease model.
+- **R-3 implementation (GH-571):** the runtime lock is implemented with
+  `vibe_storage.acquire_held_lock`/`held_lock_active`/`held_lock_foreign` on
+  `<runtime>/runtime.lock`; `prepare_runtime()` acquires and holds it for the
+  process lifetime and `release_runtime_owner()` releases it. The
+  single-dashboard path was chosen per R-0 without a multi-dashboard lease;
+  parallel dashboards remain a separate decision. Orphan reconciliation uses
+  the foreign-lock check plus local-job protection, not this process's own
+  registry entry, so a replacement dashboard recovers dead jobs while its own
+  freshly held lock remains in place.
 
 ### D3 — Sandbox (`bwrap`) is optional with best-effort semantics
 
@@ -220,13 +243,13 @@ forbidden.
 | T6 | `running` | `done` | Leader exited (confirmed via `wait()`) with code 0, no stream error, no stop pending. | `_monitor` → `_finish(job, "done", "")` | `state="done"`, `code=""`, `ended` set |
 | T7 | `running` | `error` | Leader exited non-zero, no stream error, no stop pending. | `_monitor` → `_finish(..., code="job.exit", params={"code": …})` | `state="error"`, `code="job.exit"`, `ended` set |
 | T8 | `running` | `error` | Stream error and leader exited, no stop pending. | `_monitor` → `_finish(..., code="job.failed", params={"detail": …})` | `state="error"`, `code="job.failed"`, `ended` set |
-| T9 | `running` | `error` | Orphan reconciliation on read: persisted `running` record of another/dead owner image, no `stop_reason`, agent leader/group confirmed gone (`_agent_alive`). `_reconcile_orphan` computes a terminal record; write acceptance decides durability (see persistence-failure invariants). | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written. If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
+| T9 | `running` | `error` | Orphan reconciliation on read: persisted `running` record without `stop_reason`, no foreign process holds the runtime lock (`held_lock_foreign` false; without `fcntl` this is fail-closed true), no matching local job in `JOBS` (same session and job id), and agent leader/group confirmed gone (`_agent_alive` false). `_reconcile_orphan` computes a terminal record; write acceptance decides durability (see persistence-failure invariants). | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written. If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
 | T10 | `stopping` | `cancelled` | Cancel stop confirmed: leader exit confirmed via `wait()`, stop reason is `cancel`. | `_run_owned_stop` → `_finish_stop("cancel")` → `_finish(..., "cancelled", code="job.cancelled", allow_pending=True)` | `state="cancelled"`, `code="job.cancelled"`, `ended` set |
 | T11 | `stopping` | `error` | Timeout stop confirmed: leader exit confirmed via `wait()`, stop reason is `timeout`. | `_run_owned_stop` → `_finish_stop("timeout")` → `_finish(..., "error", code="job.timeout", allow_pending=True)` | `state="error"`, `code="job.timeout"`, `params={"seconds": …}`, `ended` set |
 | T12 | `stopping` | `stop_failed` | Stop not confirmed (`_stop_confirmed` returns false: leader still alive after SIGTERM/SIGKILL and bounded wait) or stop persistence fails during execution. | `_run_owned_stop` failure → `_mark_stop_failed`; `_watch_failed_stop` observes a later leader exit | `state="running"`, `code="job.stop_failed"`, `params={"reason": …}` (local only if persistence failed) |
 | T13 | `stop_failed` | `stopping` | Retry/takeover: cancel takes over an inactive failed timeout stop (reason becomes `cancel`), cancel retries a failed cancel stop, or the watcher retries after the leader exits (`_process_exited`); `_acquire_stop` persists the stop. | `cancel_job` / `_monitor` / `_watch_failed_stop` → `_acquire_stop` (success) | `state` stays `"running"`, `stop_reason` set, stop persistence refreshed |
 | T14 | `stop_failed` | `stop_failed` | Retry/takeover cannot persist the stop state. | `_acquire_stop` (`not persisted`) → `_stop_failed_fields_locked` | stays `state="running"`, `code="job.stop_failed"` |
-| T15 | `stopping` / `stop_failed` | `error` | Orphan reconciliation on read: persisted `running` record with `stop_reason` of another/dead owner image and no live agent leader/group. `_reconcile_orphan` computes a terminal record; write acceptance decides durability. | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written (the read `stop_reason` is preserved in that record). If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
+| T15 | `stopping` / `stop_failed` | `error` | Orphan reconciliation on read: persisted `running` record with `stop_reason`, no foreign process holds the runtime lock (`held_lock_foreign` false; without `fcntl` fail-closed true), no matching local job in `JOBS`, and no live agent leader/group (`_agent_alive` false). `_reconcile_orphan` computes a terminal record; write acceptance decides durability. | `_reconcile_orphan` | If `_persist_record` accepts: `state="error"`, `code="job.failed"`, `params={"detail": "owner exited"}`, `ended` set written (the read `stop_reason` is preserved in that record). If not accepted: the current readable record is returned unchanged (state depending on the file, typically the old blocking `running` record), or, if none is readable, the reconciled `error` record is returned for that read only (in-memory fallback, not persisted). |
 
 ### Diagram
 
@@ -310,19 +333,30 @@ stateDiagram-v2
 Path: `<runtime>/chat/jobs/<sid>.json` (owner-only, mode `0600` requested;
 atomic replacement and file locking are best effort on FUSE/NTFS).
 
-**Schema version:** Version 1 is the current format. It has no
-`schema_version` field; a missing `schema_version` means version 1. Readers
-ignore unknown extra fields and apply the legacy defaults below to missing
-fields. A future incompatible change introduces `schema_version` with a new
-integer value and must document the migration; current writers do not write
-`schema_version`.
+**Schema version:** Version 2 is the current format
+(`JOB_SCHEMA_VERSION = 2`). Writers always persist `schema_version: 2` and
+exactly the fields in the table below. A missing `schema_version` means legacy
+version 1; an explicit `1` (historical) or `2` is accepted. Any other value or
+type (including string, `0`, `999`, boolean or explicit `null`) is unreadable
+for readers and treated as "no job", but an existing file with such an
+unsupported/invalid schema is **preserved**: `start_job` refuses with
+`ValueError` without spawning, and `_persist_record`/`_persist_job` return
+`False` without overwriting it or resetting its generation. The single
+migration/normalization function `_migrate_job_record(record, sid)` accepts all
+historical and partial formats, applies the legacy defaults below, drops
+unknown legacy fields such as `agent_tree`, normalizes invalid/non-finite
+numeric values (NaN/inf and huge JSON integers/`OverflowError` -> 0; a valid
+progress tool keeps `at=0`) and always returns exactly the version-2 fields.
+`_read_job`, `_job_record` and `_persist_record` use this function;
+`_persist_record` normalizes the candidate before ordering and writing.
 
-Required means the current writer (`_job_record`) always writes the field.
-Legacy defaults are what readers (`_read_job`) substitute for older or
-partial files.
+Required means the current writer (`_job_record`/`_persist_record`) always
+writes the field. Legacy defaults are what the migration substitutes for older
+or partial files.
 
 | Field | Type | Required | Legacy default | Meaning / allowed values |
 | --- | --- | --- | --- | --- |
+| `schema_version` | integer | yes (written) | `1` (implicit) | Current schema version is `2`; accepted input versions are missing (legacy v1), `1` and `2`. |
 | `id` | string | yes | `""` | Job ID (`cj_` + 12 hex characters); identifies the job within the session. |
 | `chat` | string | yes | session ID from the filename | Chat session ID (`c` + 12 hex characters); must match the file name. |
 | `state` | string | yes | `""` | Persisted state projection: `running`, `done`, `error` or `cancelled`. `stopping`/`stop_failed` are derived from `stop_reason`/`code`. Unknown values are preserved but treated as non-running. |
@@ -342,8 +376,8 @@ partial files.
 | `progress` | object or `null` | yes (written) | `null` | `{"tool": <normalized string ≤ 80 chars>, "at": <epoch seconds>}`. A non-object value or a missing/non-string/empty `tool` reads as `null`; with a valid `tool`, a missing or invalid `at` becomes `0.0`. Tool arguments/results are never stored. |
 | `stop_reason` | string | yes | `""` | `""`, `cancel` or `timeout`; any other value reads as `""`. Set before any stop signal. `_finish` clears it to `""` on T6–T8/T10/T11; T15 orphan reconciliation preserves the read value, and T2/T3 start failures have `""`. |
 
-The former `agent_tree` field was dropped in `GH-569`; readers ignore it as an
-unknown extra field.
+The former `agent_tree` field was dropped in `GH-569`; the schema-v2 migration
+discards it as an unknown legacy field.
 
 Process-local fields that are **never** written to the job file: `proc`,
 `cancelled`, `cancel_pending`, `stop_active`, `stop_persist_failed`,
@@ -355,6 +389,7 @@ before the spawn for best-effort orphan collection) and the public view field
 
 ```json
 {
+ "schema_version": 2,
  "id": "cj_0123456789ab",
  "chat": "c0123456789ab",
  "state": "error",
@@ -381,19 +416,30 @@ before the spawn for best-effort orphan collection) and the public view field
 - **Ordered writes:** `JOBS_LOCK` → `STORE_LOCK` → the per-session write
   lock requested via `vibe_storage.locked(<sid>.write.lock)` (a logical path
   hashed into `vibe_storage`'s central lock directory, not a file inside
-  `chat/jobs`). A candidate replaces the current file only if it has
-  a higher `generation`, or the same generation, the same job ID and an
-  `ended` timestamp not older than the current one. A delayed older writer
-  cannot overwrite a newer record.
+  `chat/jobs`). If the existing file has an unsupported/invalid schema,
+  `_persist_record` returns `False` inside the lock without modifying it. The
+  candidate is normalized to schema version 2 before the ordering comparison
+  and write. It replaces the current file only if it has a higher
+  `generation`, or the same generation, the same job ID and an `ended`
+  timestamp not older than the current one. A delayed older writer cannot
+  overwrite a newer record.
 - **Serialized starts:** `vibe_storage.locked(<sid>.start.lock)` (same
   central lock directory) is held across the running-state check, generation
-  assignment, spawn and initial persistence.
-- **Read misses:** a missing, corrupt or non-object file is treated as "no
-  job"; missing fields receive the legacy defaults above.
+  assignment, spawn and initial persistence. `start_job` and `_running_job`
+  refuse fail-closed when an unsupported-schema job file exists.
+- **Read misses:** a missing, corrupt or non-object file, or a record with an
+  unsupported/invalid `schema_version`, is treated as "no job"; missing fields
+  receive the legacy defaults above and unknown legacy fields are dropped.
+  Unlike a missing/corrupt file, an unsupported-schema file blocks start and
+  write paths and stays byte-identical with its generation.
 - **Effective lookup:** local and persisted records are compared by
   `generation` (higher wins), then same-job `ended`; ambiguous same-generation
-  different-job records prefer the local entry. Persisted orphan records are
-  reconciled on read (`_reconcile_orphan`).
+  different-job records prefer the local entry. A persisted `running` record
+  is reconciled on read (`_reconcile_orphan`) by one rule: only when no
+  foreign process holds the runtime lock (fail-closed without `fcntl`), no
+  matching local job exists in `JOBS` (same session and job id), and the
+  agent leader/group is gone; the replacement dashboard's own lock does not
+  protect non-local old records, and owner fields do not decide.
 - **Pruning:** pruning an old chat session deletes its session file and its
   job file; the `vibe_storage` lock entries are not removed by `prune()`.
 - **Public view:** `_public` exposes `id`, `state`, `session`, `message`,
@@ -404,9 +450,10 @@ before the spawn for best-effort orphan collection) and the public view field
 
 - R1–R6 must use one of the six logical states and one of the T1–T15 rows;
   adding a state or transition requires an ADR update first.
-- Changes to the job file must keep schema version 1 compatible (missing
+- Changes to the job file must keep schema version 2 compatible (missing
   fields use the legacy defaults) or introduce a new schema version and a
-  documented migration.
+  documented migration; readers continue to accept legacy v1 files through
+  the single migration function.
 - Parallel dashboards, job continuation after timeout, mandatory sandboxing
   or idle timeouts are not supported and need their own ADR and ticket.
 - The existing limitations remain: leader-based stop confirmation via `wait()`

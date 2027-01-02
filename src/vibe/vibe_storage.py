@@ -31,6 +31,7 @@ import re
 import secrets
 import stat
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any, Optional
@@ -451,6 +452,159 @@ def locked(path: str) -> Iterator[bool]:
             os.close(fd)
         except OSError:
             pass
+
+
+# Prozesslebenslange Laufzeitsperren: Ein Dashboard hält den Lock bis zum
+# Prozessende; andere Prozesse erkennen den Konflikt über den gehaltenen
+# ``flock``. Die Registry verhindert, dass derselbe Prozess denselben Lock
+# mehrfach öffnet (wiederholte Aufrufe von ``prepare_runtime``).
+_RUNTIME_LOCKS: dict[str, Optional[int]] = {}
+_RUNTIME_LOCKS_GUARD = threading.Lock()
+
+
+def _runtime_lock_key(path: Any) -> str:
+    return os.path.realpath(os.path.abspath(os.fspath(path)))
+
+
+def runtime_lock_path(runtime: Any) -> str:
+    """Pfad der prozesslebenslangen Laufzeitsperre für ``runtime``."""
+    return os.path.join(os.fspath(runtime), "runtime.lock")
+
+
+def _held_lock_owned(path: Any) -> bool:
+    key = _runtime_lock_key(path)
+    with _RUNTIME_LOCKS_GUARD:
+        return key in _RUNTIME_LOCKS
+
+
+def acquire_held_lock(path: Any) -> bool:
+    """Erwirbt eine exklusive, prozesslebenslange ``flock``-Sperre.
+
+    Ein bereits von diesem Prozess gehaltener Lock gilt als reentrant und
+    liefert ``True``. Ein fremder Halter oder ein Dateifehler liefert
+    ``False``. Ohne ``fcntl`` (z. B. Windows) wird nur ein Platzhalter
+    registriert; die Sperre ist dann best effort.
+    """
+    key = _runtime_lock_key(path)
+    with _RUNTIME_LOCKS_GUARD:
+        if key in _RUNTIME_LOCKS:
+            return True
+        parent = os.path.dirname(key)
+        if fcntl is None:
+            try:
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                placeholder = os.open(key, os.O_CREAT | os.O_RDWR, 0o600)
+                os.close(placeholder)
+            except OSError:
+                pass
+            _RUNTIME_LOCKS[key] = None
+            return True
+        opened: Optional[int] = None
+        try:
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            opened = os.open(key, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                os.chmod(key, 0o600)
+            except OSError:
+                pass
+            fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if opened is not None:
+                try:
+                    os.close(opened)
+                except OSError:
+                    pass
+            return False
+        _RUNTIME_LOCKS[key] = opened
+        return True
+
+
+def release_held_lock(path: Any) -> bool:
+    """Gibt eine von diesem Prozess gehaltene Laufzeitsperre frei.
+
+    Idempotent: Ein nicht (mehr) gehaltener Lock liefert ``False``. Die
+    Sperrdatei bleibt bestehen; entscheidend ist der ``flock``-Zustand.
+    """
+    key = _runtime_lock_key(path)
+    with _RUNTIME_LOCKS_GUARD:
+        if key not in _RUNTIME_LOCKS:
+            return False
+        fd = _RUNTIME_LOCKS.pop(key)
+        if fd is not None:
+            if fcntl is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        return True
+
+
+def _probe_foreign_lock(key: str) -> bool:
+    """Prüft per ``flock``, ob ein anderer Prozess ``key`` hält.
+
+    Die Datei wird nie angelegt; ein fehlender Pfad bedeutet keine Sperre.
+    Öffnungsfehler werden vorsichtig als gehalten gemeldet.
+    """
+    try:
+        fd = os.open(key, os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def held_lock_active(path: Any) -> bool:
+    """Wahr, wenn die Laufzeitsperre von diesem oder einem anderen Prozess
+    gehalten wird.
+
+    Die Datei wird nie angelegt: Fehlt sie, ist keine Sperre aktiv. Ein
+    unerwarteter Öffnungsfehler wird vorsichtig als aktiv gemeldet. Ohne
+    ``fcntl`` gilt die Sperre fail-closed als aktiv.
+    """
+    key = _runtime_lock_key(path)
+    with _RUNTIME_LOCKS_GUARD:
+        if key in _RUNTIME_LOCKS:
+            return True
+    if fcntl is None:
+        return True
+    return _probe_foreign_lock(key)
+
+
+def held_lock_foreign(path: Any) -> bool:
+    """Wahr, wenn ein anderer Prozess die Laufzeitsperre hält.
+
+    Der eigene Registry-Eintrag dieses Prozesses zählt nicht als fremde
+    Sperre. Ohne ``fcntl`` wird keine automatische Wiederherstellung erlaubt:
+    Die Funktion liefert dann fail-closed ``True``.
+    """
+    key = _runtime_lock_key(path)
+    if fcntl is None:
+        return True
+    with _RUNTIME_LOCKS_GUARD:
+        if key in _RUNTIME_LOCKS:
+            return False
+    return _probe_foreign_lock(key)
 
 
 def fsync_dir(directory: str) -> None:
