@@ -117,10 +117,17 @@ work directory and existing project ticket stores) with network shared by
 default (`VIBE_ASSISTANT_NETWORK=isolated` adds `--unshare-net`), not full
 isolation. Reads and network are not restricted; atomic replacement, `0600`
 modes and file locks depend on filesystem support (best effort on FUSE/NTFS);
-stop confirmation is the sandbox leader's `wait()` and can remain unconfirmed
-(`stop_failed`), while on the sandbox path the `bwrap` PID namespace cleans up
-remaining processes when the leader dies; without the sandbox, descendant
-containment is a non-goal (R-2).
+stop confirmation is the leader's `wait()` plus, when the job has its own POSIX
+process group, an empty process group (`killpg(pgid, 0)` returns `ESRCH`,
+reaping adopted zombies first) and can remain unconfirmed (`stop_failed`).
+On the sandbox path the `bwrap` PID namespace cleans up remaining processes
+when the leader dies. Without the sandbox there is no PID namespace; since
+`GH-570` (R-2 variant B) the job runs in its own process group, cancel/timeout
+signal leader handle and process group with SIGTERM/SIGKILL escalation, and
+the dashboard process is a best-effort Linux child subreaper
+(`PR_SET_CHILD_SUBREAPER`) that collects and reaps adopted orphans after the
+leader ends. Descendants with their own session or process group remain an
+explicit boundary, and proving that no process survives is a non-goal.
 
 Consequences:
 
@@ -138,6 +145,16 @@ Consequences:
   confirmation via the leader's `wait()`, no pidfd enumeration, no
   `/proc/<pid>/environ` token scan, no job token and no persisted `agent_tree`
   field.
+- Follow-up R-2 (`GH-570`) implements the unsandboxed fallback (variant B):
+  the job's own POSIX process group receives SIGTERM/SIGKILL in addition to
+  the leader handle, a stop becomes terminal only after leader exit and an
+  empty group are confirmed (including reaping adopted zombies), and the
+  dashboard process enables `PR_SET_CHILD_SUBREAPER` at startup to collect and
+  terminate adopted orphans best effort without touching baseline children or
+  Popen children of other active jobs. Descendants with their own session are
+  an explicit boundary; an optional `systemd-run --scope`/cgroup stop is
+  deliberately not implemented (no new dependency), and proving that no
+  process survives remains a non-goal.
 
 ### D4 — Timeout is a total limit from job start, not an idle timeout
 
@@ -330,7 +347,9 @@ unknown extra field.
 
 Process-local fields that are **never** written to the job file: `proc`,
 `cancelled`, `cancel_pending`, `stop_active`, `stop_persist_failed`,
-`stop_token`, `runtime`, and the public view field `can_cancel`.
+`stop_token`, `runtime`, `child_baseline` (direct dashboard children captured
+before the spawn for best-effort orphan collection) and the public view field
+`can_cancel`.
 
 ### Example (terminal timeout)
 
@@ -391,7 +410,11 @@ Process-local fields that are **never** written to the job file: `proc`,
 - Parallel dashboards, job continuation after timeout, mandatory sandboxing
   or idle timeouts are not supported and need their own ADR and ticket.
 - The existing limitations remain: leader-based stop confirmation via `wait()`
-  is best effort and can stay blocking; on the sandbox path kernel
-  PID-namespace termination cleans up descendants, while containment without
-  the sandbox is a non-goal (R-2); orphan reconciliation remains bounded by
-  PID/PGID reuse; second-dashboard visibility remains a recorded known issue.
+  plus the empty POSIX process group is best effort and can stay blocking; on
+  the sandbox path kernel PID-namespace termination cleans up descendants,
+  while without the sandbox the process-group stop plus best-effort subreaper
+  orphan collection apply (own-session descendants remain an explicit
+  boundary; proving that no process survives is a non-goal; optional
+  `systemd-run --scope`/cgroup stop not implemented); orphan reconciliation
+  remains bounded by PID/PGID reuse; second-dashboard visibility remains a
+  recorded known issue.

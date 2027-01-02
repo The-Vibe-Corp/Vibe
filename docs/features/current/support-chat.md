@@ -251,19 +251,25 @@ versioned job-file schema are documented in the ADR
   leader; `--die-with-parent` (`PR_SET_PDEATHSIG`) only fires when the
   dashboard process itself exits, not when the request that started the job
   returns, and spawn exceptions still propagate unchanged to `start_job`. Stop
-  is leader-based: `_signal_leader` sends SIGTERM (then SIGKILL after the
-  bounded grace) to the `bwrap` leader through its process handle
-  (`terminate()`/`kill()`, with a POSIX `os.kill` fallback only when no handle
-  method exists), and `_wait_leader` confirms the leader's exit with
-  `wait(timeout=...)`, reaping the child. `_stop_confirmed` escalates once
-  after the grace period. On the sandbox path, `bwrap --unshare-pid
-  --die-with-parent --new-session` keeps the job in a PID namespace; when the
-  leader (PID 1 of the namespace) dies, the kernel ends the remaining processes
-  in that namespace, so no userspace process-tree enumeration, pidfd
-  signalling, `/proc/<pid>/environ` token scan or job token is used. Popen
-  inherits the normal environment and no job token is passed to the sandbox.
-  Without the sandbox, descendant containment is a non-goal of this stop path
-  (follow-up R-2). Natural monitor completion calls `_wait(proc)` and finalizes
+  signals the leader handle and the job process group: `_signal_leader` sends
+  SIGTERM (then SIGKILL after the bounded grace) to the leader through its
+  process handle (`terminate()`/`kill()`, with a POSIX `os.kill` fallback only
+  when no handle method exists), `_signal_group` sends the same signals to the
+  job's POSIX process group (never to the caller's own group), and
+  `_wait_leader` confirms the leader's exit with `wait(timeout=...)`, reaping
+  the child. `_stop_confirmed` escalates once after the grace period and, when
+  the job has its own process group, only confirms the stop after the group is
+  empty (`killpg(pgid, 0)` returns `ESRCH`), reaping adopted zombies first.
+  On the sandbox path, `bwrap --unshare-pid --die-with-parent --new-session`
+  keeps the job in a PID namespace; when the leader (PID 1 of the namespace)
+  dies, the kernel ends the remaining processes in that namespace, so no
+  userspace process-tree enumeration, pidfd signalling, `/proc/<pid>/environ`
+  token scan or job token is used. Popen inherits the normal environment and no
+  job token is passed to the sandbox. Without the sandbox there is no PID
+  namespace; the job runs in its own process group and the dashboard process
+  is a best-effort Linux child subreaper (`GH-570`), with the limits described
+  under [Garantien und Grenzen](#garantien-und-grenzen). Natural monitor
+  completion calls `_wait(proc)` and finalizes
   `done`, `job.exit` or `job.failed` only after the leader exited; there is no
   tree-gone wait loop. Stream errors also wait for the leader exit and then
   finalize `job.failed`. If the leader exit cannot be confirmed, the job stays
@@ -379,6 +385,46 @@ versioned job-file schema are documented in the ADR
   therefore traceable through `vibe assistant audit` by job ID, end state,
   code and duration without logging prompts or credentials.
 
+## Garantien und Grenzen
+
+This section describes what the unsandboxed fallback path guarantees and what
+it does not guarantee (`GH-570`, decision R-2, variant B).
+
+Guaranteed without `bwrap`:
+
+- Each chat job runs in its own POSIX process group and session
+  (`start_new_session=True`), separate from the dashboard's process group.
+- Cancel and timeout send `SIGTERM` to the job leader handle and to the job's
+  process group; after the grace period they escalate to `SIGKILL` for both.
+  The caller's own process group is never signalled.
+- Before the job becomes `cancelled`/`job.cancelled` or
+  `error`/`job.timeout`, the leader's exit is confirmed via `wait()` and the
+  job process group is confirmed empty (`os.killpg(pgid, 0)` fails with
+  `ESRCH`), including reaping adopted zombie children. If that confirmation
+  fails, the job stays blocking `running` with `job.stop_failed` instead of
+  claiming a terminal state.
+
+Best effort and explicit limits:
+
+- The dashboard process enables the Linux child subreaper at startup
+  (`PR_SET_CHILD_SUBREAPER` via `prctl(36, 1, 0, 0, 0)`, wrapped best effort;
+  unsupported platforms or kernels never prevent startup). Orphaned direct
+  children adopted from a stopping job are collected after the leader ends,
+  terminated with `SIGTERM`/`SIGKILL` and reaped, protecting pre-existing
+  dashboard children (baseline) and leaders/groups of other active chat jobs.
+  Failures in this collection never turn a stop with a confirmed empty job
+  group into `stop_failed`.
+- Descendants that create their own session or process group with `setsid` or
+  detach from the job's session are an explicit boundary: they are not covered
+  by the process-group stop and are not guaranteed to be collected. There is
+  no proof that no descendant process survives; proving that is a non-goal.
+- An optional `systemd-run --scope` start with cgroup-based stop (`cgroup.kill`)
+  was considered and deliberately not implemented (simplest solution, no new
+  dependency). It remains an optional future possibility, not current
+  behavior.
+- On the sandbox path the `bwrap` PID namespace remains the kernel-level
+  cleanup mechanism; this fallback only applies when the sandbox is not active.
+
 ## Questions and answers
 
 - Open agent questions from `$VIBE_RUNTIME/questions` appear inside the chat.
@@ -449,12 +495,17 @@ versioned job-file schema are documented in the ADR
   limit, see Agent jobs). A stop that cannot be confirmed keeps the job
   `running` and blocking with `job.stop_failed`, so no replacement job starts
   on the same session while an old leader might live. Stop confirmation uses
-  the `bwrap` leader's `wait()` and, on the sandbox path, kernel PID-namespace
-  termination; there is no userspace `/proc` or pidfd process-tree tracker, and
-  containment without the sandbox is a non-goal (R-2). If the leader exit
-  cannot be confirmed the job stays blocking instead of claiming a terminal
-  state. A failed stop leaves a daemon watcher polling until the leader exits
-  or the job becomes terminal.
+  the leader's `wait()` and the empty process group; on the sandbox path
+  kernel PID-namespace termination cleans up descendants, while without the
+  sandbox the job's process group is stopped with SIGTERM/SIGKILL and the
+  dashboard process is a best-effort child subreaper (see
+  [Garantien und Grenzen](#garantien-und-grenzen)); descendants with their own
+  session are an explicit boundary and proving that no process survives is a
+  non-goal. There is no userspace `/proc` or pidfd process-tree tracker. If the
+  leader exit or empty group cannot be confirmed the job stays blocking instead
+  of claiming a terminal state. A failed stop leaves a daemon watcher polling
+  until the leader exit and empty group are confirmed or the job becomes
+  terminal.
 - Chat session and job files are written through the shared storage layer,
   which requests atomic replacement and owner-only permissions (`0600`); actual
   enforcement depends on the filesystem and is not guaranteed on FUSE/NTFS.
@@ -569,4 +620,15 @@ versioned job-file schema are documented in the ADR
   path with leader-based stop and kernel PID-namespace termination: SIGTERM/
   SIGKILL to the `bwrap` leader and confirmation via `wait()`, no pidfd or
   `/proc/<pid>/environ` token scan, no `agent_tree` job field and no job token
-  propagation; containment without the sandbox remains a follow-up (R-2).
+  propagation; containment without the sandbox was left to follow-up R-2.
+- `GH-570` implements the unsandboxed fallback (R-2 variant B): jobs stay in
+  their own process group, cancel/timeout signal both the leader handle and the
+  process group with SIGTERM/SIGKILL escalation, and a stop is terminal only
+  after the leader exit and an empty process group are confirmed (including
+  reaping adopted zombies). The dashboard process enables Linux
+  `PR_SET_CHILD_SUBREAPER` best effort at startup and collects/reaps adopted
+  orphans after the leader ends without touching baseline children or other
+  active jobs. Descendants with their own session are an explicit boundary, an
+  optional `systemd-run --scope`/cgroup stop is not implemented, and proving
+  that no process survives remains a non-goal; see
+  [Garantien und Grenzen](#garantien-und-grenzen).
